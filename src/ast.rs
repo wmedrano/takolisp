@@ -77,7 +77,7 @@ impl Ast {
 
     fn from_sexpr(expr: &SExpr, module: &ModuleId) -> Result<Ast, AstBuilderError> {
         let kind = match &expr.kind {
-            SExprKind::Ident(ident) => match ident.as_str().split_once('.') {
+            SExprKind::Ident(ident) => match ident.as_str().split_once(QUALIFIER) {
                 Some((alias, name)) => {
                     if alias.is_empty() || name.is_empty() {
                         return Err(AstBuilderError {
@@ -152,6 +152,11 @@ impl AstKind {
         };
         match &target.kind {
             SExprKind::Ident(ident) => {
+                reject_qualified_name(
+                    ident,
+                    target.span,
+                    AstBuilderErrorKind::InvalidDefineTarget,
+                )?;
                 let [value] = rest else {
                     return Err(AstBuilderError {
                         kind: AstBuilderErrorKind::InvalidArgCount {
@@ -179,6 +184,11 @@ impl AstKind {
                         span: fn_name.span,
                     });
                 };
+                reject_qualified_name(
+                    ident,
+                    fn_name.span,
+                    AstBuilderErrorKind::InvalidDefineTarget,
+                )?;
                 let lambda_end = rest.last().map_or(target.span.end, |last| last.span.end);
                 let lambda_span = (target.span.start..lambda_end).into();
                 let name = Symbol::from(ident.as_str());
@@ -256,6 +266,11 @@ impl AstKind {
                     span: param.span,
                 });
             };
+            reject_qualified_name(
+                name,
+                param.span,
+                AstBuilderErrorKind::InvalidLambdaParameters,
+            )?;
             parameters.push(Symbol::from(name.as_str()));
         }
         let body = body
@@ -366,6 +381,22 @@ pub struct AstBuilder {
     module: ModuleId,
     expr: Option<SExpr>,
     open_lists: Vec<OpenList>,
+}
+
+/// Separates a module alias from a name in a qualified identifier, e.g. `alias.name`.
+const QUALIFIER: char = '.';
+
+/// Returns an error of `kind` at `span` if `name` is a qualified identifier.
+fn reject_qualified_name(
+    name: &str,
+    span: Span,
+    kind: AstBuilderErrorKind,
+) -> Result<(), AstBuilderError> {
+    if name.contains(QUALIFIER) {
+        Err(AstBuilderError { kind, span })
+    } else {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -834,6 +865,41 @@ mod tests {
                 span: (9..10).into(),
             })
         );
+    }
+
+    #[test]
+    fn define_qualified_name_is_error() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(define m.x 1)"),
+            Err(AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidDefineTarget,
+                span: (8..11).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(define (m.f x) x)"),
+            Err(AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidDefineTarget,
+                span: (9..12).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn lambda_qualified_parameter_is_error() {
+        for (source, span) in [
+            ("(lambda (a.b) 1)", 9..12),
+            ("(define (f a.b) 1)", 11..14),
+        ] {
+            assert_eq!(
+                Ast::parse_in(ModuleId::USER, source),
+                Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidLambdaParameters,
+                    span: span.into(),
+                }),
+                "{source}"
+            );
+        }
     }
 
     #[test]
