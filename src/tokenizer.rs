@@ -18,6 +18,7 @@ pub enum TokenKind {
     Identifier,
     String,
     UnterminatedString,
+    Comment,
 }
 
 /// Converts text into a stream of tokens.
@@ -79,6 +80,10 @@ impl<'a> Tokenizer<'a> {
         let leading_ch = self.rest().chars().next()?;
         match leading_ch {
             '"' => Some(self.eat_string()),
+            ';' => {
+                self.eat_until(|ch| matches!(ch, '\n' | '\r'));
+                Some(TokenKind::Comment)
+            }
             '(' => {
                 self.position += leading_ch.len_utf8();
                 Some(TokenKind::OpenParen)
@@ -88,7 +93,7 @@ impl<'a> Tokenizer<'a> {
                 Some(TokenKind::CloseParen)
             }
             _ => {
-                self.eat_until(|ch| ch.is_whitespace() || matches!(ch, '(' | ')' | '"'));
+                self.eat_until(|ch| ch.is_whitespace() || matches!(ch, '(' | ')' | '"' | ';'));
                 Some(TokenKind::Identifier)
             }
         }
@@ -215,5 +220,67 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn comment_runs_until_newline_or_eof() {
+        assert_eq!(tokenize(";"), vec![(TokenKind::Comment, ";")]);
+        assert_eq!(
+            tokenize("; hello world"),
+            vec![(TokenKind::Comment, "; hello world")]
+        );
+        assert_eq!(
+            tokenize(";; first héllo 🐙\nnext\r\n; second\r\n"),
+            vec![
+                (TokenKind::Comment, ";; first héllo 🐙"),
+                (TokenKind::Identifier, "next"),
+                (TokenKind::Comment, "; second"),
+            ]
+        );
+    }
+
+    #[test]
+    fn semicolon_delimits_identifiers_and_adjacent_tokens() {
+        assert_eq!(
+            tokenize("foo;comment\n\"bar\";trailing\n(a;mid\nb);end"),
+            vec![
+                (TokenKind::Identifier, "foo"),
+                (TokenKind::Comment, ";comment"),
+                (TokenKind::String, r#""bar""#),
+                (TokenKind::Comment, ";trailing"),
+                (TokenKind::OpenParen, "("),
+                (TokenKind::Identifier, "a"),
+                (TokenKind::Comment, ";mid"),
+                (TokenKind::Identifier, "b"),
+                (TokenKind::CloseParen, ")"),
+                (TokenKind::Comment, ";end"),
+            ]
+        );
+    }
+
+    #[test]
+    fn semicolon_inside_string_is_not_comment() {
+        assert_eq!(
+            tokenize(r#""a ; b" ; real comment"#),
+            vec![
+                (TokenKind::String, r#""a ; b""#),
+                (TokenKind::Comment, "; real comment"),
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_ignores_quotes_and_parens() {
+        assert_eq!(
+            tokenize("; \"unterminated (paren\n(+ 1 2)"),
+            vec![
+                (TokenKind::Comment, "; \"unterminated (paren"),
+                (TokenKind::OpenParen, "("),
+                (TokenKind::Identifier, "+"),
+                (TokenKind::Identifier, "1"),
+                (TokenKind::Identifier, "2"),
+                (TokenKind::CloseParen, ")"),
+            ]
+        );
     }
 }
