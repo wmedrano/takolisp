@@ -38,6 +38,15 @@ impl From<CompilerError> for VmError {
                 VmError::ImportNotFound { module, alias }
             }
             CompilerError::ImportNotAtTopLevel => VmError::ImportNotAtTopLevel,
+            CompilerError::ImportAliasConflict {
+                alias,
+                existing,
+                new,
+            } => VmError::ImportAliasConflict {
+                alias,
+                existing,
+                new,
+            },
         }
     }
 }
@@ -643,6 +652,52 @@ mod tests {
         assert_eq!(
             vm.eval_str(r#"(import "lib/math.tl" as m) (m.inc 41)"#),
             Ok(Val::Int(42))
+        );
+    }
+
+    fn vm_with_loaded_modules(paths: &[&str]) -> Vm {
+        let mut vm = Vm::new();
+        for path in paths {
+            let id = ModuleId::file(*path);
+            vm.eval_str_in(id.clone(), "(define inc (lambda (x) (+ x 1)))")
+                .unwrap();
+            vm.modules
+                .get_mut(&id)
+                .unwrap()
+                .set_load_state(LoadState::Loaded);
+        }
+        vm
+    }
+
+    #[test]
+    fn reimporting_same_module_under_same_alias_is_allowed() {
+        let mut vm = vm_with_loaded_modules(&["lib/math.tl"]);
+        assert_eq!(
+            vm.eval_str(r#"(import "lib/math.tl" as m)"#),
+            Ok(Val::Nil)
+        );
+        assert_eq!(
+            vm.eval_str(r#"(import "./lib/math.tl" as m) (m.inc 1)"#),
+            Ok(Val::Int(2))
+        );
+    }
+
+    #[test]
+    fn importing_different_module_under_existing_alias_is_error() {
+        let mut vm = vm_with_loaded_modules(&["lib/math.tl", "lib/other.tl"]);
+        vm.eval_str(r#"(import "lib/math.tl" as m)"#).unwrap();
+        assert_eq!(
+            vm.eval_str(r#"(import "lib/other.tl" as m)"#),
+            Err(VmError::ImportAliasConflict {
+                alias: "m".into(),
+                existing: ModuleId::file("lib/math.tl"),
+                new: ModuleId::file("lib/other.tl"),
+            })
+        );
+        assert_eq!(
+            vm.eval_str("(m.inc 1)"),
+            Ok(Val::Int(2)),
+            "original alias is preserved"
         );
     }
 

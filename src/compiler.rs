@@ -15,6 +15,11 @@ pub enum CompilerError {
     ModuleNotFound(ModuleId),
     ImportNotFound { module: ModuleId, alias: Symbol },
     ImportNotAtTopLevel,
+    ImportAliasConflict {
+        alias: Symbol,
+        existing: ModuleId,
+        new: ModuleId,
+    },
 }
 
 pub struct Compiler<'a> {
@@ -96,7 +101,19 @@ impl<'a> Compiler<'a> {
                     .modules
                     .get_mut(&self.module)
                     .ok_or_else(|| CompilerError::ModuleNotFound(self.module.clone()))?;
-                current_module.import(alias.clone(), module.clone());
+                match current_module.get_import(alias) {
+                    Some(existing) if existing == module => {}
+                    None => {
+                        current_module.import(alias.clone(), module.clone());
+                    }
+                    Some(existing) => {
+                        return Err(CompilerError::ImportAliasConflict {
+                            alias: alias.clone(),
+                            existing: existing.clone(),
+                            new: module.clone(),
+                        });
+                    }
+                }
             }
             AstKind::TopLevel(exprs) => {
                 for expr in exprs {
