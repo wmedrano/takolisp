@@ -1,3 +1,4 @@
+use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use smol_str::SmolStr;
 
 pub mod function;
@@ -125,7 +126,10 @@ pub enum VmError {
         module: crate::ModuleId,
         name: Symbol,
     },
-    ParseError(crate::ast::AstBuilderError),
+    ParseError {
+        source: SmolStr,
+        error: crate::ast::AstBuilderError,
+    },
     IoError(IoError),
     CircularImport(std::path::PathBuf),
     ModuleLoadError {
@@ -172,7 +176,10 @@ impl std::fmt::Display for VmError {
             VmError::SymbolNotFound { module, name } => {
                 write!(f, "symbol `{name}` not found in module {module}")
             }
-            VmError::ParseError(err) => write!(f, "parse error: {err}"),
+            VmError::ParseError { source, error } => {
+                let title = format!("parse error: {}", error.kind());
+                format_source_span(f, source, error.span(), &title)
+            }
             VmError::IoError(err) => write!(f, "{err}"),
             VmError::CircularImport(path) => {
                 write!(f, "circular import of {}", path.display())
@@ -185,6 +192,21 @@ impl std::fmt::Display for VmError {
 }
 
 impl std::error::Error for VmError {}
+
+fn format_source_span(
+    f: &mut std::fmt::Formatter<'_>,
+    source: &str,
+    span: crate::tokenizer::Span,
+    title: &str,
+) -> std::fmt::Result {
+    let start = source.floor_char_boundary(span.start.min(source.len()));
+    let end = source.ceil_char_boundary(span.end.clamp(start, source.len()));
+    let report = &[Level::ERROR
+        .no_name()
+        .primary_title(title)
+        .element(Snippet::source(source).annotation(AnnotationKind::Primary.span(start..end)))];
+    f.write_str(&Renderer::plain().render(report))
+}
 
 #[cfg(test)]
 mod tests {
@@ -282,6 +304,35 @@ mod error_display_tests {
         assert_eq!(
             err.to_string(),
             "failed to load lib/nope.tl: could not read lib/nope.tl: entity not found"
+        );
+    }
+
+    #[test]
+    fn parse_error_displays_source_line_and_caret() {
+        let mut vm = crate::Vm::new();
+
+        let err = vm.eval_str("(define m.x 1)").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "parse error: invalid define target\n  |\n1 | (define m.x 1)\n  |         ^^^"
+        );
+
+        let err = vm.eval_str("(define x 1)\n(define m.y 2)\n").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "parse error: invalid define target\n  |\n2 | (define m.y 2)\n  |         ^^^"
+        );
+
+        let err = vm.eval_str("(if\n #true)").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "parse error: expected 2 or 3 arguments but got 1\n  |\n1 | / (if\n2 | |  #true)\n  | |_______^"
+        );
+
+        let err = vm.eval_str("(define x 1)\r\n(define m.y 2)\r\n").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "parse error: invalid define target\n  |\n2 | (define m.y 2)\n  |         ^^^"
         );
     }
 }

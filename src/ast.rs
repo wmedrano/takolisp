@@ -405,6 +405,16 @@ pub struct AstBuilderError {
     span: Span,
 }
 
+impl AstBuilderError {
+    pub fn kind(&self) -> AstBuilderErrorKind {
+        self.kind
+    }
+
+    pub fn span(&self) -> Span {
+        self.span
+    }
+}
+
 #[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum AstBuilderErrorKind {
