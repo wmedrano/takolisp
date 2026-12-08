@@ -104,6 +104,7 @@ pub enum VmError {
     StackOverflow,
     NotCallable(Val),
     MissingArgument,
+    TooManyArguments,
     IntegerOverflow,
     InvalidType {
         expected: &'static str,
@@ -150,6 +151,7 @@ impl std::fmt::Display for VmError {
             VmError::StackOverflow => f.write_str("stack overflow"),
             VmError::NotCallable(val) => write!(f, "value is not callable: {val}"),
             VmError::MissingArgument => f.write_str("missing argument"),
+            VmError::TooManyArguments => f.write_str("too many arguments"),
             VmError::IntegerOverflow => f.write_str("integer overflow"),
             VmError::InvalidType { expected, actual } => {
                 write!(f, "invalid type: expected {expected}, got {actual}")

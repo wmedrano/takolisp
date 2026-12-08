@@ -2,7 +2,6 @@ use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     ast::{Ast, AstBuilderError},
-    builtins::{LESS_THAN_FN, MINUS_FN, PLUS_FN},
     compiler::{Compiler, CompilerError},
     module::LoadState,
     val::{IoError, Val, VmError, function::Instruction},
@@ -91,9 +90,7 @@ impl Vm {
     pub fn new() -> Vm {
         let mut vm = Vm::default();
         let mut global_module = Module::new(ModuleId::GLOBAL);
-        global_module.insert("+", Val::NativeFunction(&PLUS_FN));
-        global_module.insert("-", Val::NativeFunction(&MINUS_FN));
-        global_module.insert("<", Val::NativeFunction(&LESS_THAN_FN));
+        builtins::register(&mut global_module);
         vm.modules.insert(ModuleId::GLOBAL, global_module);
         vm.module_or_init(&ModuleId::USER);
         vm
@@ -381,7 +378,7 @@ mod tests {
     fn evaluating_native_function_directly_returns_result() {
         let mut vm = Vm::new();
         let result = vm.eval(
-            Val::NativeFunction(&PLUS_FN),
+            Val::NativeFunction(&builtins::PLUS_FN),
             [Val::Int(2), Val::Int(3), Val::Int(4)],
         );
         assert_eq!(result, Ok(Val::Int(9)));
