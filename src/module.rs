@@ -11,6 +11,15 @@ pub enum ModuleId {
     File(PathBuf),
 }
 
+impl std::fmt::Display for ModuleId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Internal(name) => write!(f, "{name}"),
+            Self::File(path) => write!(f, "{}", path.display()),
+        }
+    }
+}
+
 impl ModuleId {
     pub const GLOBAL: Self = Self::Internal(Symbol(smol_str::SmolStr::new_static("global")));
     pub const USER: Self = Self::Internal(Symbol(smol_str::SmolStr::new_static("user")));
