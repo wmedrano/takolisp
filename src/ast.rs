@@ -393,6 +393,34 @@ pub enum AstBuilderErrorKind {
     NotImplemented(&'static str),
 }
 
+impl std::fmt::Display for AstBuilderErrorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnexpectedCloseParen => f.write_str("unexpected `)`"),
+            Self::UnclosedParen => f.write_str("unclosed `(`"),
+            Self::UnterminatedString => f.write_str("unterminated string"),
+            Self::InvalidEscape => f.write_str("invalid string escape"),
+            Self::EmptyExpression => f.write_str("empty expression `()`"),
+            Self::InvalidArgCount { expected, actual } => {
+                write!(f, "expected {expected} arguments but got {actual}")
+            }
+            Self::InvalidLambdaParameters => f.write_str("invalid lambda parameters"),
+            Self::InvalidDefineTarget => f.write_str("invalid define target"),
+            Self::InvalidImport => f.write_str("invalid import, expected (import \"path\" [as alias])"),
+            Self::InvalidLookup => f.write_str("invalid qualified lookup, expected alias.name"),
+            Self::NotImplemented(what) => write!(f, "not implemented: {what}"),
+        }
+    }
+}
+
+impl std::fmt::Display for AstBuilderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} (at {}..{})", self.kind, self.span.start, self.span.end)
+    }
+}
+
+impl std::error::Error for AstBuilderError {}
+
 impl Default for AstBuilder {
     fn default() -> Self {
         Self::new(ModuleId::USER)

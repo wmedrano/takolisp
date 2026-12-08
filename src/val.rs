@@ -128,6 +128,49 @@ pub enum VmError {
     },
 }
 
+impl std::fmt::Display for IoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            IoError::ReadFile { path, kind } => {
+                write!(f, "could not read {}: {kind}", path.display())
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for VmError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VmError::StackUnderflow => f.write_str("stack underflow"),
+            VmError::StackOverflow => f.write_str("stack overflow"),
+            VmError::NotCallable(val) => write!(f, "value is not callable: {val}"),
+            VmError::MissingArgument => f.write_str("missing argument"),
+            VmError::IntegerOverflow => f.write_str("integer overflow"),
+            VmError::InvalidType { expected, actual } => {
+                write!(f, "invalid type: expected {expected}, got {actual}")
+            }
+            VmError::ModuleNotFound(id) => write!(f, "module not found: {id}"),
+            VmError::ImportNotFound { module, alias } => {
+                write!(f, "no import named `{alias}` in module {module}")
+            }
+            VmError::ImportNotAtTopLevel => f.write_str("import is only allowed at top level"),
+            VmError::SymbolNotFound { module, name } => {
+                write!(f, "symbol `{name}` not found in module {module}")
+            }
+            VmError::ParseError(err) => write!(f, "parse error: {err}"),
+            VmError::IoError(err) => write!(f, "{err}"),
+            VmError::CircularImport(path) => {
+                write!(f, "circular import of {}", path.display())
+            }
+            VmError::ModuleLoadError { path, error } => {
+                write!(f, "failed to load {}: {error}", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for VmError {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,5 +248,25 @@ mod tests {
         }
 
         assert!(deep.to_string().contains("(...)"));
+    }
+}
+
+#[cfg(test)]
+mod error_display_tests {
+    use super::*;
+
+    #[test]
+    fn module_load_error_is_readable() {
+        let err = VmError::ModuleLoadError {
+            path: "lib/nope.tl".into(),
+            error: Box::new(VmError::IoError(IoError::ReadFile {
+                path: "lib/nope.tl".into(),
+                kind: std::io::ErrorKind::NotFound,
+            })),
+        };
+        assert_eq!(
+            err.to_string(),
+            "failed to load lib/nope.tl: could not read lib/nope.tl: entity not found"
+        );
     }
 }
