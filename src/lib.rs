@@ -1,7 +1,9 @@
 use std::{collections::HashMap, sync::Arc};
 
+use smol_str::SmolStr;
+
 use crate::{
-    ast::{Ast, AstBuilderError},
+    ast::Ast,
     compiler::{Compiler, CompilerError},
     module::LoadState,
     val::{IoError, Val, VmError, function::Instruction},
@@ -22,12 +24,6 @@ mod tokenizer;
 pub mod val;
 
 pub use module::{Module, ModuleId};
-
-impl From<AstBuilderError> for VmError {
-    fn from(err: AstBuilderError) -> Self {
-        VmError::ParseError(err)
-    }
-}
 
 impl From<CompilerError> for VmError {
     fn from(err: CompilerError) -> Self {
@@ -50,11 +46,13 @@ impl From<CompilerError> for VmError {
     }
 }
 
-fn read_file_to_string(path: &std::path::Path) -> Result<String, IoError> {
-    std::fs::read_to_string(path).map_err(|err| IoError::ReadFile {
-        path: path.to_path_buf(),
-        kind: err.kind(),
-    })
+fn read_file_to_string(path: &std::path::Path) -> Result<SmolStr, IoError> {
+    std::fs::read_to_string(path)
+        .map(SmolStr::from)
+        .map_err(|err| IoError::ReadFile {
+            path: path.to_path_buf(),
+            kind: err.kind(),
+        })
 }
 
 #[derive(Default)]
@@ -127,7 +125,7 @@ impl Vm {
     }
 
     pub fn eval_str_in(&mut self, module: ModuleId, source: &str) -> Result<Val, VmError> {
-        self.eval_source_in(module, source, false)
+        self.eval_source_in(module, SmolStr::from(source), false)
     }
 
     pub fn load_file(&mut self, path: impl AsRef<std::path::Path>) -> Result<Val, VmError> {
@@ -136,7 +134,7 @@ impl Vm {
         let source = read_file_to_string(path)?;
         self.module_or_init(&module_id)
             .set_load_state(LoadState::Loading);
-        let eval_res = self.eval_source_in(module_id.clone(), &source, true);
+        let eval_res = self.eval_source_in(module_id.clone(), source, true);
         if eval_res.is_err() {
             self.module_or_init(&module_id)
                 .set_load_state(LoadState::Unloaded);
@@ -147,11 +145,12 @@ impl Vm {
     fn compile_source_in(
         &mut self,
         module_id: ModuleId,
-        source: &str,
+        source: SmolStr,
         as_module: bool,
     ) -> Result<Arc<[Instruction]>, VmError> {
         self.module_or_init(&module_id);
-        let ast = Ast::parse_in(module_id.clone(), source)?;
+        let ast = Ast::parse_in(module_id.clone(), &source)
+            .map_err(|error| VmError::ParseError { source, error })?;
         let compiler = Compiler::for_module(module_id, &mut self.modules);
         let instructions = if as_module {
             compiler.compile_module(&ast)?
@@ -164,7 +163,7 @@ impl Vm {
     fn eval_source_in(
         &mut self,
         module_id: ModuleId,
-        source: &str,
+        source: SmolStr,
         as_module: bool,
     ) -> Result<Val, VmError> {
         let instructions = self.compile_source_in(module_id.clone(), source, as_module)?;
@@ -283,7 +282,7 @@ impl Vm {
                     }
                     let instructions = read_file_to_string(path)
                         .map_err(VmError::from)
-                        .and_then(|source| self.compile_source_in(module_id.clone(), &source, true))
+                        .and_then(|source| self.compile_source_in(module_id.clone(), source, true))
                         .map_err(|err| VmError::ModuleLoadError {
                             path: path.clone(),
                             error: Box::new(err),
@@ -701,10 +700,13 @@ mod tests {
     #[test]
     fn eval_str_returns_parse_error_instead_of_panicking() {
         let mut vm = Vm::new();
-        assert!(matches!(vm.eval_str(".foo"), Err(VmError::ParseError(_))));
+        assert!(matches!(
+            vm.eval_str(".foo"),
+            Err(VmError::ParseError { .. })
+        ));
         assert!(matches!(
             vm.eval_str("(import)"),
-            Err(VmError::ParseError(_))
+            Err(VmError::ParseError { .. })
         ));
     }
 
