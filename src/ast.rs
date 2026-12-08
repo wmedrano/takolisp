@@ -78,8 +78,12 @@ impl Ast {
     fn from_sexpr(expr: &SExpr, module: &ModuleId) -> Result<Ast, AstBuilderError> {
         let kind = match &expr.kind {
             SExprKind::Ident(ident) => match ident.as_str().split_once(QUALIFIER) {
+                None => AstKind::Lookup {
+                    module_alias: None,
+                    name: Symbol::from(ident.as_str()),
+                },
                 Some((alias, name)) => {
-                    if alias.is_empty() || name.is_empty() {
+                    if alias.is_empty() || name.is_empty() || name.contains(QUALIFIER) {
                         return Err(AstBuilderError {
                             kind: AstBuilderErrorKind::InvalidLookup,
                             span: expr.span,
@@ -90,10 +94,6 @@ impl Ast {
                         name: Symbol::from(name),
                     }
                 }
-                None => AstKind::Lookup {
-                    module_alias: None,
-                    name: Symbol::from(ident.as_str()),
-                },
             },
             SExprKind::Const(val) => AstKind::Const(val.clone()),
             SExprKind::List(items) => AstKind::from_list(items, expr.span, module)?,
@@ -618,6 +618,20 @@ mod tests {
                 span: (0..4).into(),
             })
         );
+    }
+
+    #[test]
+    fn nested_qualified_identifier_is_error() {
+        for source in ["a.m.c", "a.b.c.d", "a..b"] {
+            assert_eq!(
+                Ast::parse_in(ModuleId::USER, source),
+                Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidLookup,
+                    span: (0..source.len()).into(),
+                }),
+                "{source}"
+            );
+        }
     }
 
     #[test]
