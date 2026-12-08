@@ -115,6 +115,11 @@ pub enum VmError {
         alias: Symbol,
     },
     ImportNotAtTopLevel,
+    ImportAliasConflict {
+        alias: Symbol,
+        existing: crate::ModuleId,
+        new: crate::ModuleId,
+    },
     SymbolNotFound {
         module: crate::ModuleId,
         name: Symbol,
@@ -154,6 +159,14 @@ impl std::fmt::Display for VmError {
                 write!(f, "no import named `{alias}` in module {module}")
             }
             VmError::ImportNotAtTopLevel => f.write_str("import is only allowed at top level"),
+            VmError::ImportAliasConflict {
+                alias,
+                existing,
+                new,
+            } => write!(
+                f,
+                "import alias `{alias}` is already bound to {existing}, cannot rebind to {new}"
+            ),
             VmError::SymbolNotFound { module, name } => {
                 write!(f, "symbol `{name}` not found in module {module}")
             }
