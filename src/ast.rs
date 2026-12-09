@@ -31,6 +31,7 @@ pub enum AstKind {
     },
     Begin(Vec<Ast>),
     And(Vec<Ast>),
+    Or(Vec<Ast>),
     TopLevel(Vec<Ast>),
     If {
         pred: Box<Ast>,
@@ -126,6 +127,7 @@ impl AstKind {
                         "import" => return Self::parse_import(rest, span, module),
                         "begin" => return Self::parse_begin(rest, module),
                         "and" => return Self::parse_and(rest, module),
+                        "or" => return Self::parse_or(rest, module),
                         _ => {}
                     }
                 }
@@ -301,6 +303,14 @@ impl AstKind {
             .map(|expr| Ast::from_sexpr(expr, module))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(AstKind::And(exprs))
+    }
+
+    fn parse_or(args: &[SExpr], module: &ModuleId) -> Result<AstKind, AstBuilderError> {
+        let exprs = args
+            .iter()
+            .map(|expr| Ast::from_sexpr(expr, module))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AstKind::Or(exprs))
     }
 
     fn parse_import(
@@ -1200,6 +1210,33 @@ mod tests {
                     Ast {
                         kind: AstKind::Const(Val::Bool(true)),
                         span: (5..10).into(),
+                    },
+                    Ast {
+                        kind: AstKind::Const(Val::Int(1)),
+                        span: (11..12).into(),
+                    },
+                ]),
+                span: (0..13).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn or_parsed_as_or_node() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(or)"),
+            Ok(Ast {
+                kind: AstKind::Or(vec![]),
+                span: (0..4).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(or #false 1)"),
+            Ok(Ast {
+                kind: AstKind::Or(vec![
+                    Ast {
+                        kind: AstKind::Const(Val::Bool(false)),
+                        span: (4..10).into(),
                     },
                     Ast {
                         kind: AstKind::Const(Val::Int(1)),

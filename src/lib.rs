@@ -265,6 +265,14 @@ impl Vm {
                         self.stack.pop();
                     }
                 }
+                Instruction::JumpIfTrueOrPop(n) => {
+                    let val = self.stack.last().ok_or(VmError::StackUnderflow)?;
+                    if !val.is_falsey() {
+                        call_frame.instruction_idx += *n;
+                    } else {
+                        self.stack.pop();
+                    }
+                }
                 Instruction::MarkLoaded(module) => {
                     self.modules
                         .get_mut(module)
@@ -418,6 +426,39 @@ mod tests {
         );
         assert_eq!(
             vm.eval_str("(and #false (define y 5)) y"),
+            Err(VmError::SymbolNotFound {
+                module: ModuleId::USER,
+                name: Symbol::from("y"),
+            })
+        );
+    }
+
+    #[test]
+    fn or_short_circuits_and_returns_value() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(or)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(or #false)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(or 42)"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(or #false #false)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(or 0 1)"), Ok(Val::Int(0)));
+        assert_eq!(vm.eval_str("(or 42 (1))"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(or #false 42 (1))"), Ok(Val::Int(42)));
+        assert_eq!(
+            vm.eval_str("(if #true (or 42 (if #true 1 2)) 99)"),
+            Ok(Val::Int(42))
+        );
+        assert_eq!(
+            vm.eval_str("(if #true (or #false (if #false 1 2)) 99)"),
+            Ok(Val::Int(2))
+        );
+        assert_eq!(vm.eval_str("(+ (or #false 5 (1)) 10)"), Ok(Val::Int(15)));
+        assert_eq!(
+            vm.eval_str("(or #false (define x 5) (1))"),
+            Ok(Val::Nil)
+        );
+        assert_eq!(vm.eval_str("x"), Ok(Val::Int(5)));
+        assert_eq!(
+            vm.eval_str("(or #true (define y 5)) y"),
             Err(VmError::SymbolNotFound {
                 module: ModuleId::USER,
                 name: Symbol::from("y"),

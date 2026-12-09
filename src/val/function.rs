@@ -56,6 +56,7 @@ pub enum Instruction {
     Jump(usize),
     JumpIfNot(usize),
     JumpIfFalseOrPop(usize),
+    JumpIfTrueOrPop(usize),
     MarkLoaded(ModuleId),
     EnsureLoaded(ModuleId),
     Return,
