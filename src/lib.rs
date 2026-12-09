@@ -371,6 +371,17 @@ mod tests {
     }
 
     #[test]
+    fn begin_evaluates_expressions_in_order_and_returns_last() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(begin)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(begin 42)"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(begin 1 2 3)"), Ok(Val::Int(3)));
+        assert_eq!(vm.eval_str("(begin (define x 10) (+ x 5))"), Ok(Val::Int(15)));
+        assert_eq!(vm.eval_str("(+ (begin 1 2) (begin 3 4))"), Ok(Val::Int(6)));
+        assert_eq!(vm.eval_str("(if #true (begin) 2)"), Ok(Val::Nil));
+    }
+
+    #[test]
     fn if_returns_correct_branch() {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(if #true (if #false 1 2) 3)"), Ok(Val::Int(2)));

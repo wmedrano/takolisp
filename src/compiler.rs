@@ -256,6 +256,9 @@ impl<'a> Compiler<'a> {
         match exprs {
             [] => {
                 self.push(Instruction::PushConst(Val::Nil));
+                if tail_call {
+                    self.push(Instruction::Return);
+                }
             }
             [expr] => self.compile_one(expr, tail_call)?,
             [exprs @ .., final_expr] => {
@@ -396,11 +399,14 @@ mod tests {
 
     #[test]
     fn empty_begin_emits_nil_constant() {
-        let expr = ast(AstKind::Begin(vec![]));
+        let expr = Ast::parse_in(ModuleId::USER, "(begin)").unwrap();
         let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr)
             .unwrap();
-        assert_eq!(instructions, vec![Instruction::PushConst(Val::Nil)]);
+        assert_eq!(
+            instructions,
+            vec![Instruction::PushConst(Val::Nil), Instruction::Return]
+        );
     }
 
     #[test]
@@ -772,6 +778,7 @@ mod tests {
             r#"(lambda () (import "lib/math.tl"))"#,
             r#"(define x (import "lib/math.tl"))"#,
             r#"(+ (import "lib/math.tl"))"#,
+            r#"(begin (import "lib/math.tl"))"#,
         ] {
             let mut modules = HashMap::new();
             let expr = Ast::parse_in(ModuleId::USER, source).unwrap();

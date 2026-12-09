@@ -123,6 +123,7 @@ impl AstKind {
                         "if" => return Self::parse_if(rest, span, module),
                         "lambda" => return Self::parse_lambda(rest, span, module),
                         "import" => return Self::parse_import(rest, span, module),
+                        "begin" => return Self::parse_begin(rest, module),
                         _ => {}
                     }
                 }
@@ -282,6 +283,14 @@ impl AstKind {
             parameters,
             body,
         })
+    }
+
+    fn parse_begin(args: &[SExpr], module: &ModuleId) -> Result<AstKind, AstBuilderError> {
+        let exprs = args
+            .iter()
+            .map(|expr| Ast::from_sexpr(expr, module))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AstKind::Begin(exprs))
     }
 
     fn parse_import(
@@ -1134,6 +1143,33 @@ mod tests {
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidImport,
                 span: (8..10).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn begin_parsed_as_begin_node() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(begin)"),
+            Ok(Ast {
+                kind: AstKind::Begin(vec![]),
+                span: (0..7).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(begin 1 2)"),
+            Ok(Ast {
+                kind: AstKind::Begin(vec![
+                    Ast {
+                        kind: AstKind::Const(Val::Int(1)),
+                        span: (7..8).into(),
+                    },
+                    Ast {
+                        kind: AstKind::Const(Val::Int(2)),
+                        span: (9..10).into(),
+                    },
+                ]),
+                span: (0..11).into(),
             })
         );
     }
