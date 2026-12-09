@@ -120,7 +120,7 @@ impl<'a> Compiler<'a> {
                     self.prepare_module(expr, is_top_level)?;
                 }
             }
-            AstKind::Begin(exprs) => {
+            AstKind::Begin(exprs) | AstKind::And(exprs) => {
                 for expr in exprs {
                     self.prepare_module(expr, false)?;
                 }
@@ -162,6 +162,10 @@ impl<'a> Compiler<'a> {
         match &ast.kind {
             AstKind::Begin(exprs) | AstKind::TopLevel(exprs) => {
                 self.compile_begin(exprs.as_slice(), tail_call)?;
+                return Ok(());
+            }
+            AstKind::And(exprs) => {
+                self.compile_and(exprs.as_slice(), tail_call)?;
                 return Ok(());
             }
             AstKind::If {
@@ -269,6 +273,39 @@ impl<'a> Compiler<'a> {
                     self.push(Instruction::Pop(exprs.len()));
                 }
                 self.compile_one(final_expr, tail_call)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn compile_and(&mut self, exprs: &[Ast], tail_call: bool) -> Result<(), CompilerError> {
+        match exprs {
+            [] => {
+                self.push(Instruction::PushConst(Val::Bool(true)));
+                if tail_call {
+                    self.push(Instruction::Return);
+                }
+            }
+            [expr] => self.compile_one(expr, tail_call)?,
+            [exprs @ .., final_expr] => {
+                let mut jump_indices = Vec::with_capacity(exprs.len());
+                for expr in exprs {
+                    self.compile_one(expr, false)?;
+                    jump_indices.push(self.push(Instruction::JumpIfFalseOrPop(0)));
+                }
+                self.compile_one(final_expr, tail_call)?;
+                let target = if tail_call {
+                    if !matches!(self.instructions.last(), Some(Instruction::Return)) {
+                        self.push(Instruction::Return);
+                    }
+                    self.instructions.len() - 1
+                } else {
+                    self.instructions.len()
+                };
+                for jump_idx in jump_indices {
+                    self.instructions[jump_idx] =
+                        Instruction::JumpIfFalseOrPop(target - jump_idx - 1);
+                }
             }
         }
         Ok(())
@@ -433,6 +470,55 @@ mod tests {
                 Instruction::PushConst(Val::Int(2)),
                 Instruction::Pop(2),
                 Instruction::PushConst(Val::Int(3)),
+                Instruction::Eval(1),
+                Instruction::Return,
+            ]
+        );
+    }
+
+    #[test]
+    fn and_compiles_short_circuit_jumps() {
+        let empty = Ast::parse_in(ModuleId::USER, "(and)").unwrap();
+        assert_eq!(
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+                .compile_to_instructions(&empty)
+                .unwrap(),
+            vec![Instruction::PushConst(Val::Bool(true)), Instruction::Return]
+        );
+
+        let single = Ast::parse_in(ModuleId::USER, "(and 1)").unwrap();
+        assert_eq!(
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+                .compile_to_instructions(&single)
+                .unwrap(),
+            vec![Instruction::PushConst(Val::Int(1)), Instruction::Return]
+        );
+
+        let tail = Ast::parse_in(ModuleId::USER, "(and 1 2 3)").unwrap();
+        assert_eq!(
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+                .compile_to_instructions(&tail)
+                .unwrap(),
+            vec![
+                Instruction::PushConst(Val::Int(1)),
+                Instruction::JumpIfFalseOrPop(3),
+                Instruction::PushConst(Val::Int(2)),
+                Instruction::JumpIfFalseOrPop(1),
+                Instruction::PushConst(Val::Int(3)),
+                Instruction::Return,
+            ]
+        );
+
+        let non_tail = Ast::parse_in(ModuleId::USER, "(+ (and 1 2))").unwrap();
+        assert_eq!(
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+                .compile_to_instructions(&non_tail)
+                .unwrap(),
+            vec![
+                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::PushConst(Val::Int(1)),
+                Instruction::JumpIfFalseOrPop(1),
+                Instruction::PushConst(Val::Int(2)),
                 Instruction::Eval(1),
                 Instruction::Return,
             ]
@@ -779,6 +865,7 @@ mod tests {
             r#"(define x (import "lib/math.tl"))"#,
             r#"(+ (import "lib/math.tl"))"#,
             r#"(begin (import "lib/math.tl"))"#,
+            r#"(and (import "lib/math.tl"))"#,
         ] {
             let mut modules = HashMap::new();
             let expr = Ast::parse_in(ModuleId::USER, source).unwrap();

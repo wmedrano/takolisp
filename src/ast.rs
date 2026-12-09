@@ -30,6 +30,7 @@ pub enum AstKind {
         name: Symbol,
     },
     Begin(Vec<Ast>),
+    And(Vec<Ast>),
     TopLevel(Vec<Ast>),
     If {
         pred: Box<Ast>,
@@ -124,6 +125,7 @@ impl AstKind {
                         "lambda" => return Self::parse_lambda(rest, span, module),
                         "import" => return Self::parse_import(rest, span, module),
                         "begin" => return Self::parse_begin(rest, module),
+                        "and" => return Self::parse_and(rest, module),
                         _ => {}
                     }
                 }
@@ -291,6 +293,14 @@ impl AstKind {
             .map(|expr| Ast::from_sexpr(expr, module))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(AstKind::Begin(exprs))
+    }
+
+    fn parse_and(args: &[SExpr], module: &ModuleId) -> Result<AstKind, AstBuilderError> {
+        let exprs = args
+            .iter()
+            .map(|expr| Ast::from_sexpr(expr, module))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AstKind::And(exprs))
     }
 
     fn parse_import(
@@ -1170,6 +1180,33 @@ mod tests {
                     },
                 ]),
                 span: (0..11).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn and_parsed_as_and_node() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(and)"),
+            Ok(Ast {
+                kind: AstKind::And(vec![]),
+                span: (0..5).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(and #true 1)"),
+            Ok(Ast {
+                kind: AstKind::And(vec![
+                    Ast {
+                        kind: AstKind::Const(Val::Bool(true)),
+                        span: (5..10).into(),
+                    },
+                    Ast {
+                        kind: AstKind::Const(Val::Int(1)),
+                        span: (11..12).into(),
+                    },
+                ]),
+                span: (0..13).into(),
             })
         );
     }
