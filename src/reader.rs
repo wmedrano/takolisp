@@ -250,6 +250,7 @@ impl<'a, R: Reader> ReaderIter<'a, R> {
                     let source = self.tokenizer.source(token.span);
                     Some(Atom::parse_identifier(source))
                 }
+                TokenKind::Comment => None,
             };
             if let Some(atom) = maybe_atom {
                 self.reader.visit_atom(atom, token)?;
@@ -525,6 +526,48 @@ mod tests {
                 }),
                 Ok(Val::Int(42)),
             ]
+        );
+    }
+
+    #[test]
+    fn comment_only_returns_none() {
+        assert_eq!(read_one("; just a comment"), None);
+        assert_eq!(read_one("; first\n  ;; second\r\n"), None);
+    }
+
+    #[test]
+    fn comments_are_ignored_around_and_inside_values() {
+        assert_eq!(
+            read_one("; leading\n(+ 1 ; inline\n 2) ; trailing"),
+            Some(Ok(Val::List(vec![
+                Val::Symbol("+".into()),
+                Val::Int(1),
+                Val::Int(2),
+            ])))
+        );
+        let values: Vec<_> = ValReader::default()
+            .iter("; header\n1 ; first\n; middle\n(a;inline\nb)\n; footer")
+            .collect();
+        assert_eq!(
+            values,
+            vec![
+                Ok(Val::Int(1)),
+                Ok(Val::List(vec![
+                    Val::Symbol("a".into()),
+                    Val::Symbol("b".into()),
+                ])),
+            ]
+        );
+    }
+
+    #[test]
+    fn unclosed_paren_followed_by_comment_is_error() {
+        assert_eq!(
+            read_one(" (1 2 ; )"),
+            Some(Err(ValReadError {
+                kind: ReaderErrorKind::UnclosedParen,
+                span: (1..2).into(),
+            }))
         );
     }
 }

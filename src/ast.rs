@@ -1137,4 +1137,67 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn comments_only_source_parses_as_nil() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "; only a comment\n;; another"),
+            Ok(Ast {
+                kind: AstKind::Const(Val::Nil),
+                span: (0..0).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn comments_are_ignored_when_building_ast() {
+        let source = "; leading\n(define x ; value\n 1)\n; between\n(+ x 2) ; trailing";
+        let define_start = source.find("(define").unwrap();
+        let define_end = source.find("1)").unwrap() + 2;
+        let eval_start = source.find("(+ x 2)").unwrap();
+        let eval_end = eval_start + "(+ x 2)".len();
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, source),
+            Ok(Ast {
+                span: (define_start..eval_end).into(),
+                kind: AstKind::TopLevel(vec![
+                    Ast {
+                        span: (define_start..define_end).into(),
+                        kind: AstKind::Define {
+                            name: "x".into(),
+                            value: Box::new(Ast {
+                                span: (define_end - 2..define_end - 1).into(),
+                                kind: AstKind::Const(Val::Int(1)),
+                            }),
+                        },
+                    },
+                    Ast {
+                        span: (eval_start..eval_end).into(),
+                        kind: AstKind::Eval {
+                            func: Box::new(Ast {
+                                span: (eval_start + 1..eval_start + 2).into(),
+                                kind: AstKind::Lookup {
+                                    module_alias: None,
+                                    name: "+".into(),
+                                },
+                            }),
+                            args: vec![
+                                Ast {
+                                    span: (eval_start + 3..eval_start + 4).into(),
+                                    kind: AstKind::Lookup {
+                                        module_alias: None,
+                                        name: "x".into(),
+                                    },
+                                },
+                                Ast {
+                                    span: (eval_start + 5..eval_start + 6).into(),
+                                    kind: AstKind::Const(Val::Int(2)),
+                                },
+                            ],
+                        },
+                    },
+                ]),
+            })
+        );
+    }
 }
