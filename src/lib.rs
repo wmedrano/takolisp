@@ -319,8 +319,12 @@ impl Vm {
         n: usize,
         call_frames: &'a mut Vec<CallFrame>,
     ) -> Result<&'a mut CallFrame, VmError> {
-        let stack_start = self.stack.len() - n;
-        let func_idx = stack_start - 1;
+        let stack_start = self
+            .stack
+            .len()
+            .checked_sub(n)
+            .ok_or(VmError::StackUnderflow)?;
+        let func_idx = stack_start.checked_sub(1).ok_or(VmError::StackUnderflow)?;
         let func_val = self.stack[func_idx].clone();
         match func_val {
             Val::NativeFunction(native_function) => {
@@ -331,6 +335,13 @@ impl Vm {
                 call_frames.last_mut().ok_or(VmError::StackUnderflow)
             }
             Val::BytecodeFunction(bytecode_function) => {
+                let expected = bytecode_function.parameters.len();
+                if n != expected {
+                    return Err(VmError::ArityMismatch {
+                        expected,
+                        actual: n,
+                    });
+                }
                 let call_frame = CallFrame {
                     kind: FrameKind::Normal,
                     return_address: ReturnAddress::Stack(func_idx),
@@ -388,6 +399,73 @@ mod tests {
         let mut vm = Vm::new();
         let func = vm.eval_str("(lambda (a b) (+ a b))").unwrap();
         assert_eq!(vm.eval(func, [Val::Int(5), Val::Int(7)]), Ok(Val::Int(12)));
+    }
+
+    #[test]
+    fn bytecode_function_checks_arity_on_eval() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str("((lambda () 1) 2)"),
+            Err(VmError::ArityMismatch {
+                expected: 0,
+                actual: 1,
+            })
+        );
+        assert_eq!(
+            vm.eval_str("((lambda (a b) a) 1)"),
+            Err(VmError::ArityMismatch {
+                expected: 2,
+                actual: 1,
+            })
+        );
+        assert_eq!(
+            vm.eval_str("((lambda (a b) (+ a b)) 1 2 3)"),
+            Err(VmError::ArityMismatch {
+                expected: 2,
+                actual: 3,
+            })
+        );
+
+        vm.eval_str("(define (add a b) (+ a b))").unwrap();
+        assert_eq!(
+            vm.eval_str("(add 1)"),
+            Err(VmError::ArityMismatch {
+                expected: 2,
+                actual: 1,
+            })
+        );
+        assert_eq!(vm.eval_str("(add 1 2)"), Ok(Val::Int(3)));
+
+        let func = vm.eval_str("(lambda (x) x)").unwrap();
+        assert_eq!(
+            vm.eval(func.clone(), []),
+            Err(VmError::ArityMismatch {
+                expected: 1,
+                actual: 0,
+            })
+        );
+        assert_eq!(
+            vm.eval(func.clone(), [Val::Int(1), Val::Int(2)]),
+            Err(VmError::ArityMismatch {
+                expected: 1,
+                actual: 2,
+            })
+        );
+        assert_eq!(vm.eval(func, [Val::Int(42)]), Ok(Val::Int(42)));
+    }
+
+    #[test]
+    fn eval_with_insufficient_stack_returns_stack_underflow() {
+        use crate::val::function::BytecodeFunction;
+
+        let mut vm = Vm::new();
+        let func = Val::BytecodeFunction(BytecodeFunction {
+            module: ModuleId::USER,
+            name: None,
+            parameters: vec![],
+            instructions: [Instruction::Eval(1), Instruction::Return].into(),
+        });
+        assert_eq!(vm.eval(func, []), Err(VmError::StackUnderflow));
     }
 
     #[test]

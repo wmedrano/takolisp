@@ -106,6 +106,10 @@ pub enum VmError {
     NotCallable(Val),
     MissingArgument,
     TooManyArguments,
+    ArityMismatch {
+        expected: usize,
+        actual: usize,
+    },
     IntegerOverflow,
     InvalidType {
         expected: &'static str,
@@ -156,6 +160,14 @@ impl std::fmt::Display for VmError {
             VmError::NotCallable(val) => write!(f, "value is not callable: {val}"),
             VmError::MissingArgument => f.write_str("missing argument"),
             VmError::TooManyArguments => f.write_str("too many arguments"),
+            VmError::ArityMismatch { expected, actual } => {
+                let noun = if *expected == 1 {
+                    "argument"
+                } else {
+                    "arguments"
+                };
+                write!(f, "expected {expected} {noun}, got {actual}")
+            }
             VmError::IntegerOverflow => f.write_str("integer overflow"),
             VmError::InvalidType { expected, actual } => {
                 write!(f, "invalid type: expected {expected}, got {actual}")
@@ -291,6 +303,34 @@ mod tests {
 #[cfg(test)]
 mod error_display_tests {
     use super::*;
+
+    #[test]
+    fn arity_mismatch_is_readable() {
+        assert_eq!(
+            VmError::ArityMismatch {
+                expected: 0,
+                actual: 1,
+            }
+            .to_string(),
+            "expected 0 arguments, got 1"
+        );
+        assert_eq!(
+            VmError::ArityMismatch {
+                expected: 1,
+                actual: 0,
+            }
+            .to_string(),
+            "expected 1 argument, got 0"
+        );
+        assert_eq!(
+            VmError::ArityMismatch {
+                expected: 2,
+                actual: 3,
+            }
+            .to_string(),
+            "expected 2 arguments, got 3"
+        );
+    }
 
     #[test]
     fn module_load_error_is_readable() {
