@@ -107,6 +107,7 @@ pub enum VmError {
     MissingArgument,
     TooManyArguments,
     ArityMismatch {
+        func: Val,
         expected: usize,
         actual: usize,
     },
@@ -160,13 +161,17 @@ impl std::fmt::Display for VmError {
             VmError::NotCallable(val) => write!(f, "value is not callable: {val}"),
             VmError::MissingArgument => f.write_str("missing argument"),
             VmError::TooManyArguments => f.write_str("too many arguments"),
-            VmError::ArityMismatch { expected, actual } => {
+            VmError::ArityMismatch {
+                func,
+                expected,
+                actual,
+            } => {
                 let noun = if *expected == 1 {
                     "argument"
                 } else {
                     "arguments"
                 };
-                write!(f, "expected {expected} {noun}, got {actual}")
+                write!(f, "{func}: expected {expected} {noun}, got {actual}")
             }
             VmError::IntegerOverflow => f.write_str("integer overflow"),
             VmError::InvalidType { expected, actual } => {
@@ -306,29 +311,45 @@ mod error_display_tests {
 
     #[test]
     fn arity_mismatch_is_readable() {
+        let anon_fn = Val::BytecodeFunction(BytecodeFunction {
+            module: crate::ModuleId::internal("test"),
+            name: None,
+            parameters: vec![],
+            instructions: std::sync::Arc::new([]),
+        });
+        let named_fn = Val::BytecodeFunction(BytecodeFunction {
+            module: crate::ModuleId::internal("test"),
+            name: Some("add".into()),
+            parameters: vec!["a".into(), "b".into()],
+            instructions: std::sync::Arc::new([]),
+        });
+
         assert_eq!(
             VmError::ArityMismatch {
+                func: anon_fn.clone(),
                 expected: 0,
                 actual: 1,
             }
             .to_string(),
-            "expected 0 arguments, got 1"
+            "#<fn>: expected 0 arguments, got 1"
         );
         assert_eq!(
             VmError::ArityMismatch {
+                func: anon_fn,
                 expected: 1,
                 actual: 0,
             }
             .to_string(),
-            "expected 1 argument, got 0"
+            "#<fn>: expected 1 argument, got 0"
         );
         assert_eq!(
             VmError::ArityMismatch {
+                func: named_fn,
                 expected: 2,
                 actual: 3,
             }
             .to_string(),
-            "expected 2 arguments, got 3"
+            "#<fn add>: expected 2 arguments, got 3"
         );
     }
 

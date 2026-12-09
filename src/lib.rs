@@ -338,6 +338,7 @@ impl Vm {
                 let expected = bytecode_function.parameters.len();
                 if n != expected {
                     return Err(VmError::ArityMismatch {
+                        func: Val::BytecodeFunction(bytecode_function),
                         expected,
                         actual: n,
                     });
@@ -404,32 +405,40 @@ mod tests {
     #[test]
     fn bytecode_function_checks_arity_on_eval() {
         let mut vm = Vm::new();
+        let zero_arg_fn = vm.eval_str("(lambda () 1)").unwrap();
         assert_eq!(
             vm.eval_str("((lambda () 1) 2)"),
             Err(VmError::ArityMismatch {
+                func: zero_arg_fn,
                 expected: 0,
                 actual: 1,
             })
         );
+        let two_arg_fn = vm.eval_str("(lambda (a b) a)").unwrap();
         assert_eq!(
             vm.eval_str("((lambda (a b) a) 1)"),
             Err(VmError::ArityMismatch {
+                func: two_arg_fn,
                 expected: 2,
                 actual: 1,
             })
         );
+        let add_lambda = vm.eval_str("(lambda (a b) (+ a b))").unwrap();
         assert_eq!(
             vm.eval_str("((lambda (a b) (+ a b)) 1 2 3)"),
             Err(VmError::ArityMismatch {
+                func: add_lambda,
                 expected: 2,
                 actual: 3,
             })
         );
 
         vm.eval_str("(define (add a b) (+ a b))").unwrap();
+        let add_fn = vm.eval_str("add").unwrap();
         assert_eq!(
             vm.eval_str("(add 1)"),
             Err(VmError::ArityMismatch {
+                func: add_fn,
                 expected: 2,
                 actual: 1,
             })
@@ -440,6 +449,7 @@ mod tests {
         assert_eq!(
             vm.eval(func.clone(), []),
             Err(VmError::ArityMismatch {
+                func: func.clone(),
                 expected: 1,
                 actual: 0,
             })
@@ -447,6 +457,7 @@ mod tests {
         assert_eq!(
             vm.eval(func.clone(), [Val::Int(1), Val::Int(2)]),
             Err(VmError::ArityMismatch {
+                func: func.clone(),
                 expected: 1,
                 actual: 2,
             })
