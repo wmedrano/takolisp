@@ -3,19 +3,46 @@ use crate::{
     val::{Symbol, Val, VmError, function::NativeFunction},
 };
 
-pub const IS_NIL_FN: NativeFunction = NativeFunction::new(is_nil_fn);
-pub const IS_BOOL_FN: NativeFunction = NativeFunction::new(is_bool_fn);
-pub const IS_INT_FN: NativeFunction = NativeFunction::new(is_int_fn);
-pub const IS_FLOAT_FN: NativeFunction = NativeFunction::new(is_float_fn);
-pub const IS_NUMBER_FN: NativeFunction = NativeFunction::new(is_number_fn);
-pub const IS_STRING_FN: NativeFunction = NativeFunction::new(is_string_fn);
-pub const IS_SYMBOL_FN: NativeFunction = NativeFunction::new(is_symbol_fn);
-pub const IS_LIST_FN: NativeFunction = NativeFunction::new(is_list_fn);
-pub const IS_FN_FN: NativeFunction = NativeFunction::new(is_fn_fn);
-pub const TYPE_OF_FN: NativeFunction = NativeFunction::new(type_of_fn);
-pub const STR_FN: NativeFunction = NativeFunction::new(str_fn);
-pub const INT_FN: NativeFunction = NativeFunction::new(int_fn);
-pub const FLOAT_FN: NativeFunction = NativeFunction::new(float_fn);
+pub static IS_NIL_FN: NativeFunction =
+    NativeFunction::new(is_nil_fn, "(nil? val)\nReturn #true if val is nil.");
+pub static IS_BOOL_FN: NativeFunction =
+    NativeFunction::new(is_bool_fn, "(bool? val)\nReturn #true if val is a boolean.");
+pub static IS_INT_FN: NativeFunction =
+    NativeFunction::new(is_int_fn, "(int? val)\nReturn #true if val is an integer.");
+pub static IS_FLOAT_FN: NativeFunction =
+    NativeFunction::new(is_float_fn, "(float? val)\nReturn #true if val is a float.");
+pub static IS_NUMBER_FN: NativeFunction = NativeFunction::new(
+    is_number_fn,
+    "(number? val)\nReturn #true if val is an integer or float.",
+);
+pub static IS_STRING_FN: NativeFunction = NativeFunction::new(
+    is_string_fn,
+    "(string? val)\nReturn #true if val is a string.",
+);
+pub static IS_SYMBOL_FN: NativeFunction = NativeFunction::new(
+    is_symbol_fn,
+    "(symbol? val)\nReturn #true if val is a symbol.",
+);
+pub static IS_LIST_FN: NativeFunction =
+    NativeFunction::new(is_list_fn, "(list? val)\nReturn #true if val is a list.");
+pub static IS_FN_FN: NativeFunction =
+    NativeFunction::new(is_fn_fn, "(fn? val)\nReturn #true if val is a function.");
+pub static TYPE_OF_FN: NativeFunction = NativeFunction::new(
+    type_of_fn,
+    "(type-of val)\nReturn a symbol naming the type of val.",
+);
+pub static STR_FN: NativeFunction = NativeFunction::new(
+    str_fn,
+    "(str val ...)\nFormat and concatenate all arguments into a string (strings are included unquoted).",
+);
+pub static INT_FN: NativeFunction = NativeFunction::new(
+    int_fn,
+    "(int val)\nConvert a number (truncating floats toward zero) or numeric string to an integer.",
+);
+pub static FLOAT_FN: NativeFunction = NativeFunction::new(
+    float_fn,
+    "(float val)\nConvert a number or numeric string to a float.",
+);
 
 fn is_nil_fn(args: &[Val]) -> Result<Val, VmError> {
     let [val] = exact_args::<1>(args)?;

@@ -17,62 +17,63 @@ pub use math::*;
 pub use string::*;
 pub use types::*;
 
+const BUILTINS: &[(&str, &'static NativeFunction)] = &[
+    // Math, comparisons, and equality
+    ("+", &PLUS_FN),
+    ("-", &MINUS_FN),
+    ("*", &MULTIPLY_FN),
+    ("/", &DIVIDE_FN),
+    ("mod", &MOD_FN),
+    ("abs", &ABS_FN),
+    ("min", &MIN_FN),
+    ("max", &MAX_FN),
+    ("<", &LESS_THAN_FN),
+    (">", &GREATER_THAN_FN),
+    ("<=", &LESS_THAN_OR_EQUAL_FN),
+    (">=", &GREATER_THAN_OR_EQUAL_FN),
+    ("=", &EQUAL_FN),
+    ("!=", &NOT_EQUAL_FN),
+    ("eq?", &EQ_FN),
+    ("not", &NOT_FN),
+    // Lists and polymorphic collections
+    ("list", &LIST_FN),
+    ("len", &LEN_FN),
+    ("empty?", &EMPTY_FN),
+    ("first", &FIRST_FN),
+    ("last", &LAST_FN),
+    ("rest", &REST_FN),
+    ("nth", &NTH_FN),
+    ("concat", &CONCAT_FN),
+    ("push!", &PUSH_FN),
+    ("pop!", &POP_FN),
+    ("set-n!", &SET_N_FN),
+    ("clear!", &CLEAR_FN),
+    // Strings
+    ("str-slice", &STR_SLICE_FN),
+    ("str-split", &STR_SPLIT_FN),
+    ("str-contains?", &STR_CONTAINS_FN),
+    ("str-trim", &STR_TRIM_FN),
+    // Type predicates and conversions
+    ("nil?", &IS_NIL_FN),
+    ("bool?", &IS_BOOL_FN),
+    ("int?", &IS_INT_FN),
+    ("float?", &IS_FLOAT_FN),
+    ("number?", &IS_NUMBER_FN),
+    ("string?", &IS_STRING_FN),
+    ("symbol?", &IS_SYMBOL_FN),
+    ("list?", &IS_LIST_FN),
+    ("fn?", &IS_FN_FN),
+    ("type-of", &TYPE_OF_FN),
+    ("str", &STR_FN),
+    ("int", &INT_FN),
+    ("float", &FLOAT_FN),
+    // I/O
+    ("print", &PRINT_FN),
+    ("println", &PRINTLN_FN),
+];
+
 pub fn register(module: &mut Module) {
-    for (name, func) in [
-        // Math, comparisons, and equality
-        ("+", &PLUS_FN),
-        ("-", &MINUS_FN),
-        ("*", &MULTIPLY_FN),
-        ("/", &DIVIDE_FN),
-        ("mod", &MOD_FN),
-        ("abs", &ABS_FN),
-        ("min", &MIN_FN),
-        ("max", &MAX_FN),
-        ("<", &LESS_THAN_FN),
-        (">", &GREATER_THAN_FN),
-        ("<=", &LESS_THAN_OR_EQUAL_FN),
-        (">=", &GREATER_THAN_OR_EQUAL_FN),
-        ("=", &EQUAL_FN),
-        ("!=", &NOT_EQUAL_FN),
-        ("eq?", &EQ_FN),
-        ("not", &NOT_FN),
-        // Lists and polymorphic collections
-        ("list", &LIST_FN),
-        ("len", &LEN_FN),
-        ("empty?", &EMPTY_FN),
-        ("first", &FIRST_FN),
-        ("last", &LAST_FN),
-        ("rest", &REST_FN),
-        ("nth", &NTH_FN),
-        ("concat", &CONCAT_FN),
-        ("push!", &PUSH_FN),
-        ("pop!", &POP_FN),
-        ("set-n!", &SET_N_FN),
-        ("clear!", &CLEAR_FN),
-        // Strings
-        ("str-slice", &STR_SLICE_FN),
-        ("str-split", &STR_SPLIT_FN),
-        ("str-contains?", &STR_CONTAINS_FN),
-        ("str-trim", &STR_TRIM_FN),
-        // Type predicates and conversions
-        ("nil?", &IS_NIL_FN),
-        ("bool?", &IS_BOOL_FN),
-        ("int?", &IS_INT_FN),
-        ("float?", &IS_FLOAT_FN),
-        ("number?", &IS_NUMBER_FN),
-        ("string?", &IS_STRING_FN),
-        ("symbol?", &IS_SYMBOL_FN),
-        ("list?", &IS_LIST_FN),
-        ("fn?", &IS_FN_FN),
-        ("type-of", &TYPE_OF_FN),
-        ("str", &STR_FN),
-        ("int", &INT_FN),
-        ("float", &FLOAT_FN),
-        // I/O
-        ("print", &PRINT_FN),
-        ("println", &PRINTLN_FN),
-    ] as [(&str, &'static NativeFunction); 47]
-    {
+    for &(name, func) in BUILTINS {
         module.insert(name, Val::NativeFunction(func));
     }
 }
@@ -109,6 +110,29 @@ pub(crate) fn write_val_unquoted(out: &mut String, value: &Val) {
         Val::String(s) => out.push_str(s),
         _ => {
             let _ = write!(out, "{value}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_builtins_have_matching_docstrings() {
+        for &(name, func) in BUILTINS {
+            let doc = func.docstring();
+            assert!(!doc.is_empty(), "builtin `{name}` has an empty docstring");
+            let first_line = doc.lines().next().unwrap_or("");
+            assert!(
+                first_line.starts_with(&format!("({name} "))
+                    || first_line == format!("({name})"),
+                "builtin `{name}` docstring should start with usage signature, got: {first_line:?}"
+            );
+            assert!(
+                doc.lines().nth(1).is_some_and(|line| !line.trim().is_empty()),
+                "builtin `{name}` docstring should include a description line"
+            );
         }
     }
 }

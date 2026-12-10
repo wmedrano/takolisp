@@ -3,10 +3,22 @@ use crate::{
     val::{Val, VmError, function::NativeFunction},
 };
 
-pub const STR_SLICE_FN: NativeFunction = NativeFunction::new(str_slice_fn);
-pub const STR_SPLIT_FN: NativeFunction = NativeFunction::new(str_split_fn);
-pub const STR_CONTAINS_FN: NativeFunction = NativeFunction::new(str_contains_fn);
-pub const STR_TRIM_FN: NativeFunction = NativeFunction::new(str_trim_fn);
+pub static STR_SLICE_FN: NativeFunction = NativeFunction::new(
+    str_slice_fn,
+    "(str-slice s start [end])\nReturn the substring of s from character index start to end (defaulting to the end of s).",
+);
+pub static STR_SPLIT_FN: NativeFunction = NativeFunction::new(
+    str_split_fn,
+    "(str-split s sep)\nSplit s by sep into a list of strings (an empty sep splits into individual characters).",
+);
+pub static STR_CONTAINS_FN: NativeFunction = NativeFunction::new(
+    str_contains_fn,
+    "(str-contains? s substr)\nReturn #true if s contains substr.",
+);
+pub static STR_TRIM_FN: NativeFunction = NativeFunction::new(
+    str_trim_fn,
+    "(str-trim s)\nReturn s with leading and trailing whitespace removed.",
+);
 
 fn checked_slice_bound(index: i64, len: usize) -> Result<usize, VmError> {
     usize::try_from(index)

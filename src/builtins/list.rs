@@ -3,18 +3,54 @@ use crate::{
     val::{SharedMut, Val, VmError, function::NativeFunction},
 };
 
-pub const LIST_FN: NativeFunction = NativeFunction::new(list_fn);
-pub const LEN_FN: NativeFunction = NativeFunction::new(len_fn);
-pub const EMPTY_FN: NativeFunction = NativeFunction::new(empty_fn);
-pub const FIRST_FN: NativeFunction = NativeFunction::new(first_fn);
-pub const LAST_FN: NativeFunction = NativeFunction::new(last_fn);
-pub const REST_FN: NativeFunction = NativeFunction::new(rest_fn);
-pub const NTH_FN: NativeFunction = NativeFunction::new(nth_fn);
-pub const CONCAT_FN: NativeFunction = NativeFunction::new(concat_fn);
-pub const PUSH_FN: NativeFunction = NativeFunction::new(push_fn);
-pub const POP_FN: NativeFunction = NativeFunction::new(pop_fn);
-pub const SET_N_FN: NativeFunction = NativeFunction::new(set_n_fn);
-pub const CLEAR_FN: NativeFunction = NativeFunction::new(clear_fn);
+pub static LIST_FN: NativeFunction = NativeFunction::new(
+    list_fn,
+    "(list val ...)\nCreate a new list containing the given arguments.",
+);
+pub static LEN_FN: NativeFunction = NativeFunction::new(
+    len_fn,
+    "(len coll)\nReturn the number of elements in a list or characters in a string.",
+);
+pub static EMPTY_FN: NativeFunction = NativeFunction::new(
+    empty_fn,
+    "(empty? coll)\nReturn #true if a list or string is empty.",
+);
+pub static FIRST_FN: NativeFunction = NativeFunction::new(
+    first_fn,
+    "(first list)\nReturn the first element of a list, or nil if it is empty.",
+);
+pub static LAST_FN: NativeFunction = NativeFunction::new(
+    last_fn,
+    "(last list)\nReturn the last element of a list, or nil if it is empty.",
+);
+pub static REST_FN: NativeFunction = NativeFunction::new(
+    rest_fn,
+    "(rest list)\nReturn a new list containing all elements after the first, or () if empty.",
+);
+pub static NTH_FN: NativeFunction = NativeFunction::new(
+    nth_fn,
+    "(nth coll index)\nReturn the 0-based element of a list or single-character string at index.",
+);
+pub static CONCAT_FN: NativeFunction = NativeFunction::new(
+    concat_fn,
+    "(concat list ...)\nReturn a new list formed by concatenating the given lists.",
+);
+pub static PUSH_FN: NativeFunction = NativeFunction::new(
+    push_fn,
+    "(push! list val ...)\nAppend one or more values to a list in place and return the list.",
+);
+pub static POP_FN: NativeFunction = NativeFunction::new(
+    pop_fn,
+    "(pop! list)\nRemove and return the last element of a list, or nil if it is empty.",
+);
+pub static SET_N_FN: NativeFunction = NativeFunction::new(
+    set_n_fn,
+    "(set-n! list index val)\nReplace the element at the 0-based index of a list in place and return the list.",
+);
+pub static CLEAR_FN: NativeFunction = NativeFunction::new(
+    clear_fn,
+    "(clear! list)\nRemove all elements from a list in place and return the list.",
+);
 
 fn expect_list(value: &Val) -> Result<&SharedMut<Vec<Val>>, VmError> {
     match value {
