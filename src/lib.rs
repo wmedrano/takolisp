@@ -42,6 +42,7 @@ impl From<CompilerError> for VmError {
                 existing,
                 new,
             },
+            CompilerError::ClosuresNotImplemented(_) => VmError::NotImplemented("closures"),
         }
     }
 }
@@ -634,6 +635,19 @@ mod tests {
         assert_eq!(
             vm.eval_str("((lambda (x) (+ x ((lambda (y) (+ y 1)) 10) x)) 5)"),
             Ok(Val::Int(21))
+        );
+    }
+
+    #[test]
+    fn closure_returns_not_implemented_error() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str("(lambda (x) (lambda (y) (+ x y)))"),
+            Err(VmError::NotImplemented("closures"))
+        );
+        assert_eq!(
+            vm.eval_str("((lambda (x) ((lambda (x) (+ x 1)) 10)) 5)"),
+            Ok(Val::Int(11))
         );
     }
 

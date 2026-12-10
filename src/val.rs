@@ -167,6 +167,7 @@ pub enum VmError {
         path: std::path::PathBuf,
         error: Box<VmError>,
     },
+    NotImplemented(&'static str),
 }
 
 impl std::fmt::Display for IoError {
@@ -239,6 +240,7 @@ impl std::fmt::Display for VmError {
             VmError::ModuleLoadError { path, error } => {
                 write!(f, "failed to load {}: {error}", path.display())
             }
+            VmError::NotImplemented(what) => write!(f, "not implemented: {what}"),
         }
     }
 }
@@ -497,6 +499,10 @@ mod error_display_tests {
         assert_eq!(
             VmError::IoError(IoError::WriteStdout(std::io::ErrorKind::BrokenPipe)).to_string(),
             "could not write to stdout: broken pipe"
+        );
+        assert_eq!(
+            VmError::NotImplemented("closures").to_string(),
+            "not implemented: closures"
         );
     }
 }
