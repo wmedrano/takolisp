@@ -30,6 +30,8 @@ pub enum AstKind {
         name: Symbol,
     },
     Begin(Vec<Ast>),
+    And(Vec<Ast>),
+    Or(Vec<Ast>),
     TopLevel(Vec<Ast>),
     If {
         pred: Box<Ast>,
@@ -123,6 +125,9 @@ impl AstKind {
                         "if" => return Self::parse_if(rest, span, module),
                         "lambda" => return Self::parse_lambda(rest, span, module),
                         "import" => return Self::parse_import(rest, span, module),
+                        "begin" => return Self::parse_begin(rest, module),
+                        "and" => return Self::parse_and(rest, module),
+                        "or" => return Self::parse_or(rest, module),
                         _ => {}
                     }
                 }
@@ -282,6 +287,30 @@ impl AstKind {
             parameters,
             body,
         })
+    }
+
+    fn parse_begin(args: &[SExpr], module: &ModuleId) -> Result<AstKind, AstBuilderError> {
+        let exprs = args
+            .iter()
+            .map(|expr| Ast::from_sexpr(expr, module))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AstKind::Begin(exprs))
+    }
+
+    fn parse_and(args: &[SExpr], module: &ModuleId) -> Result<AstKind, AstBuilderError> {
+        let exprs = args
+            .iter()
+            .map(|expr| Ast::from_sexpr(expr, module))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AstKind::And(exprs))
+    }
+
+    fn parse_or(args: &[SExpr], module: &ModuleId) -> Result<AstKind, AstBuilderError> {
+        let exprs = args
+            .iter()
+            .map(|expr| Ast::from_sexpr(expr, module))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AstKind::Or(exprs))
     }
 
     fn parse_import(
@@ -1134,6 +1163,87 @@ mod tests {
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidImport,
                 span: (8..10).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn begin_parsed_as_begin_node() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(begin)"),
+            Ok(Ast {
+                kind: AstKind::Begin(vec![]),
+                span: (0..7).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(begin 1 2)"),
+            Ok(Ast {
+                kind: AstKind::Begin(vec![
+                    Ast {
+                        kind: AstKind::Const(Val::Int(1)),
+                        span: (7..8).into(),
+                    },
+                    Ast {
+                        kind: AstKind::Const(Val::Int(2)),
+                        span: (9..10).into(),
+                    },
+                ]),
+                span: (0..11).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn and_parsed_as_and_node() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(and)"),
+            Ok(Ast {
+                kind: AstKind::And(vec![]),
+                span: (0..5).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(and #true 1)"),
+            Ok(Ast {
+                kind: AstKind::And(vec![
+                    Ast {
+                        kind: AstKind::Const(Val::Bool(true)),
+                        span: (5..10).into(),
+                    },
+                    Ast {
+                        kind: AstKind::Const(Val::Int(1)),
+                        span: (11..12).into(),
+                    },
+                ]),
+                span: (0..13).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn or_parsed_as_or_node() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(or)"),
+            Ok(Ast {
+                kind: AstKind::Or(vec![]),
+                span: (0..4).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(or #false 1)"),
+            Ok(Ast {
+                kind: AstKind::Or(vec![
+                    Ast {
+                        kind: AstKind::Const(Val::Bool(false)),
+                        span: (4..10).into(),
+                    },
+                    Ast {
+                        kind: AstKind::Const(Val::Int(1)),
+                        span: (11..12).into(),
+                    },
+                ]),
+                span: (0..13).into(),
             })
         );
     }
