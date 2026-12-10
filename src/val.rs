@@ -2,8 +2,10 @@ use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use smol_str::SmolStr;
 
 pub mod function;
+pub mod shared;
 
 use function::{BytecodeFunction, NativeFunction};
+pub use shared::{BorrowError, BorrowMutError, Shared, SharedMut, SharedRef, SharedRefMut};
 
 /// Contains a value from the Vm.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -14,11 +16,11 @@ pub enum Val {
     Bool(bool),
     Int(i64),
     Float(f64),
-    String(String),
+    String(Shared<str>),
     Symbol(Symbol),
-    List(Vec<Val>),
+    List(SharedMut<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
-    BytecodeFunction(BytecodeFunction),
+    BytecodeFunction(Shared<BytecodeFunction>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -52,6 +54,7 @@ impl Val {
             Val::String(s) => write!(f, "{s:?}"),
             Val::Symbol(sym) => write!(f, "{sym}"),
             Val::List(items) => {
+                let items = items.borrow();
                 if items.is_empty() {
                     return f.write_str("()");
                 }
@@ -240,9 +243,9 @@ mod tests {
         assert!(!Val::Nil.is_falsey());
         assert!(!Val::Int(0).is_falsey());
         assert!(!Val::Float(0.0).is_falsey());
-        assert!(!Val::String(String::new()).is_falsey());
+        assert!(!Val::String(Shared::default()).is_falsey());
         assert!(!Val::Symbol("false".into()).is_falsey());
-        assert!(!Val::List(vec![]).is_falsey());
+        assert!(!Val::List(vec![].into()).is_falsey());
     }
 
     #[test]
@@ -269,26 +272,29 @@ mod tests {
             module: crate::ModuleId::internal("test"),
             name: Some("add".into()),
             parameters: vec![],
-            instructions: std::sync::Arc::new([]),
+            instructions: Shared::default(),
         };
-        assert_eq!(Val::BytecodeFunction(named_fn).to_string(), "#<fn add>");
+        assert_eq!(Val::BytecodeFunction(named_fn.into()).to_string(), "#<fn add>");
 
         let anon_fn = BytecodeFunction {
             module: crate::ModuleId::internal("test"),
             name: None,
             parameters: vec![],
-            instructions: std::sync::Arc::new([]),
+            instructions: Shared::default(),
         };
-        assert_eq!(Val::BytecodeFunction(anon_fn).to_string(), "#<fn>");
+        assert_eq!(Val::BytecodeFunction(anon_fn.into()).to_string(), "#<fn>");
     }
 
     #[test]
     fn lists_display_with_parentheses() {
-        let empty = Val::List(vec![]);
-        let nested = Val::List(vec![
-            Val::Int(1),
-            Val::List(vec![Val::Int(2), Val::List(vec![Val::Int(3)])]),
-        ]);
+        let empty = Val::List(vec![].into());
+        let nested = Val::List(
+            vec![
+                Val::Int(1),
+                Val::List(vec![Val::Int(2), Val::List(vec![Val::Int(3)].into())].into()),
+            ]
+            .into(),
+        );
 
         assert_eq!(empty.to_string(), "()");
         assert_eq!(nested.to_string(), "(1 (2 (3)))");
@@ -298,10 +304,44 @@ mod tests {
     fn nested_lists_beyond_max_depth_truncate_with_ellipsis() {
         let mut deep = Val::Int(1);
         for _ in 0..100 {
-            deep = Val::List(vec![deep]);
+            deep = Val::List(vec![deep].into());
         }
 
         assert!(deep.to_string().contains("(...)"));
+    }
+
+    #[test]
+    fn cloned_vals_share_underlying_allocations() {
+        let s1 = Val::String("hello".into());
+        let s2 = s1.clone();
+        let (Val::String(a), Val::String(b)) = (&s1, &s2) else {
+            unreachable!();
+        };
+        assert!(Shared::ptr_eq(a, b));
+
+        let l1 = Val::List(vec![Val::Int(1)].into());
+        let l2 = l1.clone();
+        let (Val::List(la), Val::List(lb)) = (&l1, &l2) else {
+            unreachable!();
+        };
+        assert!(SharedMut::ptr_eq(la, lb));
+        la.borrow_mut().push(Val::Int(2));
+        assert_eq!(&*lb.borrow(), &[Val::Int(1), Val::Int(2)]);
+
+        let f1 = Val::BytecodeFunction(
+            BytecodeFunction {
+                module: crate::ModuleId::internal("test"),
+                name: Some("f".into()),
+                parameters: vec![],
+                instructions: Shared::default(),
+            }
+            .into(),
+        );
+        let f2 = f1.clone();
+        let (Val::BytecodeFunction(fa), Val::BytecodeFunction(fb)) = (&f1, &f2) else {
+            unreachable!();
+        };
+        assert!(Shared::ptr_eq(fa, fb));
     }
 }
 
@@ -311,18 +351,24 @@ mod error_display_tests {
 
     #[test]
     fn arity_mismatch_is_readable() {
-        let anon_fn = Val::BytecodeFunction(BytecodeFunction {
-            module: crate::ModuleId::internal("test"),
-            name: None,
-            parameters: vec![],
-            instructions: std::sync::Arc::new([]),
-        });
-        let named_fn = Val::BytecodeFunction(BytecodeFunction {
-            module: crate::ModuleId::internal("test"),
-            name: Some("add".into()),
-            parameters: vec!["a".into(), "b".into()],
-            instructions: std::sync::Arc::new([]),
-        });
+        let anon_fn = Val::BytecodeFunction(
+            BytecodeFunction {
+                module: crate::ModuleId::internal("test"),
+                name: None,
+                parameters: vec![],
+                instructions: Shared::default(),
+            }
+            .into(),
+        );
+        let named_fn = Val::BytecodeFunction(
+            BytecodeFunction {
+                module: crate::ModuleId::internal("test"),
+                name: Some("add".into()),
+                parameters: vec!["a".into(), "b".into()],
+                instructions: Shared::default(),
+            }
+            .into(),
+        );
 
         assert_eq!(
             VmError::ArityMismatch {

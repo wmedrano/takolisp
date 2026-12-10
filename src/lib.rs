@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use smol_str::SmolStr;
 
@@ -6,7 +6,7 @@ use crate::{
     ast::Ast,
     compiler::{Compiler, CompilerError},
     module::LoadState,
-    val::{IoError, Val, VmError, function::Instruction},
+    val::{IoError, Shared, Val, VmError, function::Instruction},
 };
 /// Parse text into AST (abstract syntax tree).
 pub mod ast;
@@ -79,7 +79,7 @@ struct CallFrame {
     kind: FrameKind,
     return_address: ReturnAddress,
     module_id: ModuleId,
-    instructions: Arc<[Instruction]>,
+    instructions: Shared<[Instruction]>,
     instruction_idx: usize,
     stack_start: usize,
 }
@@ -147,7 +147,7 @@ impl Vm {
         module_id: ModuleId,
         source: SmolStr,
         as_module: bool,
-    ) -> Result<Arc<[Instruction]>, VmError> {
+    ) -> Result<Shared<[Instruction]>, VmError> {
         self.module_or_init(&module_id);
         let ast = Ast::parse_in(module_id.clone(), &source)
             .map_err(|error| VmError::ParseError { source, error })?;
@@ -341,9 +341,9 @@ impl Vm {
             .checked_sub(n)
             .ok_or(VmError::StackUnderflow)?;
         let func_idx = stack_start.checked_sub(1).ok_or(VmError::StackUnderflow)?;
-        let func_val = self.stack[func_idx].clone();
-        match func_val {
+        match &self.stack[func_idx] {
             Val::NativeFunction(native_function) => {
+                let native_function = *native_function;
                 let args = &self.stack[stack_start..];
                 let ret = native_function.eval(args)?;
                 self.stack[func_idx] = ret;
@@ -354,7 +354,7 @@ impl Vm {
                 let expected = bytecode_function.parameters.len();
                 if n != expected {
                     return Err(VmError::ArityMismatch {
-                        func: Val::BytecodeFunction(bytecode_function),
+                        func: Val::BytecodeFunction(bytecode_function.clone()),
                         expected,
                         actual: n,
                     });
@@ -362,15 +362,15 @@ impl Vm {
                 let call_frame = CallFrame {
                     kind: FrameKind::Normal,
                     return_address: ReturnAddress::Stack(func_idx),
-                    module_id: bytecode_function.module,
-                    instructions: bytecode_function.instructions,
+                    module_id: bytecode_function.module.clone(),
+                    instructions: bytecode_function.instructions.clone(),
                     instruction_idx: 0,
                     stack_start,
                 };
                 call_frames.push(call_frame);
                 call_frames.last_mut().ok_or(VmError::StackUnderflow)
             }
-            _ => Err(VmError::NotCallable(func_val)),
+            other => Err(VmError::NotCallable(other.clone())),
         }
     }
 }
@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(vm.eval_str("(and #false)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(and 42)"), Ok(Val::Int(42)));
         assert_eq!(vm.eval_str("(and 1 2 3)"), Ok(Val::Int(3)));
-        assert_eq!(vm.eval_str(r#"(and 0 "")"#), Ok(Val::String(String::new())));
+        assert_eq!(vm.eval_str(r#"(and 0 "")"#), Ok(Val::String(Shared::default())));
         assert_eq!(vm.eval_str("(and #false (1))"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(and 1 #false (1))"), Ok(Val::Bool(false)));
         assert_eq!(
@@ -566,12 +566,15 @@ mod tests {
         use crate::val::function::BytecodeFunction;
 
         let mut vm = Vm::new();
-        let func = Val::BytecodeFunction(BytecodeFunction {
-            module: ModuleId::USER,
-            name: None,
-            parameters: vec![],
-            instructions: [Instruction::Eval(1), Instruction::Return].into(),
-        });
+        let func = Val::BytecodeFunction(
+            BytecodeFunction {
+                module: ModuleId::USER,
+                name: None,
+                parameters: vec![],
+                instructions: [Instruction::Eval(1), Instruction::Return].into(),
+            }
+            .into(),
+        );
         assert_eq!(vm.eval(func, []), Err(VmError::StackUnderflow));
     }
 
@@ -801,18 +804,21 @@ mod tests {
 
         let mut vm = Vm::new();
         let missing_mod = ModuleId::internal("missing");
-        let func = Val::BytecodeFunction(BytecodeFunction {
-            module: missing_mod.clone(),
-            name: None,
-            parameters: vec![],
-            instructions: [
-                Instruction::PushConst(Val::Int(42)),
-                Instruction::Define(crate::val::Symbol::from("x")),
-                Instruction::PushConst(Val::Nil),
-                Instruction::Return,
-            ]
+        let func = Val::BytecodeFunction(
+            BytecodeFunction {
+                module: missing_mod.clone(),
+                name: None,
+                parameters: vec![],
+                instructions: [
+                    Instruction::PushConst(Val::Int(42)),
+                    Instruction::Define(crate::val::Symbol::from("x")),
+                    Instruction::PushConst(Val::Nil),
+                    Instruction::Return,
+                ]
+                .into(),
+            }
             .into(),
-        });
+        );
 
         assert_eq!(vm.eval(func, []), Err(VmError::ModuleNotFound(missing_mod)));
     }
@@ -916,17 +922,20 @@ mod tests {
         vm.module_or_init(&file_mod);
         assert!(!vm.module(&file_mod).unwrap().is_loaded());
 
-        let func = Val::BytecodeFunction(BytecodeFunction {
-            module: ModuleId::USER,
-            name: None,
-            parameters: vec![],
-            instructions: [
-                Instruction::MarkLoaded(file_mod.clone()),
-                Instruction::PushConst(Val::Nil),
-                Instruction::Return,
-            ]
+        let func = Val::BytecodeFunction(
+            BytecodeFunction {
+                module: ModuleId::USER,
+                name: None,
+                parameters: vec![],
+                instructions: [
+                    Instruction::MarkLoaded(file_mod.clone()),
+                    Instruction::PushConst(Val::Nil),
+                    Instruction::Return,
+                ]
+                .into(),
+            }
             .into(),
-        });
+        );
 
         assert_eq!(vm.eval(func, []), Ok(Val::Nil));
         assert!(vm.module(&file_mod).unwrap().is_loaded());
@@ -938,17 +947,20 @@ mod tests {
 
         let mut vm = Vm::new();
         let missing_mod = ModuleId::file("lib/missing.tl");
-        let func = Val::BytecodeFunction(BytecodeFunction {
-            module: ModuleId::USER,
-            name: None,
-            parameters: vec![],
-            instructions: [
-                Instruction::MarkLoaded(missing_mod.clone()),
-                Instruction::PushConst(Val::Nil),
-                Instruction::Return,
-            ]
+        let func = Val::BytecodeFunction(
+            BytecodeFunction {
+                module: ModuleId::USER,
+                name: None,
+                parameters: vec![],
+                instructions: [
+                    Instruction::MarkLoaded(missing_mod.clone()),
+                    Instruction::PushConst(Val::Nil),
+                    Instruction::Return,
+                ]
+                .into(),
+            }
             .into(),
-        });
+        );
 
         assert_eq!(vm.eval(func, []), Err(VmError::ModuleNotFound(missing_mod)));
     }
@@ -1015,12 +1027,15 @@ mod tests {
 
         let mut vm = Vm::new();
         let file_mod = ModuleId::file(&path);
-        let func = Val::BytecodeFunction(BytecodeFunction {
-            module: ModuleId::USER,
-            name: None,
-            parameters: vec![],
-            instructions: [Instruction::EnsureLoaded(file_mod), Instruction::Return].into(),
-        });
+        let func = Val::BytecodeFunction(
+            BytecodeFunction {
+                module: ModuleId::USER,
+                name: None,
+                parameters: vec![],
+                instructions: [Instruction::EnsureLoaded(file_mod), Instruction::Return].into(),
+            }
+            .into(),
+        );
         assert_eq!(
             vm.eval(func, []),
             Err(VmError::ModuleLoadError {

@@ -358,7 +358,7 @@ impl AstKind {
                 Symbol::from(ident.as_str())
             }
             None => {
-                let Some(stem) = std::path::Path::new(path.as_str())
+                let Some(stem) = std::path::Path::new(path.as_ref())
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .filter(|s| !s.is_empty())
@@ -372,7 +372,7 @@ impl AstKind {
             }
         };
 
-        let import_path = std::path::Path::new(path.as_str());
+        let import_path = std::path::Path::new(path.as_ref());
         let resolved_module = match module {
             ModuleId::File(current_file) if import_path.is_relative() => {
                 match current_file.parent() {

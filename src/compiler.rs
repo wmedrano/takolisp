@@ -373,7 +373,7 @@ impl<'a> Compiler<'a> {
     ) -> Result<(), CompilerError> {
         let mut sub_compiler = Compiler::new(self.module.clone(), self.modules, parameters);
         sub_compiler.compile_begin(body, true)?;
-        let lambda_val = Val::BytecodeFunction(sub_compiler.into_bytecode(name));
+        let lambda_val = Val::BytecodeFunction(sub_compiler.into_bytecode(name).into());
         self.compile_const(lambda_val);
         Ok(())
     }
@@ -679,19 +679,22 @@ mod tests {
         assert_eq!(
             instructions,
             vec![
-                Instruction::PushConst(Val::BytecodeFunction(BytecodeFunction {
-                    module: ModuleId::internal("user"),
-                    name: None,
-                    parameters: vec!["x".into(), "y".into()],
-                    instructions: vec![
-                        Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
-                        Instruction::LookupLocal(0),
-                        Instruction::LookupLocal(1),
-                        Instruction::Eval(2),
-                        Instruction::Return,
-                    ]
+                Instruction::PushConst(Val::BytecodeFunction(
+                    BytecodeFunction {
+                        module: ModuleId::internal("user"),
+                        name: None,
+                        parameters: vec!["x".into(), "y".into()],
+                        instructions: vec![
+                            Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                            Instruction::LookupLocal(0),
+                            Instruction::LookupLocal(1),
+                            Instruction::Eval(2),
+                            Instruction::Return,
+                        ]
+                        .into(),
+                    }
                     .into(),
-                })),
+                )),
                 Instruction::Return,
             ]
         );
@@ -707,28 +710,34 @@ mod tests {
         assert_eq!(
             instructions,
             vec![
-                Instruction::PushConst(Val::BytecodeFunction(BytecodeFunction {
-                    module: module.clone(),
-                    name: None,
-                    parameters: vec!["x".into()],
-                    instructions: vec![
-                        Instruction::PushConst(Val::BytecodeFunction(BytecodeFunction {
-                            module: module.clone(),
-                            name: None,
-                            parameters: vec!["y".into()],
-                            instructions: vec![
-                                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
-                                Instruction::Lookup(ModuleId::GLOBAL, "x".into()),
-                                Instruction::LookupLocal(0),
-                                Instruction::Eval(2),
-                                Instruction::Return,
-                            ]
-                            .into(),
-                        })),
-                        Instruction::Return,
-                    ]
+                Instruction::PushConst(Val::BytecodeFunction(
+                    BytecodeFunction {
+                        module: module.clone(),
+                        name: None,
+                        parameters: vec!["x".into()],
+                        instructions: vec![
+                            Instruction::PushConst(Val::BytecodeFunction(
+                                BytecodeFunction {
+                                    module: module.clone(),
+                                    name: None,
+                                    parameters: vec!["y".into()],
+                                    instructions: vec![
+                                        Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                                        Instruction::Lookup(ModuleId::GLOBAL, "x".into()),
+                                        Instruction::LookupLocal(0),
+                                        Instruction::Eval(2),
+                                        Instruction::Return,
+                                    ]
+                                    .into(),
+                                }
+                                .into(),
+                            )),
+                            Instruction::Return,
+                        ]
+                        .into(),
+                    }
                     .into(),
-                })),
+                )),
                 Instruction::Return,
             ]
         );
