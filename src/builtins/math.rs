@@ -1,0 +1,475 @@
+use crate::{
+    builtins::exact_args,
+    val::{Shared, SharedMut, Val, VmError, function::NativeFunction},
+};
+
+pub const PLUS_FN: NativeFunction = NativeFunction::new(plus_fn);
+pub const MINUS_FN: NativeFunction = NativeFunction::new(minus_fn);
+pub const MULTIPLY_FN: NativeFunction = NativeFunction::new(multiply_fn);
+pub const DIVIDE_FN: NativeFunction = NativeFunction::new(divide_fn);
+pub const MOD_FN: NativeFunction = NativeFunction::new(mod_fn);
+pub const ABS_FN: NativeFunction = NativeFunction::new(abs_fn);
+pub const MIN_FN: NativeFunction = NativeFunction::new(min_fn);
+pub const MAX_FN: NativeFunction = NativeFunction::new(max_fn);
+pub const LESS_THAN_FN: NativeFunction = NativeFunction::new(less_than_fn);
+pub const GREATER_THAN_FN: NativeFunction = NativeFunction::new(greater_than_fn);
+pub const LESS_THAN_OR_EQUAL_FN: NativeFunction = NativeFunction::new(less_than_or_equal_fn);
+pub const GREATER_THAN_OR_EQUAL_FN: NativeFunction =
+    NativeFunction::new(greater_than_or_equal_fn);
+pub const EQUAL_FN: NativeFunction = NativeFunction::new(equal_fn);
+pub const NOT_EQUAL_FN: NativeFunction = NativeFunction::new(not_equal_fn);
+pub const EQ_FN: NativeFunction = NativeFunction::new(eq_fn);
+pub const NOT_FN: NativeFunction = NativeFunction::new(not_fn);
+
+fn plus_fn(args: &[Val]) -> Result<Val, VmError> {
+    let mut int_sum = 0;
+    let mut float_sum = 0.0;
+    let mut has_float = false;
+    for arg in args {
+        match arg {
+            Val::Int(x) => int_sum += *x,
+            Val::Float(x) => {
+                float_sum += *x;
+                has_float = true;
+            }
+            _ => {
+                return Err(VmError::InvalidType {
+                    expected: "number",
+                    actual: arg.clone(),
+                });
+            }
+        }
+    }
+    let sum = if has_float {
+        Val::Float(int_sum as f64 + float_sum)
+    } else {
+        Val::Int(int_sum)
+    };
+    Ok(sum)
+}
+
+fn number_as_float(value: &Val) -> Result<f64, VmError> {
+    match value {
+        Val::Int(value) => Ok(*value as f64),
+        Val::Float(value) => Ok(*value),
+        _ => Err(VmError::InvalidType {
+            expected: "number",
+            actual: value.clone(),
+        }),
+    }
+}
+
+fn minus_fn(args: &[Val]) -> Result<Val, VmError> {
+    let (first, rest) = args.split_first().ok_or(VmError::MissingArgument)?;
+    if rest.is_empty() {
+        return match first {
+            Val::Int(value) => value
+                .checked_neg()
+                .map(Val::Int)
+                .ok_or(VmError::IntegerOverflow),
+            value => Ok(Val::Float(-number_as_float(value)?)),
+        };
+    }
+
+    let mut total = first.clone();
+    for arg in rest {
+        total = match (&total, arg) {
+            (Val::Int(lhs), Val::Int(rhs)) => lhs
+                .checked_sub(*rhs)
+                .map(Val::Int)
+                .ok_or(VmError::IntegerOverflow)?,
+            (lhs, rhs) => Val::Float(number_as_float(lhs)? - number_as_float(rhs)?),
+        };
+    }
+    Ok(total)
+}
+
+fn multiply_fn(args: &[Val]) -> Result<Val, VmError> {
+    let mut total = Val::Int(1);
+    for arg in args {
+        total = match (&total, arg) {
+            (Val::Int(lhs), Val::Int(rhs)) => lhs
+                .checked_mul(*rhs)
+                .map(Val::Int)
+                .ok_or(VmError::IntegerOverflow)?,
+            (lhs, rhs) => Val::Float(number_as_float(lhs)? * number_as_float(rhs)?),
+        };
+    }
+    Ok(total)
+}
+
+fn divide_fn(args: &[Val]) -> Result<Val, VmError> {
+    let (first, rest) = args.split_first().ok_or(VmError::MissingArgument)?;
+    let first_float = number_as_float(first)?;
+    if rest.is_empty() {
+        if first_float == 0.0 {
+            return Err(VmError::DivisionByZero);
+        }
+        return Ok(Val::Float(1.0 / first_float));
+    }
+
+    let mut total = first_float;
+    for arg in rest {
+        let denom = number_as_float(arg)?;
+        if denom == 0.0 {
+            return Err(VmError::DivisionByZero);
+        }
+        total /= denom;
+    }
+    Ok(Val::Float(total))
+}
+
+fn mod_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [lhs, rhs] = exact_args::<2>(args)?;
+    match (lhs, rhs) {
+        (Val::Int(a), Val::Int(b)) => {
+            if *b == 0 {
+                return Err(VmError::DivisionByZero);
+            }
+            let r = a.checked_rem(*b).ok_or(VmError::IntegerOverflow)?;
+            let m = if (r > 0 && *b < 0) || (r < 0 && *b > 0) {
+                r + *b
+            } else {
+                r
+            };
+            Ok(Val::Int(m))
+        }
+        _ => {
+            let a = number_as_float(lhs)?;
+            let b = number_as_float(rhs)?;
+            if b == 0.0 {
+                return Err(VmError::DivisionByZero);
+            }
+            let r = a % b;
+            let m = if (r > 0.0 && b < 0.0) || (r < 0.0 && b > 0.0) {
+                r + b
+            } else {
+                r
+            };
+            Ok(Val::Float(m))
+        }
+    }
+}
+
+fn abs_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    match val {
+        Val::Int(n) => n
+            .checked_abs()
+            .map(Val::Int)
+            .ok_or(VmError::IntegerOverflow),
+        Val::Float(x) => Ok(Val::Float(x.abs())),
+        _ => Err(VmError::InvalidType {
+            expected: "number",
+            actual: val.clone(),
+        }),
+    }
+}
+
+fn extremum_fn(
+    args: &[Val],
+    int_better: fn(i64, i64) -> bool,
+    float_better: fn(f64, f64) -> bool,
+) -> Result<Val, VmError> {
+    let (mut best, rest) = args.split_first().ok_or(VmError::MissingArgument)?;
+    let mut best_float = number_as_float(best)?;
+
+    for current in rest {
+        let current_float = number_as_float(current)?;
+        let is_better = match (current, best) {
+            (Val::Int(a), Val::Int(b)) => int_better(*a, *b),
+            _ => float_better(current_float, best_float),
+        };
+        if is_better {
+            best = current;
+            best_float = current_float;
+        }
+    }
+
+    Ok(best.clone())
+}
+
+fn min_fn(args: &[Val]) -> Result<Val, VmError> {
+    extremum_fn(args, |a, b| a < b, |a, b| a < b)
+}
+
+fn max_fn(args: &[Val]) -> Result<Val, VmError> {
+    extremum_fn(args, |a, b| a > b, |a, b| a > b)
+}
+
+fn compare_numbers(
+    args: &[Val],
+    int_cmp: fn(i64, i64) -> bool,
+    float_cmp: fn(f64, f64) -> bool,
+) -> Result<Val, VmError> {
+    let (mut previous, rest) = args.split_first().ok_or(VmError::MissingArgument)?;
+    let mut previous_float = number_as_float(previous)?;
+    let mut result = true;
+
+    for current in rest {
+        let current_float = number_as_float(current)?;
+        result &= match (previous, current) {
+            (Val::Int(lhs), Val::Int(rhs)) => int_cmp(*lhs, *rhs),
+            _ => float_cmp(previous_float, current_float),
+        };
+        previous = current;
+        previous_float = current_float;
+    }
+
+    Ok(Val::Bool(result))
+}
+
+fn less_than_fn(args: &[Val]) -> Result<Val, VmError> {
+    compare_numbers(args, |a, b| a < b, |a, b| a < b)
+}
+
+fn greater_than_fn(args: &[Val]) -> Result<Val, VmError> {
+    compare_numbers(args, |a, b| a > b, |a, b| a > b)
+}
+
+fn less_than_or_equal_fn(args: &[Val]) -> Result<Val, VmError> {
+    compare_numbers(args, |a, b| a <= b, |a, b| a <= b)
+}
+
+fn greater_than_or_equal_fn(args: &[Val]) -> Result<Val, VmError> {
+    compare_numbers(args, |a, b| a >= b, |a, b| a >= b)
+}
+
+fn vals_equal(lhs: &Val, rhs: &Val) -> Result<bool, VmError> {
+    match (lhs, rhs) {
+        (Val::Int(a), Val::Float(b)) | (Val::Float(b), Val::Int(a)) => Ok((*a as f64) == *b),
+        (Val::List(a), Val::List(b)) => {
+            if SharedMut::ptr_eq(a, b) {
+                return Ok(true);
+            }
+            let a = a.try_borrow()?;
+            let b = b.try_borrow()?;
+            if a.len() != b.len() {
+                return Ok(false);
+            }
+            for (x, y) in a.iter().zip(b.iter()) {
+                if !vals_equal(x, y)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        _ => Ok(lhs == rhs),
+    }
+}
+
+fn all_vals_equal(args: &[Val]) -> Result<bool, VmError> {
+    let (first, rest) = args.split_first().ok_or(VmError::MissingArgument)?;
+    for arg in rest {
+        if !vals_equal(first, arg)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn equal_fn(args: &[Val]) -> Result<Val, VmError> {
+    Ok(Val::Bool(all_vals_equal(args)?))
+}
+
+fn not_equal_fn(args: &[Val]) -> Result<Val, VmError> {
+    Ok(Val::Bool(!all_vals_equal(args)?))
+}
+
+fn eq_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [lhs, rhs] = exact_args::<2>(args)?;
+    let same = match (lhs, rhs) {
+        (Val::Nil, Val::Nil) => true,
+        (Val::Undefined, Val::Undefined) => true,
+        (Val::Bool(a), Val::Bool(b)) => a == b,
+        (Val::Int(a), Val::Int(b)) => a == b,
+        (Val::Float(a), Val::Float(b)) => a == b,
+        (Val::Symbol(a), Val::Symbol(b)) => a == b,
+        (Val::String(a), Val::String(b)) => Shared::ptr_eq(a, b),
+        (Val::List(a), Val::List(b)) => SharedMut::ptr_eq(a, b),
+        (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
+        (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => Shared::ptr_eq(a, b),
+        _ => false,
+    };
+    Ok(Val::Bool(same))
+}
+
+fn not_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(val.is_falsey()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Vm;
+
+    #[test]
+    fn multiply_handles_ints_floats_and_overflow() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(*)"), Ok(Val::Int(1)));
+        assert_eq!(vm.eval_str("(* 6 7)"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(* 2 3 4)"), Ok(Val::Int(24)));
+        assert_eq!(vm.eval_str("(* 2 3.5)"), Ok(Val::Float(7.0)));
+        assert_eq!(
+            multiply_fn(&[Val::Int(i64::MAX), Val::Int(2)]),
+            Err(VmError::IntegerOverflow)
+        );
+        assert_eq!(
+            vm.eval_str(r#"(* 1 "a")"#),
+            Err(VmError::InvalidType {
+                expected: "number",
+                actual: Val::String("a".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn divide_always_returns_float_and_checks_zero() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(/ 4 2)"), Ok(Val::Float(2.0)));
+        assert_eq!(vm.eval_str("(/ 5 2)"), Ok(Val::Float(2.5)));
+        assert_eq!(vm.eval_str("(/ 20 2 5)"), Ok(Val::Float(2.0)));
+        assert_eq!(vm.eval_str("(/ 2)"), Ok(Val::Float(0.5)));
+        assert_eq!(vm.eval_str("(/ 4.0 2)"), Ok(Val::Float(2.0)));
+        assert_eq!(vm.eval_str("(/ 1 0)"), Err(VmError::DivisionByZero));
+        assert_eq!(vm.eval_str("(/ 1 0.0)"), Err(VmError::DivisionByZero));
+        assert_eq!(vm.eval_str("(/ 0)"), Err(VmError::DivisionByZero));
+        assert_eq!(vm.eval_str("(/)"), Err(VmError::MissingArgument));
+        assert_eq!(
+            vm.eval_str(r#"(/ 1 "a")"#),
+            Err(VmError::InvalidType {
+                expected: "number",
+                actual: Val::String("a".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn mod_computes_floored_modulo_and_handles_errors() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(mod 10 3)"), Ok(Val::Int(1)));
+        assert_eq!(vm.eval_str("(mod -1 3)"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("(mod 1 -3)"), Ok(Val::Int(-2)));
+        assert_eq!(vm.eval_str("(mod -1 -3)"), Ok(Val::Int(-1)));
+        assert_eq!(vm.eval_str("(mod 5.5 2)"), Ok(Val::Float(1.5)));
+        assert_eq!(vm.eval_str("(mod -0.5 2)"), Ok(Val::Float(1.5)));
+        assert_eq!(vm.eval_str("(mod 10 0)"), Err(VmError::DivisionByZero));
+        assert_eq!(vm.eval_str("(mod 10.0 0.0)"), Err(VmError::DivisionByZero));
+        assert_eq!(
+            mod_fn(&[Val::Int(i64::MIN), Val::Int(-1)]),
+            Err(VmError::IntegerOverflow)
+        );
+        assert_eq!(vm.eval_str("(mod 1)"), Err(VmError::MissingArgument));
+        assert_eq!(vm.eval_str("(mod 1 2 3)"), Err(VmError::TooManyArguments));
+    }
+
+    #[test]
+    fn abs_min_and_max_handle_ints_and_floats() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(abs -5)"), Ok(Val::Int(5)));
+        assert_eq!(vm.eval_str("(abs 5)"), Ok(Val::Int(5)));
+        assert_eq!(vm.eval_str("(abs -2.5)"), Ok(Val::Float(2.5)));
+        assert_eq!(abs_fn(&[Val::Int(i64::MIN)]), Err(VmError::IntegerOverflow));
+        assert_eq!(vm.eval_str("(abs)"), Err(VmError::MissingArgument));
+        assert_eq!(vm.eval_str("(abs 1 2)"), Err(VmError::TooManyArguments));
+
+        assert_eq!(vm.eval_str("(min 3 1 2)"), Ok(Val::Int(1)));
+        assert_eq!(vm.eval_str("(min 3 1.5 2)"), Ok(Val::Float(1.5)));
+        assert_eq!(vm.eval_str("(min 5)"), Ok(Val::Int(5)));
+        assert_eq!(vm.eval_str("(min)"), Err(VmError::MissingArgument));
+
+        assert_eq!(vm.eval_str("(max 3 1 2)"), Ok(Val::Int(3)));
+        assert_eq!(vm.eval_str("(max 1 3.5 2)"), Ok(Val::Float(3.5)));
+        assert_eq!(vm.eval_str("(max 5)"), Ok(Val::Int(5)));
+        assert_eq!(vm.eval_str("(max)"), Err(VmError::MissingArgument));
+    }
+
+    #[test]
+    fn numeric_comparisons_chain_across_ints_and_floats() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(> 3 2 1)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(> 3 2.5 2)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(> 3 3)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(<= 1 2 2 3.5)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(<= 1 3 2)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(>= 3 2 2 1.5)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(>= 3 1 2)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(>)"), Err(VmError::MissingArgument));
+    }
+
+    #[test]
+    fn equal_and_not_equal_compare_values_and_mixed_numbers() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(= 1 1 1)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(= 1 1.0)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(= 1 2)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str(r#"(= "a" "a")"#), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(= #true #false)"), Ok(Val::Bool(false)));
+        assert_eq!(
+            vm.eval_str("(= (list 1 2) (list 1 2))"),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(vm.eval_str("(=)"), Err(VmError::MissingArgument));
+
+        assert_eq!(vm.eval_str("(!= 1 2)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(!= 1 1)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(!= 1 1.0)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(!= 1 1 2)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(!= 1)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(!=)"), Err(VmError::MissingArgument));
+    }
+
+    #[test]
+    fn eq_checks_identity_and_strict_primitives() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(eq? 1 1)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(eq? 1 1.0)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(eq? + +)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(eq? + -)"), Ok(Val::Bool(false)));
+        assert_eq!(
+            vm.eval_str("(eq? (list 1) (list 1))"),
+            Ok(Val::Bool(false))
+        );
+        assert_eq!(
+            vm.eval_str("(define xs (list 1)) (eq? xs xs)"),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval_str(r#"(eq? (str "a" "b") (str "a" "b"))"#),
+            Ok(Val::Bool(false))
+        );
+        assert_eq!(
+            vm.eval_str(r#"(define s (str "a" "b")) (eq? s s)"#),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval_str("(define f (lambda (x) x)) (eq? f f)"),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(vm.eval_str("(eq? 1)"), Err(VmError::MissingArgument));
+        assert_eq!(vm.eval_str("(eq? 1 2 3)"), Err(VmError::TooManyArguments));
+    }
+
+    #[test]
+    fn equal_handles_self_referential_list_without_recursing_infinitely() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str("(define xs (list 1)) (push! xs xs) (= xs xs)"),
+            Ok(Val::Bool(true))
+        );
+    }
+
+    #[test]
+    fn not_negates_truthiness() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(not #false)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(not #true)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(not 0)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(not)"), Err(VmError::MissingArgument));
+        assert_eq!(
+            vm.eval_str("(not #true #false)"),
+            Err(VmError::TooManyArguments)
+        );
+    }
+}

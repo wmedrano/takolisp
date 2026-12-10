@@ -1,0 +1,253 @@
+use crate::{
+    builtins::{exact_args, write_val_unquoted},
+    val::{Symbol, Val, VmError, function::NativeFunction},
+};
+
+pub const IS_NIL_FN: NativeFunction = NativeFunction::new(is_nil_fn);
+pub const IS_BOOL_FN: NativeFunction = NativeFunction::new(is_bool_fn);
+pub const IS_INT_FN: NativeFunction = NativeFunction::new(is_int_fn);
+pub const IS_FLOAT_FN: NativeFunction = NativeFunction::new(is_float_fn);
+pub const IS_NUMBER_FN: NativeFunction = NativeFunction::new(is_number_fn);
+pub const IS_STRING_FN: NativeFunction = NativeFunction::new(is_string_fn);
+pub const IS_SYMBOL_FN: NativeFunction = NativeFunction::new(is_symbol_fn);
+pub const IS_LIST_FN: NativeFunction = NativeFunction::new(is_list_fn);
+pub const IS_FN_FN: NativeFunction = NativeFunction::new(is_fn_fn);
+pub const TYPE_OF_FN: NativeFunction = NativeFunction::new(type_of_fn);
+pub const STR_FN: NativeFunction = NativeFunction::new(str_fn);
+pub const INT_FN: NativeFunction = NativeFunction::new(int_fn);
+pub const FLOAT_FN: NativeFunction = NativeFunction::new(float_fn);
+
+fn is_nil_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::Nil)))
+}
+
+fn is_bool_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::Bool(_))))
+}
+
+fn is_int_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::Int(_))))
+}
+
+fn is_float_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::Float(_))))
+}
+
+fn is_number_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::Int(_) | Val::Float(_))))
+}
+
+fn is_string_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::String(_))))
+}
+
+fn is_symbol_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::Symbol(_))))
+}
+
+fn is_list_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::List(_))))
+}
+
+fn is_fn_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(
+        val,
+        Val::NativeFunction(_) | Val::BytecodeFunction(_)
+    )))
+}
+
+fn type_of_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    let name = match val {
+        Val::Nil => "nil",
+        Val::Undefined => "undefined",
+        Val::Bool(_) => "bool",
+        Val::Int(_) => "int",
+        Val::Float(_) => "float",
+        Val::String(_) => "string",
+        Val::Symbol(_) => "symbol",
+        Val::List(_) => "list",
+        Val::NativeFunction(_) | Val::BytecodeFunction(_) => "fn",
+    };
+    Ok(Val::Symbol(Symbol::from(name)))
+}
+
+fn str_fn(args: &[Val]) -> Result<Val, VmError> {
+    let mut out = String::new();
+    for arg in args {
+        write_val_unquoted(&mut out, arg);
+    }
+    Ok(Val::String(out.into()))
+}
+
+fn int_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    match val {
+        Val::Int(n) => Ok(Val::Int(*n)),
+        Val::Float(x) => {
+            let truncated = x.trunc();
+            if !truncated.is_finite() {
+                return Err(VmError::InvalidValue {
+                    expected: "finite float",
+                    actual: val.clone(),
+                });
+            }
+            if truncated < (i64::MIN as f64) || truncated >= 9_223_372_036_854_775_808.0 {
+                return Err(VmError::IntegerOverflow);
+            }
+            Ok(Val::Int(truncated as i64))
+        }
+        Val::String(s) => s.trim().parse::<i64>().map(Val::Int).map_err(|_| {
+            VmError::InvalidValue {
+                expected: "integer string",
+                actual: val.clone(),
+            }
+        }),
+        _ => Err(VmError::InvalidType {
+            expected: "number or string",
+            actual: val.clone(),
+        }),
+    }
+}
+
+fn float_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    match val {
+        Val::Float(x) => Ok(Val::Float(*x)),
+        Val::Int(n) => Ok(Val::Float(*n as f64)),
+        Val::String(s) => s.trim().parse::<f64>().map(Val::Float).map_err(|_| {
+            VmError::InvalidValue {
+                expected: "float string",
+                actual: val.clone(),
+            }
+        }),
+        _ => Err(VmError::InvalidType {
+            expected: "number or string",
+            actual: val.clone(),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Vm;
+
+    #[test]
+    fn type_predicates_and_type_of_classify_all_values() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(nil? (begin))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(nil? #false)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(bool? #false)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(bool? 0)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(int? 42)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(int? 42.0)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(float? 42.0)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(float? 42)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(number? 42)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(number? 42.0)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str(r#"(number? "42")"#), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str(r#"(string? "hi")"#), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(symbol? (type-of 1))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(list? (list 1))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(fn? +)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(fn? (lambda (x) x))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(fn? 1)"), Ok(Val::Bool(false)));
+
+        assert_eq!(
+            vm.eval_str("(type-of (begin))"),
+            Ok(Val::Symbol("nil".into()))
+        );
+        assert_eq!(vm.eval_str("(type-of #true)"), Ok(Val::Symbol("bool".into())));
+        assert_eq!(vm.eval_str("(type-of 1)"), Ok(Val::Symbol("int".into())));
+        assert_eq!(vm.eval_str("(type-of 1.5)"), Ok(Val::Symbol("float".into())));
+        assert_eq!(
+            vm.eval_str(r#"(type-of "a")"#),
+            Ok(Val::Symbol("string".into()))
+        );
+        assert_eq!(
+            vm.eval_str("(type-of (type-of 1))"),
+            Ok(Val::Symbol("symbol".into()))
+        );
+        assert_eq!(
+            vm.eval_str("(type-of (list))"),
+            Ok(Val::Symbol("list".into()))
+        );
+        assert_eq!(vm.eval_str("(type-of +)"), Ok(Val::Symbol("fn".into())));
+        assert_eq!(
+            vm.eval_str("(type-of (lambda () 1))"),
+            Ok(Val::Symbol("fn".into()))
+        );
+        assert_eq!(
+            type_of_fn(&[Val::Undefined]),
+            Ok(Val::Symbol("undefined".into()))
+        );
+    }
+
+    #[test]
+    fn str_int_and_float_convert_values() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(str)"), Ok(Val::String("".into())));
+        assert_eq!(
+            vm.eval_str(r#"(str "x = " 42 ", ok=" #true ", xs=" (list 1 2))"#),
+            Ok(Val::String("x = 42, ok=#true, xs=(1 2)".into()))
+        );
+
+        assert_eq!(vm.eval_str("(int 42)"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(int 3.9)"), Ok(Val::Int(3)));
+        assert_eq!(vm.eval_str("(int -3.9)"), Ok(Val::Int(-3)));
+        assert_eq!(vm.eval_str(r#"(int " -12 ")"#), Ok(Val::Int(-12)));
+        assert_eq!(
+            vm.eval_str(r#"(int "nope")"#),
+            Err(VmError::InvalidValue {
+                expected: "integer string",
+                actual: Val::String("nope".into()),
+            })
+        );
+        assert!(matches!(
+            int_fn(&[Val::Float(f64::NAN)]),
+            Err(VmError::InvalidValue {
+                expected: "finite float",
+                actual: Val::Float(x),
+            }) if x.is_nan()
+        ));
+        assert_eq!(
+            int_fn(&[Val::Float(f64::INFINITY)]),
+            Err(VmError::InvalidValue {
+                expected: "finite float",
+                actual: Val::Float(f64::INFINITY),
+            })
+        );
+        assert_eq!(
+            int_fn(&[Val::Float(1e30)]),
+            Err(VmError::IntegerOverflow)
+        );
+        assert_eq!(
+            vm.eval_str("(int #true)"),
+            Err(VmError::InvalidType {
+                expected: "number or string",
+                actual: Val::Bool(true),
+            })
+        );
+
+        assert_eq!(vm.eval_str("(float 42)"), Ok(Val::Float(42.0)));
+        assert_eq!(vm.eval_str("(float 3.5)"), Ok(Val::Float(3.5)));
+        assert_eq!(vm.eval_str(r#"(float " 2.25 ")"#), Ok(Val::Float(2.25)));
+        assert_eq!(
+            vm.eval_str(r#"(float "nope")"#),
+            Err(VmError::InvalidValue {
+                expected: "float string",
+                actual: Val::String("nope".into()),
+            })
+        );
+    }
+}
