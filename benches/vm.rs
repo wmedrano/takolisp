@@ -1,0 +1,142 @@
+use std::hint::black_box;
+
+use criterion::{Criterion, criterion_group, criterion_main};
+use takolisp::{Vm, val::Val};
+
+/// Stress tests heavy bytecode call/return overhead, branching (`if`), local
+/// lookups, arithmetic (`+`, `-`, `<`), and frequent shallow stack churn
+/// (~21.9k recursive calls) using pre-compiled naive Fibonacci.
+fn bench_fib(c: &mut Criterion) {
+    let mut vm = Vm::new();
+    vm.eval_str(
+        "
+        (define (fib n)
+          (if (< n 2)
+            n
+            (+ (fib (- n 1)) (fib (- n 2)))))
+        ",
+    )
+    .unwrap();
+    let fib = vm.eval_str("fib").unwrap();
+    assert_eq!(vm.eval(fib.clone(), [Val::Int(20)]), Ok(Val::Int(6765)));
+
+    c.bench_function("fib_20", |b| {
+        b.iter(|| black_box(vm.eval(fib.clone(), [Val::Int(black_box(20))]).unwrap()));
+    });
+}
+
+/// Stress tests deep call stacks (~1000 nested frames), dynamic stack growth,
+/// multi-argument local lookups, and frame unwinding via linear recursion.
+fn bench_recursive_sum(c: &mut Criterion) {
+    let mut vm = Vm::new();
+    vm.eval_str(
+        "
+        (define (sum n acc)
+          (if (<= n 0)
+            acc
+            (sum (- n 1) (+ acc n))))
+        ",
+    )
+    .unwrap();
+    let sum = vm.eval_str("sum").unwrap();
+    assert_eq!(
+        vm.eval(sum.clone(), [Val::Int(1000), Val::Int(0)]),
+        Ok(Val::Int(500_500))
+    );
+
+    c.bench_function("sum_recursive_1000", |b| {
+        b.iter(|| {
+            black_box(
+                vm.eval(sum.clone(), [Val::Int(black_box(1000)), Val::Int(0)])
+                    .unwrap(),
+            )
+        });
+    });
+}
+
+/// Stress tests heap-allocated `Val::List` and `Val::String` churn on the VM
+/// stack, including intermediate `Pop` cleanup inside `begin` and drop behavior.
+fn bench_list_churn(c: &mut Criterion) {
+    let mut vm = Vm::new();
+    vm.eval_str(
+        r#"
+        (define (churn n)
+          (if (<= n 0)
+            (begin)
+            (begin
+              (list "alpha" "beta" (list n (+ n 1) (+ n 2)))
+              (churn (- n 1)))))
+        "#,
+    )
+    .unwrap();
+    let churn = vm.eval_str("churn").unwrap();
+    assert_eq!(vm.eval(churn.clone(), [Val::Int(500)]), Ok(Val::Nil));
+
+    c.bench_function("list_churn_500", |b| {
+        b.iter(|| {
+            black_box(
+                vm.eval(churn.clone(), [Val::Int(black_box(500))])
+                    .unwrap(),
+            )
+        });
+    });
+}
+
+/// Stress tests `and`/`or` short-circuit jumps (`JumpIfFalseOrPop` /
+/// `JumpIfTrueOrPop`), boolean negation (`not`), and numeric comparisons.
+fn bench_short_circuit(c: &mut Criterion) {
+    let mut vm = Vm::new();
+    vm.eval_str(
+        "
+        (define (logic n acc)
+          (if (<= n 0)
+            acc
+            (logic (- n 1)
+              (if (or (= n 0) (and (> n 0) (not (= n 42))))
+                (+ acc 1)
+                acc))))
+        ",
+    )
+    .unwrap();
+    let logic = vm.eval_str("logic").unwrap();
+    assert_eq!(
+        vm.eval(logic.clone(), [Val::Int(500), Val::Int(0)]),
+        Ok(Val::Int(499))
+    );
+
+    c.bench_function("short_circuit_500", |b| {
+        b.iter(|| {
+            black_box(
+                vm.eval(logic.clone(), [Val::Int(black_box(500)), Val::Int(0)])
+                    .unwrap(),
+            )
+        });
+    });
+}
+
+/// Stress tests the full end-to-end pipeline on a fresh `Vm`: initialization,
+/// tokenizing, AST parsing, bytecode compilation, and evaluation.
+fn bench_parse_compile_eval(c: &mut Criterion) {
+    let source = "
+        (define (fib n)
+          (if (< n 2)
+            n
+            (+ (fib (- n 1)) (fib (- n 2)))))
+        (fib 10)
+    ";
+    assert_eq!(Vm::new().eval_str(source), Ok(Val::Int(55)));
+
+    c.bench_function("parse_compile_eval_fib_10", |b| {
+        b.iter(|| black_box(Vm::new().eval_str(black_box(source)).unwrap()));
+    });
+}
+
+criterion_group!(
+    benches,
+    bench_fib,
+    bench_recursive_sum,
+    bench_list_churn,
+    bench_short_circuit,
+    bench_parse_compile_eval
+);
+criterion_main!(benches);
