@@ -1,8 +1,6 @@
-use std::sync::Arc;
-
 use crate::{
     ModuleId,
-    val::{Symbol, Val, VmError},
+    val::{Shared, Symbol, Val, VmError},
 };
 
 pub struct NativeFunction {
@@ -36,7 +34,7 @@ pub struct BytecodeFunction {
     pub(crate) module: ModuleId,
     pub(crate) name: Option<Symbol>,
     pub(crate) parameters: Vec<Symbol>,
-    pub(crate) instructions: Arc<[Instruction]>,
+    pub(crate) instructions: Shared<[Instruction]>,
 }
 
 impl BytecodeFunction {

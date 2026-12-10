@@ -151,7 +151,9 @@ fn vals_equal(lhs: &Val, rhs: &Val) -> bool {
     match (lhs, rhs) {
         (Val::Int(a), Val::Float(b)) | (Val::Float(b), Val::Int(a)) => (*a as f64) == *b,
         (Val::List(a), Val::List(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| vals_equal(x, y))
+            let a = a.borrow();
+            let b = b.borrow();
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| vals_equal(x, y))
         }
         _ => lhs == rhs,
     }
@@ -172,7 +174,7 @@ fn not_fn(args: &[Val]) -> Result<Val, VmError> {
 }
 
 fn list_fn(args: &[Val]) -> Result<Val, VmError> {
-    Ok(Val::List(args.to_vec()))
+    Ok(Val::List(args.to_vec().into()))
 }
 
 #[cfg(test)]
@@ -241,14 +243,17 @@ mod tests {
     #[test]
     fn list_builds_list_from_arguments() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(list)"), Ok(Val::List(vec![])));
+        assert_eq!(vm.eval_str("(list)"), Ok(Val::List(vec![].into())));
         assert_eq!(
             vm.eval_str(r#"(list 1 "two" #true)"#),
-            Ok(Val::List(vec![
-                Val::Int(1),
-                Val::String("two".into()),
-                Val::Bool(true),
-            ]))
+            Ok(Val::List(
+                vec![
+                    Val::Int(1),
+                    Val::String("two".into()),
+                    Val::Bool(true),
+                ]
+                .into()
+            ))
         );
     }
 }
