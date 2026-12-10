@@ -297,7 +297,7 @@ mod tests {
         fn noop(_: &[Val]) -> Result<Val, VmError> {
             Ok(Val::Nil)
         }
-        static NATIVE: NativeFunction = NativeFunction::new(noop);
+        static NATIVE: NativeFunction = NativeFunction::new(noop, "");
         assert_eq!(Val::NativeFunction(&NATIVE).to_string(), "#<native-fn>");
 
         let named_fn = BytecodeFunction {

@@ -5,8 +5,14 @@ use crate::{
     val::{IoError, Val, VmError, function::NativeFunction},
 };
 
-pub const PRINT_FN: NativeFunction = NativeFunction::new(print_fn);
-pub const PRINTLN_FN: NativeFunction = NativeFunction::new(println_fn);
+pub static PRINT_FN: NativeFunction = NativeFunction::new(
+    print_fn,
+    "(print val ...)\nPrint arguments to stdout separated by spaces (without quotes on strings) and return nil.",
+);
+pub static PRINTLN_FN: NativeFunction = NativeFunction::new(
+    println_fn,
+    "(println val ...)\nPrint arguments to stdout separated by spaces followed by a newline and return nil.",
+);
 
 pub(crate) fn write_vals(
     writer: &mut impl Write,
