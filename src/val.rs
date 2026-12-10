@@ -93,11 +93,24 @@ pub enum IoError {
         path: std::path::PathBuf,
         kind: std::io::ErrorKind,
     },
+    WriteStdout(std::io::ErrorKind),
 }
 
 impl From<IoError> for VmError {
     fn from(err: IoError) -> Self {
         VmError::IoError(err)
+    }
+}
+
+impl From<BorrowError> for VmError {
+    fn from(_: BorrowError) -> Self {
+        VmError::BorrowConflict
+    }
+}
+
+impl From<BorrowMutError> for VmError {
+    fn from(_: BorrowMutError) -> Self {
+        VmError::BorrowConflict
     }
 }
 
@@ -115,6 +128,16 @@ pub enum VmError {
         actual: usize,
     },
     IntegerOverflow,
+    DivisionByZero,
+    IndexOutOfBounds {
+        index: i64,
+        len: usize,
+    },
+    InvalidValue {
+        expected: &'static str,
+        actual: Val,
+    },
+    BorrowConflict,
     InvalidType {
         expected: &'static str,
         actual: Val,
@@ -152,6 +175,7 @@ impl std::fmt::Display for IoError {
             IoError::ReadFile { path, kind } => {
                 write!(f, "could not read {}: {kind}", path.display())
             }
+            IoError::WriteStdout(kind) => write!(f, "could not write to stdout: {kind}"),
         }
     }
 }
@@ -177,6 +201,14 @@ impl std::fmt::Display for VmError {
                 write!(f, "{func}: expected {expected} {noun}, got {actual}")
             }
             VmError::IntegerOverflow => f.write_str("integer overflow"),
+            VmError::DivisionByZero => f.write_str("division by zero"),
+            VmError::IndexOutOfBounds { index, len } => {
+                write!(f, "index {index} out of bounds for length {len}")
+            }
+            VmError::InvalidValue { expected, actual } => {
+                write!(f, "invalid value: expected {expected}, got {actual}")
+            }
+            VmError::BorrowConflict => f.write_str("value is already borrowed"),
             VmError::InvalidType { expected, actual } => {
                 write!(f, "invalid type: expected {expected}, got {actual}")
             }
@@ -440,6 +472,31 @@ mod error_display_tests {
         assert_eq!(
             err.to_string(),
             "parse error: invalid define target\n  |\n2 | (define m.y 2)\n  |         ^^^"
+        );
+    }
+
+    #[test]
+    fn builtin_errors_display_readably() {
+        assert_eq!(VmError::DivisionByZero.to_string(), "division by zero");
+        assert_eq!(
+            VmError::IndexOutOfBounds { index: 5, len: 3 }.to_string(),
+            "index 5 out of bounds for length 3"
+        );
+        assert_eq!(
+            VmError::InvalidValue {
+                expected: "integer string",
+                actual: Val::String("abc".into()),
+            }
+            .to_string(),
+            r#"invalid value: expected integer string, got "abc""#
+        );
+        assert_eq!(
+            VmError::BorrowConflict.to_string(),
+            "value is already borrowed"
+        );
+        assert_eq!(
+            VmError::IoError(IoError::WriteStdout(std::io::ErrorKind::BrokenPipe)).to_string(),
+            "could not write to stdout: broken pipe"
         );
     }
 }

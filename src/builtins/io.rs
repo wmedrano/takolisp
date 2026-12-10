@@ -1,0 +1,79 @@
+use std::io::Write;
+
+use crate::{
+    builtins::write_val_unquoted,
+    val::{IoError, Val, VmError, function::NativeFunction},
+};
+
+pub const PRINT_FN: NativeFunction = NativeFunction::new(print_fn);
+pub const PRINTLN_FN: NativeFunction = NativeFunction::new(println_fn);
+
+pub(crate) fn write_vals(
+    writer: &mut impl Write,
+    args: &[Val],
+    trailing_newline: bool,
+) -> std::io::Result<()> {
+    let mut formatted = String::new();
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            formatted.push(' ');
+        }
+        write_val_unquoted(&mut formatted, arg);
+    }
+    if trailing_newline {
+        formatted.push('\n');
+    }
+    writer.write_all(formatted.as_bytes())?;
+    writer.flush()
+}
+
+fn print_fn(args: &[Val]) -> Result<Val, VmError> {
+    let mut stdout = std::io::stdout().lock();
+    write_vals(&mut stdout, args, false)
+        .map_err(|err| VmError::IoError(IoError::WriteStdout(err.kind())))?;
+    Ok(Val::Nil)
+}
+
+fn println_fn(args: &[Val]) -> Result<Val, VmError> {
+    let mut stdout = std::io::stdout().lock();
+    write_vals(&mut stdout, args, true)
+        .map_err(|err| VmError::IoError(IoError::WriteStdout(err.kind())))?;
+    Ok(Val::Nil)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Vm;
+
+    #[test]
+    fn write_vals_formats_space_separated_unquoted_strings() {
+        let mut buf = Vec::new();
+        write_vals(
+            &mut buf,
+            &[
+                Val::String("count:".into()),
+                Val::Int(3),
+                Val::List(vec![Val::Int(1), Val::Int(2)].into()),
+            ],
+            false,
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(buf).unwrap(), "count: 3 (1 2)");
+
+        let mut buf = Vec::new();
+        write_vals(&mut buf, &[Val::String("hello".into())], true).unwrap();
+        assert_eq!(String::from_utf8(buf).unwrap(), "hello\n");
+
+        let mut buf = Vec::new();
+        write_vals(&mut buf, &[], true).unwrap();
+        assert_eq!(String::from_utf8(buf).unwrap(), "\n");
+    }
+
+    #[test]
+    fn print_and_println_return_nil() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(print)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(println)"), Ok(Val::Nil));
+    }
+}
