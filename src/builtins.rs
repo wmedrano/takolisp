@@ -8,6 +8,7 @@ use crate::{
 mod collection;
 mod io;
 mod math;
+mod pair;
 mod string;
 mod types;
 mod vec;
@@ -15,6 +16,7 @@ mod vec;
 pub use collection::*;
 pub use io::*;
 pub use math::*;
+pub use pair::*;
 pub use string::*;
 pub use types::*;
 pub use vec::*;
@@ -37,7 +39,13 @@ const BUILTINS: &[(&str, &NativeFunction)] = &[
     ("!=", &NOT_EQUAL_FN),
     ("eq?", &EQ_FN),
     ("not", &NOT_FN),
-    // Vecs and polymorphic collections
+    // Pairs, lists, vecs, and polymorphic collections
+    ("cons", &CONS_FN),
+    ("car", &CAR_FN),
+    ("cdr", &CDR_FN),
+    ("set-car!", &SET_CAR_FN),
+    ("set-cdr!", &SET_CDR_FN),
+    ("list", &LIST_FN),
     ("vec", &VEC_FN),
     ("vec-push!", &VEC_PUSH_FN),
     ("vec-pop!", &VEC_POP_FN),
@@ -63,6 +71,8 @@ const BUILTINS: &[(&str, &NativeFunction)] = &[
     ("number?", &IS_NUMBER_FN),
     ("string?", &IS_STRING_FN),
     ("symbol?", &IS_SYMBOL_FN),
+    ("pair?", &IS_PAIR_FN),
+    ("list?", &IS_LIST_FN),
     ("vec?", &IS_VEC_FN),
     ("fn?", &IS_FN_FN),
     ("type-of", &TYPE_OF_FN),

@@ -1,5 +1,5 @@
 use crate::{
-    builtins::{exact_args, write_val_unquoted},
+    builtins::{exact_args, pair::is_proper_list, write_val_unquoted},
     val::{Symbol, Val, VmError, function::NativeFunction},
 };
 
@@ -22,6 +22,12 @@ pub static IS_STRING_FN: NativeFunction = NativeFunction::new(
 pub static IS_SYMBOL_FN: NativeFunction = NativeFunction::new(
     is_symbol_fn,
     "(symbol? val)\nReturn #true if val is a symbol.",
+);
+pub static IS_PAIR_FN: NativeFunction =
+    NativeFunction::new(is_pair_fn, "(pair? val)\nReturn #true if val is a pair.");
+pub static IS_LIST_FN: NativeFunction = NativeFunction::new(
+    is_list_fn,
+    "(list? val)\nReturn #true if val is a proper list (nil or a finite nil-terminated chain of pairs).",
 );
 pub static IS_VEC_FN: NativeFunction =
     NativeFunction::new(is_vec_fn, "(vec? val)\nReturn #true if val is a vec.");
@@ -77,6 +83,16 @@ fn is_string_fn(args: &[Val]) -> Result<Val, VmError> {
 fn is_symbol_fn(args: &[Val]) -> Result<Val, VmError> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Symbol(_))))
+}
+
+fn is_pair_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::Pair(_))))
+}
+
+fn is_list_fn(args: &[Val]) -> Result<Val, VmError> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(is_proper_list(val)?))
 }
 
 fn is_vec_fn(args: &[Val]) -> Result<Val, VmError> {
@@ -220,6 +236,18 @@ mod tests {
             Ok(Val::Symbol("symbol".into()))
         );
         assert_eq!(
+            vm.eval_str("(type-of (cons 1 2))"),
+            Ok(Val::Symbol("pair".into()))
+        );
+        assert_eq!(
+            vm.eval_str("(type-of (list 1 2))"),
+            Ok(Val::Symbol("pair".into()))
+        );
+        assert_eq!(
+            vm.eval_str("(type-of (list))"),
+            Ok(Val::Symbol("nil".into()))
+        );
+        assert_eq!(
             vm.eval_str("(type-of (vec))"),
             Ok(Val::Symbol("vec".into()))
         );
@@ -229,15 +257,38 @@ mod tests {
             Ok(Val::Symbol("fn".into()))
         );
         assert_eq!(
-            vm.eval(
-                Val::NativeFunction(&TYPE_OF_FN),
-                [Val::pair(Val::Int(1), Val::Nil)]
-            ),
-            Ok(Val::Symbol("pair".into()))
-        );
-        assert_eq!(
-            type_of_fn(&[Val::Undefined]),
+            vm.eval(Val::NativeFunction(&TYPE_OF_FN), [Val::Undefined]),
             Ok(Val::Symbol("undefined".into()))
+        );
+    }
+
+    #[test]
+    fn pair_and_vec_predicates_match_only_their_respective_types() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(pair? (cons 1 2))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(pair? (list 1))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(pair? (list))"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(pair? (vec 1))"), Ok(Val::Bool(false)));
+
+        assert_eq!(vm.eval_str("(vec? (vec 1))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(vec? (list 1))"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(vec? (cons 1 2))"), Ok(Val::Bool(false)));
+    }
+
+    #[test]
+    fn list_predicate_distinguishes_proper_improper_and_cyclic_lists() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(list? (list))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(list? (list 1 2))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(list? (cons 1 2))"), Ok(Val::Bool(false)));
+        assert_eq!(
+            vm.eval_str("(list? (cons 1 (cons 2 3)))"),
+            Ok(Val::Bool(false))
+        );
+        assert_eq!(vm.eval_str("(list? (vec 1 2))"), Ok(Val::Bool(false)));
+        assert_eq!(
+            vm.eval_str("(define p (cons 1 (list))) (set-cdr! p p) (list? p)"),
+            Ok(Val::Bool(false))
         );
     }
 
@@ -246,8 +297,10 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(str)"), Ok(Val::String("".into())));
         assert_eq!(
-            vm.eval_str(r#"(str "x = " 42 ", ok=" #true ", xs=" (vec 1 2))"#),
-            Ok(Val::String("x = 42, ok=#true, xs=(vec 1 2)".into()))
+            vm.eval_str(r#"(str "x = " 42 ", ok=" #true ", xs=" (list 1 2) ", vs=" (vec 3 4))"#),
+            Ok(Val::String(
+                "x = 42, ok=#true, xs=(1 2), vs=(vec 3 4)".into()
+            ))
         );
 
         assert_eq!(vm.eval_str("(int 42)"), Ok(Val::Int(42)));
