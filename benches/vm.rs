@@ -73,12 +73,7 @@ fn bench_list_churn(c: &mut Criterion) {
     assert_eq!(vm.eval(churn.clone(), [Val::Int(500)]), Ok(Val::Nil));
 
     c.bench_function("list_churn_500", |b| {
-        b.iter(|| {
-            black_box(
-                vm.eval(churn.clone(), [Val::Int(black_box(500))])
-                    .unwrap(),
-            )
-        });
+        b.iter(|| black_box(vm.eval(churn.clone(), [Val::Int(black_box(500))]).unwrap()));
     });
 }
 

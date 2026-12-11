@@ -543,7 +543,9 @@ impl std::fmt::Display for AstBuilderErrorKind {
             Self::InvalidLambdaParameters => f.write_str("invalid lambda parameters"),
             Self::InvalidLetBindings => f.write_str("invalid let bindings"),
             Self::InvalidDefineTarget => f.write_str("invalid define target"),
-            Self::InvalidImport => f.write_str("invalid import, expected (import \"path\" [as alias])"),
+            Self::InvalidImport => {
+                f.write_str("invalid import, expected (import \"path\" [as alias])")
+            }
             Self::InvalidLookup => f.write_str("invalid qualified lookup, expected alias.name"),
             Self::NotImplemented(what) => write!(f, "not implemented: {what}"),
         }
@@ -552,7 +554,11 @@ impl std::fmt::Display for AstBuilderErrorKind {
 
 impl std::fmt::Display for AstBuilderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} (at {}..{})", self.kind, self.span.start, self.span.end)
+        write!(
+            f,
+            "{} (at {}..{})",
+            self.kind, self.span.start, self.span.end
+        )
     }
 }
 
@@ -1116,10 +1122,7 @@ mod tests {
 
     #[test]
     fn lambda_qualified_parameter_is_error() {
-        for (source, span) in [
-            ("(lambda (a.b) 1)", 9..12),
-            ("(define (f a.b) 1)", 11..14),
-        ] {
+        for (source, span) in [("(lambda (a.b) 1)", 9..12), ("(define (f a.b) 1)", 11..14)] {
             assert_eq!(
                 Ast::parse_in(ModuleId::USER, source),
                 Err(AstBuilderError {

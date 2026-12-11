@@ -290,11 +290,7 @@ mod tests {
         assert_eq!(
             read_one("(#true(#false))"),
             Some(Ok(Val::List(
-                vec![
-                    Val::Bool(true),
-                    Val::List(vec![Val::Bool(false)].into()),
-                ]
-                .into()
+                vec![Val::Bool(true), Val::List(vec![Val::Bool(false)].into()),].into()
             )))
         );
     }
@@ -552,12 +548,7 @@ mod tests {
         assert_eq!(
             read_one("; leading\n(+ 1 ; inline\n 2) ; trailing"),
             Some(Ok(Val::List(
-                vec![
-                    Val::Symbol("+".into()),
-                    Val::Int(1),
-                    Val::Int(2),
-                ]
-                .into()
+                vec![Val::Symbol("+".into()), Val::Int(1), Val::Int(2),].into()
             )))
         );
         let values: Vec<_> = ValReader::default()
@@ -568,11 +559,7 @@ mod tests {
             vec![
                 Ok(Val::Int(1)),
                 Ok(Val::List(
-                    vec![
-                        Val::Symbol("a".into()),
-                        Val::Symbol("b".into()),
-                    ]
-                    .into()
+                    vec![Val::Symbol("a".into()), Val::Symbol("b".into()),].into()
                 )),
             ]
         );

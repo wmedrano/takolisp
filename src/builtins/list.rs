@@ -206,12 +206,7 @@ mod tests {
         assert_eq!(
             vm.eval_str(r#"(list 1 "two" #true)"#),
             Ok(Val::List(
-                vec![
-                    Val::Int(1),
-                    Val::String("two".into()),
-                    Val::Bool(true),
-                ]
-                .into()
+                vec![Val::Int(1), Val::String("two".into()), Val::Bool(true),].into()
             ))
         );
     }
@@ -256,7 +251,10 @@ mod tests {
             vm.eval_str("(rest (list 10 20 30))"),
             Ok(Val::List(vec![Val::Int(20), Val::Int(30)].into()))
         );
-        assert_eq!(vm.eval_str("(rest (list 10))"), Ok(Val::List(vec![].into())));
+        assert_eq!(
+            vm.eval_str("(rest (list 10))"),
+            Ok(Val::List(vec![].into()))
+        );
         assert_eq!(vm.eval_str("(rest (list))"), Ok(Val::List(vec![].into())));
 
         assert_eq!(vm.eval_str("(concat)"), Ok(Val::List(vec![].into())));
@@ -351,7 +349,10 @@ mod tests {
         let val = Val::List(list.clone());
         let _guard = list.borrow_mut();
 
-        assert_eq!(len_fn(&[val.clone()]), Err(VmError::BorrowConflict));
+        assert_eq!(
+            len_fn(std::slice::from_ref(&val)),
+            Err(VmError::BorrowConflict)
+        );
         assert_eq!(
             push_fn(&[val.clone(), Val::Int(2)]),
             Err(VmError::BorrowConflict)

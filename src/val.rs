@@ -308,7 +308,10 @@ mod tests {
             parameters: vec![],
             instructions: Shared::default(),
         };
-        assert_eq!(Val::BytecodeFunction(named_fn.into()).to_string(), "#<fn add>");
+        assert_eq!(
+            Val::BytecodeFunction(named_fn.into()).to_string(),
+            "#<fn add>"
+        );
 
         let anon_fn = BytecodeFunction {
             module: crate::ModuleId::internal("test"),
@@ -470,7 +473,9 @@ mod error_display_tests {
             "parse error: expected 2 or 3 arguments but got 1\n  |\n1 | / (if\n2 | |  #true)\n  | |_______^"
         );
 
-        let err = vm.eval_str("(define x 1)\r\n(define m.y 2)\r\n").unwrap_err();
+        let err = vm
+            .eval_str("(define x 1)\r\n(define m.y 2)\r\n")
+            .unwrap_err();
         assert_eq!(
             err.to_string(),
             "parse error: invalid define target\n  |\n2 | (define m.y 2)\n  |         ^^^"

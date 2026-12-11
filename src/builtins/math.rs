@@ -472,10 +472,7 @@ mod tests {
         assert_eq!(vm.eval_str("(eq? 1 1.0)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(eq? + +)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(eq? + -)"), Ok(Val::Bool(false)));
-        assert_eq!(
-            vm.eval_str("(eq? (list 1) (list 1))"),
-            Ok(Val::Bool(false))
-        );
+        assert_eq!(vm.eval_str("(eq? (list 1) (list 1))"), Ok(Val::Bool(false)));
         assert_eq!(
             vm.eval_str("(define xs (list 1)) (eq? xs xs)"),
             Ok(Val::Bool(true))

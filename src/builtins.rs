@@ -17,7 +17,7 @@ pub use math::*;
 pub use string::*;
 pub use types::*;
 
-const BUILTINS: &[(&str, &'static NativeFunction)] = &[
+const BUILTINS: &[(&str, &NativeFunction)] = &[
     // Math, comparisons, and equality
     ("+", &PLUS_FN),
     ("-", &MINUS_FN),
@@ -125,12 +125,13 @@ mod tests {
             assert!(!doc.is_empty(), "builtin `{name}` has an empty docstring");
             let first_line = doc.lines().next().unwrap_or("");
             assert!(
-                first_line.starts_with(&format!("({name} "))
-                    || first_line == format!("({name})"),
+                first_line.starts_with(&format!("({name} ")) || first_line == format!("({name})"),
                 "builtin `{name}` docstring should start with usage signature, got: {first_line:?}"
             );
             assert!(
-                doc.lines().nth(1).is_some_and(|line| !line.trim().is_empty()),
+                doc.lines()
+                    .nth(1)
+                    .is_some_and(|line| !line.trim().is_empty()),
                 "builtin `{name}` docstring should include a description line"
             );
         }
