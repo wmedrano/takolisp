@@ -102,6 +102,7 @@ fn type_of_fn(args: &[Val]) -> Result<Val, VmError> {
         Val::Float(_) => "float",
         Val::String(_) => "string",
         Val::Symbol(_) => "symbol",
+        Val::Pair(_) => "pair",
         Val::Vec(_) => "vec",
         Val::NativeFunction(_) | Val::BytecodeFunction(_) => "fn",
     };
@@ -226,6 +227,13 @@ mod tests {
         assert_eq!(
             vm.eval_str("(type-of (lambda () 1))"),
             Ok(Val::Symbol("fn".into()))
+        );
+        assert_eq!(
+            vm.eval(
+                Val::NativeFunction(&TYPE_OF_FN),
+                [Val::pair(Val::Int(1), Val::Nil)]
+            ),
+            Ok(Val::Symbol("pair".into()))
         );
         assert_eq!(
             type_of_fn(&[Val::Undefined]),

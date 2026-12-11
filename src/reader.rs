@@ -126,7 +126,7 @@ impl Reader for ValReader {
         let val = self
             .lists
             .pop()
-            .map(|items| Val::Vec(items.into()))
+            .map(Val::list)
             .ok_or_else(|| self.error(ReaderErrorKind::UnexpectedCloseParen, token))?;
         self.push_val(val);
         Ok(())
@@ -289,9 +289,10 @@ mod tests {
         assert_eq!(read_one("#false"), Some(Ok(Val::Bool(false))));
         assert_eq!(
             read_one("(#true(#false))"),
-            Some(Ok(Val::Vec(
-                vec![Val::Bool(true), Val::Vec(vec![Val::Bool(false)].into())].into(),
-            )))
+            Some(Ok(Val::list([
+                Val::Bool(true),
+                Val::list([Val::Bool(false)]),
+            ])))
         );
     }
 
@@ -399,13 +400,10 @@ mod tests {
         }
         assert_eq!(
             read_one(r#"("a\nb" ("\t"))"#),
-            Some(Ok(Val::Vec(
-                vec![
-                    Val::String("a\nb".into()),
-                    Val::Vec(vec![Val::String("\t".into())].into()),
-                ]
-                .into()
-            )))
+            Some(Ok(Val::list([
+                Val::String("a\nb".into()),
+                Val::list([Val::String("\t".into())]),
+            ])))
         );
     }
 
@@ -425,15 +423,12 @@ mod tests {
     fn list_containing_strings_and_symbols_preserves_values_and_order() {
         assert_eq!(
             read_one(r#"(first "hello" ("" last) "world")"#),
-            Some(Ok(Val::Vec(
-                vec![
-                    Val::Symbol("first".into()),
-                    Val::String("hello".into()),
-                    Val::Vec(vec![Val::String("".into()), Val::Symbol("last".into())].into()),
-                    Val::String("world".into()),
-                ]
-                .into()
-            )))
+            Some(Ok(Val::list([
+                Val::Symbol("first".into()),
+                Val::String("hello".into()),
+                Val::list([Val::String("".into()), Val::Symbol("last".into())]),
+                Val::String("world".into()),
+            ])))
         );
     }
 
@@ -486,17 +481,19 @@ mod tests {
     }
 
     #[test]
+    fn empty_parens_read_as_nil() {
+        assert_eq!(read_one("()"), Some(Ok(Val::Nil)));
+    }
+
+    #[test]
     fn parens_parsed_as_lists() {
         assert_eq!(
             read_one("(a b (c))"),
-            Some(Ok(Val::Vec(
-                vec![
-                    Val::Symbol("a".into()),
-                    Val::Symbol("b".into()),
-                    Val::Vec(vec![Val::Symbol("c".into())].into())
-                ]
-                .into()
-            )))
+            Some(Ok(Val::list([
+                Val::Symbol("a".into()),
+                Val::Symbol("b".into()),
+                Val::list([Val::Symbol("c".into())]),
+            ])))
         );
     }
 
@@ -547,9 +544,11 @@ mod tests {
     fn comments_are_ignored_around_and_inside_values() {
         assert_eq!(
             read_one("; leading\n(+ 1 ; inline\n 2) ; trailing"),
-            Some(Ok(Val::Vec(
-                vec![Val::Symbol("+".into()), Val::Int(1), Val::Int(2)].into(),
-            )))
+            Some(Ok(Val::list([
+                Val::Symbol("+".into()),
+                Val::Int(1),
+                Val::Int(2),
+            ])))
         );
         let values: Vec<_> = ValReader::default()
             .iter("; header\n1 ; first\n; middle\n(a;inline\nb)\n; footer")
@@ -558,9 +557,10 @@ mod tests {
             values,
             vec![
                 Ok(Val::Int(1)),
-                Ok(Val::Vec(
-                    vec![Val::Symbol("a".into()), Val::Symbol("b".into())].into(),
-                )),
+                Ok(Val::list([
+                    Val::Symbol("a".into()),
+                    Val::Symbol("b".into()),
+                ])),
             ]
         );
     }
