@@ -363,6 +363,10 @@ impl Vm {
                     instruction_idx: 0,
                     stack_start,
                 };
+                self.stack.extend(std::iter::repeat_n(
+                    Val::Undefined,
+                    bytecode_function.locals_count(),
+                ));
                 call_frames.push(call_frame);
                 call_frames.last_mut().ok_or(VmError::StackUnderflow)
             }

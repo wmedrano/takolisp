@@ -44,6 +44,7 @@ pub struct BytecodeFunction {
     module: ModuleId,
     name: Option<Symbol>,
     parameters: Vec<Symbol>,
+    locals_count: usize,
     instructions: Shared<[Instruction]>,
 }
 
@@ -53,6 +54,7 @@ impl BytecodeFunction {
             module,
             name: None,
             parameters: Vec::new(),
+            locals_count: 0,
             instructions,
         }
     }
@@ -69,6 +71,13 @@ impl BytecodeFunction {
         }
     }
 
+    pub fn with_locals(self, locals_count: usize) -> BytecodeFunction {
+        BytecodeFunction {
+            locals_count,
+            ..self
+        }
+    }
+
     pub fn module(&self) -> &ModuleId {
         &self.module
     }
@@ -79,6 +88,10 @@ impl BytecodeFunction {
 
     pub fn instructions(&self) -> &Shared<[Instruction]> {
         &self.instructions
+    }
+
+    pub fn locals_count(&self) -> usize {
+        self.locals_count
     }
 
     pub fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmError> {
