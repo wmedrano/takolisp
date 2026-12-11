@@ -71,7 +71,7 @@ impl Val {
                 f.write_str(")")
             }
             Val::NativeFunction(_) => f.write_str("#<native-fn>"),
-            Val::BytecodeFunction(func) => match &func.name {
+            Val::BytecodeFunction(func) => match func.name() {
                 Some(name) => write!(f, "#<fn {name}>"),
                 None => f.write_str("#<fn>"),
             },
@@ -302,23 +302,14 @@ mod tests {
         static NATIVE: NativeFunction = NativeFunction::new(noop, "");
         assert_eq!(Val::NativeFunction(&NATIVE).to_string(), "#<native-fn>");
 
-        let named_fn = BytecodeFunction {
-            module: crate::ModuleId::internal("test"),
-            name: Some("add".into()),
-            parameters: vec![],
-            instructions: Shared::default(),
-        };
+        let named_fn = BytecodeFunction::new(crate::ModuleId::internal("test"), Shared::default())
+            .with_parameters(Some("add".into()), vec![]);
         assert_eq!(
             Val::BytecodeFunction(named_fn.into()).to_string(),
             "#<fn add>"
         );
 
-        let anon_fn = BytecodeFunction {
-            module: crate::ModuleId::internal("test"),
-            name: None,
-            parameters: vec![],
-            instructions: Shared::default(),
-        };
+        let anon_fn = BytecodeFunction::new(crate::ModuleId::internal("test"), Shared::default());
         assert_eq!(Val::BytecodeFunction(anon_fn.into()).to_string(), "#<fn>");
     }
 
@@ -366,13 +357,9 @@ mod tests {
         assert_eq!(&*lb.borrow(), &[Val::Int(1), Val::Int(2)]);
 
         let f1 = Val::BytecodeFunction(
-            BytecodeFunction {
-                module: crate::ModuleId::internal("test"),
-                name: Some("f".into()),
-                parameters: vec![],
-                instructions: Shared::default(),
-            }
-            .into(),
+            BytecodeFunction::new(crate::ModuleId::internal("test"), Shared::default())
+                .with_parameters(Some("f".into()), vec![])
+                .into(),
         );
         let f2 = f1.clone();
         let (Val::BytecodeFunction(fa), Val::BytecodeFunction(fb)) = (&f1, &f2) else {
@@ -389,22 +376,12 @@ mod error_display_tests {
     #[test]
     fn arity_mismatch_is_readable() {
         let anon_fn = Val::BytecodeFunction(
-            BytecodeFunction {
-                module: crate::ModuleId::internal("test"),
-                name: None,
-                parameters: vec![],
-                instructions: Shared::default(),
-            }
-            .into(),
+            BytecodeFunction::new(crate::ModuleId::internal("test"), Shared::default()).into(),
         );
         let named_fn = Val::BytecodeFunction(
-            BytecodeFunction {
-                module: crate::ModuleId::internal("test"),
-                name: Some("add".into()),
-                parameters: vec!["a".into(), "b".into()],
-                instructions: Shared::default(),
-            }
-            .into(),
+            BytecodeFunction::new(crate::ModuleId::internal("test"), Shared::default())
+                .with_parameters(Some("add".into()), vec!["a".into(), "b".into()])
+                .into(),
         );
 
         assert_eq!(

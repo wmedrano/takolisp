@@ -41,15 +41,56 @@ impl PartialEq for NativeFunction {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BytecodeFunction {
-    pub(crate) module: ModuleId,
-    pub(crate) name: Option<Symbol>,
-    pub(crate) parameters: Vec<Symbol>,
-    pub(crate) instructions: Shared<[Instruction]>,
+    module: ModuleId,
+    name: Option<Symbol>,
+    parameters: Vec<Symbol>,
+    instructions: Shared<[Instruction]>,
 }
 
 impl BytecodeFunction {
+    pub fn new(module: ModuleId, instructions: Shared<[Instruction]>) -> BytecodeFunction {
+        BytecodeFunction {
+            module,
+            name: None,
+            parameters: Vec::new(),
+            instructions,
+        }
+    }
+
+    pub fn with_parameters(
+        self,
+        name: Option<Symbol>,
+        parameters: Vec<Symbol>,
+    ) -> BytecodeFunction {
+        BytecodeFunction {
+            name,
+            parameters,
+            ..self
+        }
+    }
+
     pub fn module(&self) -> &ModuleId {
         &self.module
+    }
+
+    pub fn name(&self) -> Option<&Symbol> {
+        self.name.as_ref()
+    }
+
+    pub fn instructions(&self) -> &Shared<[Instruction]> {
+        &self.instructions
+    }
+
+    pub fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmError> {
+        if arg_count == self.parameters.len() {
+            Ok(())
+        } else {
+            Err(VmError::ArityMismatch {
+                func: func.clone(),
+                expected: self.parameters.len(),
+                actual: arg_count,
+            })
+        }
     }
 }
 

@@ -343,7 +343,8 @@ impl Vm {
             .checked_sub(n)
             .ok_or(VmError::StackUnderflow)?;
         let func_idx = stack_start.checked_sub(1).ok_or(VmError::StackUnderflow)?;
-        match &self.stack[func_idx] {
+        let func_val = &self.stack[func_idx];
+        match func_val {
             Val::NativeFunction(native_function) => {
                 let native_function = *native_function;
                 let args = &self.stack[stack_start..];
@@ -353,19 +354,12 @@ impl Vm {
                 call_frames.last_mut().ok_or(VmError::StackUnderflow)
             }
             Val::BytecodeFunction(bytecode_function) => {
-                let expected = bytecode_function.parameters.len();
-                if n != expected {
-                    return Err(VmError::ArityMismatch {
-                        func: Val::BytecodeFunction(bytecode_function.clone()),
-                        expected,
-                        actual: n,
-                    });
-                }
+                bytecode_function.validate_arity(&func_val, n)?;
                 let call_frame = CallFrame {
                     kind: FrameKind::Normal,
                     return_address: ReturnAddress::Stack(func_idx),
-                    module_id: bytecode_function.module.clone(),
-                    instructions: bytecode_function.instructions.clone(),
+                    module_id: bytecode_function.module().clone(),
+                    instructions: bytecode_function.instructions().clone(),
                     instruction_idx: 0,
                     stack_start,
                 };
@@ -569,12 +563,10 @@ mod tests {
 
         let mut vm = Vm::new();
         let func = Val::BytecodeFunction(
-            BytecodeFunction {
-                module: ModuleId::USER,
-                name: None,
-                parameters: vec![],
-                instructions: [Instruction::Eval(1), Instruction::Return].into(),
-            }
+            BytecodeFunction::new(
+                ModuleId::USER,
+                [Instruction::Eval(1), Instruction::Return].into(),
+            )
             .into(),
         );
         assert_eq!(vm.eval(func, []), Err(VmError::StackUnderflow));
@@ -693,12 +685,12 @@ mod tests {
         let Val::BytecodeFunction(named_fn) = vm.eval_str("add-and-inc").unwrap() else {
             panic!("expected bytecode function");
         };
-        assert_eq!(named_fn.name, Some(Symbol::from("add-and-inc")));
+        assert_eq!(named_fn.name(), Some(&Symbol::from("add-and-inc")));
 
         let Val::BytecodeFunction(anon_fn) = vm.eval_str("(lambda () 1)").unwrap() else {
             panic!("expected bytecode function");
         };
-        assert_eq!(anon_fn.name, None);
+        assert_eq!(anon_fn.name(), None);
     }
 
     #[test]
@@ -829,18 +821,16 @@ mod tests {
         let mut vm = Vm::new();
         let missing_mod = ModuleId::internal("missing");
         let func = Val::BytecodeFunction(
-            BytecodeFunction {
-                module: missing_mod.clone(),
-                name: None,
-                parameters: vec![],
-                instructions: [
+            BytecodeFunction::new(
+                missing_mod.clone(),
+                [
                     Instruction::PushConst(Val::Int(42)),
                     Instruction::Define(crate::val::Symbol::from("x")),
                     Instruction::PushConst(Val::Nil),
                     Instruction::Return,
                 ]
                 .into(),
-            }
+            )
             .into(),
         );
 
@@ -944,17 +934,15 @@ mod tests {
         assert!(!vm.module(&file_mod).unwrap().is_loaded());
 
         let func = Val::BytecodeFunction(
-            BytecodeFunction {
-                module: ModuleId::USER,
-                name: None,
-                parameters: vec![],
-                instructions: [
+            BytecodeFunction::new(
+                ModuleId::USER,
+                [
                     Instruction::MarkLoaded(file_mod.clone()),
                     Instruction::PushConst(Val::Nil),
                     Instruction::Return,
                 ]
                 .into(),
-            }
+            )
             .into(),
         );
 
@@ -969,17 +957,15 @@ mod tests {
         let mut vm = Vm::new();
         let missing_mod = ModuleId::file("lib/missing.tl");
         let func = Val::BytecodeFunction(
-            BytecodeFunction {
-                module: ModuleId::USER,
-                name: None,
-                parameters: vec![],
-                instructions: [
+            BytecodeFunction::new(
+                ModuleId::USER,
+                [
                     Instruction::MarkLoaded(missing_mod.clone()),
                     Instruction::PushConst(Val::Nil),
                     Instruction::Return,
                 ]
                 .into(),
-            }
+            )
             .into(),
         );
 
@@ -1049,12 +1035,10 @@ mod tests {
         let mut vm = Vm::new();
         let file_mod = ModuleId::file(&path);
         let func = Val::BytecodeFunction(
-            BytecodeFunction {
-                module: ModuleId::USER,
-                name: None,
-                parameters: vec![],
-                instructions: [Instruction::EnsureLoaded(file_mod), Instruction::Return].into(),
-            }
+            BytecodeFunction::new(
+                ModuleId::USER,
+                [Instruction::EnsureLoaded(file_mod), Instruction::Return].into(),
+            )
             .into(),
         );
         assert_eq!(

@@ -75,12 +75,8 @@ impl FunctionScope {
     }
 
     fn into_bytecode(self, module: ModuleId, name: Option<Symbol>) -> BytecodeFunction {
-        BytecodeFunction {
-            module,
-            name,
-            parameters: self.parameters,
-            instructions: self.instructions.into(),
-        }
+        BytecodeFunction::new(module, self.instructions.into())
+            .with_parameters(name, self.parameters)
     }
 }
 
@@ -813,19 +809,18 @@ mod tests {
             instructions,
             vec![
                 Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunction {
-                        module: ModuleId::internal("user"),
-                        name: None,
-                        parameters: vec!["x".into(), "y".into()],
-                        instructions: vec![
+                    BytecodeFunction::new(
+                        ModuleId::internal("user"),
+                        vec![
                             Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
                             Instruction::LookupLocal(0),
                             Instruction::LookupLocal(1),
                             Instruction::Eval(2),
                             Instruction::Return,
                         ]
-                        .into(),
-                    }
+                        .into()
+                    )
+                    .with_parameters(None, vec!["x".into(), "y".into()])
                     .into(),
                 )),
                 Instruction::Return,
@@ -844,17 +839,13 @@ mod tests {
             instructions,
             vec![
                 Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunction {
-                        module: module.clone(),
-                        name: None,
-                        parameters: vec!["x".into()],
-                        instructions: vec![
+                    BytecodeFunction::new(
+                        module.clone(),
+                        vec![
                             Instruction::PushConst(Val::BytecodeFunction(
-                                BytecodeFunction {
-                                    module: module.clone(),
-                                    name: None,
-                                    parameters: vec!["y".into()],
-                                    instructions: vec![
+                                BytecodeFunction::new(
+                                    module.clone(),
+                                    vec![
                                         Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
                                         Instruction::Lookup(ModuleId::GLOBAL, "z".into()),
                                         Instruction::LookupLocal(0),
@@ -862,13 +853,15 @@ mod tests {
                                         Instruction::Return,
                                     ]
                                     .into(),
-                                }
+                                )
+                                .with_parameters(None, vec!["y".into()])
                                 .into(),
                             )),
                             Instruction::Return,
                         ]
                         .into(),
-                    }
+                    )
+                    .with_parameters(None, vec!["x".into()])
                     .into(),
                 )),
                 Instruction::Return,
@@ -1312,7 +1305,7 @@ mod tests {
             panic!("expected BytecodeFunction");
         };
         assert_eq!(
-            f.instructions.as_ref(),
+            f.instructions().as_ref(),
             &[
                 Instruction::Lookup(current, "g".into()),
                 Instruction::Return
@@ -1377,7 +1370,7 @@ mod tests {
             panic!("expected BytecodeFunction");
         };
         assert_eq!(
-            f.instructions.as_ref(),
+            f.instructions().as_ref(),
             &[
                 Instruction::Lookup(ModuleId::file("lib/math.tl"), "add".into()),
                 Instruction::Return,
