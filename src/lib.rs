@@ -394,7 +394,10 @@ mod tests {
         assert_eq!(vm.eval_str("(begin)"), Ok(Val::Nil));
         assert_eq!(vm.eval_str("(begin 42)"), Ok(Val::Int(42)));
         assert_eq!(vm.eval_str("(begin 1 2 3)"), Ok(Val::Int(3)));
-        assert_eq!(vm.eval_str("(begin (define x 10) (+ x 5))"), Ok(Val::Int(15)));
+        assert_eq!(
+            vm.eval_str("(begin (define x 10) (+ x 5))"),
+            Ok(Val::Int(15))
+        );
         assert_eq!(vm.eval_str("(+ (begin 1 2) (begin 3 4))"), Ok(Val::Int(6)));
         assert_eq!(vm.eval_str("(if #true (begin) 2)"), Ok(Val::Nil));
     }
@@ -406,7 +409,10 @@ mod tests {
         assert_eq!(vm.eval_str("(and #false)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(and 42)"), Ok(Val::Int(42)));
         assert_eq!(vm.eval_str("(and 1 2 3)"), Ok(Val::Int(3)));
-        assert_eq!(vm.eval_str(r#"(and 0 "")"#), Ok(Val::String(Shared::default())));
+        assert_eq!(
+            vm.eval_str(r#"(and 0 "")"#),
+            Ok(Val::String(Shared::default()))
+        );
         assert_eq!(vm.eval_str("(and #false (1))"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(and 1 #false (1))"), Ok(Val::Bool(false)));
         assert_eq!(
@@ -422,10 +428,7 @@ mod tests {
             vm.eval_str("(not (and #true #false (1)))"),
             Ok(Val::Bool(true))
         );
-        assert_eq!(
-            vm.eval_str("(and #true (define x 5) x)"),
-            Ok(Val::Int(5))
-        );
+        assert_eq!(vm.eval_str("(and #true (define x 5) x)"), Ok(Val::Int(5)));
         assert_eq!(
             vm.eval_str("(and #false (define y 5)) y"),
             Err(VmError::SymbolNotFound {
@@ -454,10 +457,7 @@ mod tests {
             Ok(Val::Int(2))
         );
         assert_eq!(vm.eval_str("(+ (or #false 5 (1)) 10)"), Ok(Val::Int(15)));
-        assert_eq!(
-            vm.eval_str("(or #false (define x 5) (1))"),
-            Ok(Val::Nil)
-        );
+        assert_eq!(vm.eval_str("(or #false (define x 5) (1))"), Ok(Val::Nil));
         assert_eq!(vm.eval_str("x"), Ok(Val::Int(5)));
         assert_eq!(
             vm.eval_str("(or #true (define y 5)) y"),
@@ -883,10 +883,7 @@ mod tests {
     #[test]
     fn reimporting_same_module_under_same_alias_is_allowed() {
         let mut vm = vm_with_loaded_modules(&["lib/math.tl"]);
-        assert_eq!(
-            vm.eval_str(r#"(import "lib/math.tl" as m)"#),
-            Ok(Val::Nil)
-        );
+        assert_eq!(vm.eval_str(r#"(import "lib/math.tl" as m)"#), Ok(Val::Nil));
         assert_eq!(
             vm.eval_str(r#"(import "./lib/math.tl" as m) (m.inc 1)"#),
             Ok(Val::Int(2))

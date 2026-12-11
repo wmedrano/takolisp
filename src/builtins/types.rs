@@ -133,12 +133,15 @@ fn int_fn(args: &[Val]) -> Result<Val, VmError> {
             }
             Ok(Val::Int(truncated as i64))
         }
-        Val::String(s) => s.trim().parse::<i64>().map(Val::Int).map_err(|_| {
-            VmError::InvalidValue {
-                expected: "integer string",
-                actual: val.clone(),
-            }
-        }),
+        Val::String(s) => {
+            s.trim()
+                .parse::<i64>()
+                .map(Val::Int)
+                .map_err(|_| VmError::InvalidValue {
+                    expected: "integer string",
+                    actual: val.clone(),
+                })
+        }
         _ => Err(VmError::InvalidType {
             expected: "number or string",
             actual: val.clone(),
@@ -151,12 +154,15 @@ fn float_fn(args: &[Val]) -> Result<Val, VmError> {
     match val {
         Val::Float(x) => Ok(Val::Float(*x)),
         Val::Int(n) => Ok(Val::Float(*n as f64)),
-        Val::String(s) => s.trim().parse::<f64>().map(Val::Float).map_err(|_| {
-            VmError::InvalidValue {
-                expected: "float string",
-                actual: val.clone(),
-            }
-        }),
+        Val::String(s) => {
+            s.trim()
+                .parse::<f64>()
+                .map(Val::Float)
+                .map_err(|_| VmError::InvalidValue {
+                    expected: "float string",
+                    actual: val.clone(),
+                })
+        }
         _ => Err(VmError::InvalidType {
             expected: "number or string",
             actual: val.clone(),
@@ -194,9 +200,15 @@ mod tests {
             vm.eval_str("(type-of (begin))"),
             Ok(Val::Symbol("nil".into()))
         );
-        assert_eq!(vm.eval_str("(type-of #true)"), Ok(Val::Symbol("bool".into())));
+        assert_eq!(
+            vm.eval_str("(type-of #true)"),
+            Ok(Val::Symbol("bool".into()))
+        );
         assert_eq!(vm.eval_str("(type-of 1)"), Ok(Val::Symbol("int".into())));
-        assert_eq!(vm.eval_str("(type-of 1.5)"), Ok(Val::Symbol("float".into())));
+        assert_eq!(
+            vm.eval_str("(type-of 1.5)"),
+            Ok(Val::Symbol("float".into()))
+        );
         assert_eq!(
             vm.eval_str(r#"(type-of "a")"#),
             Ok(Val::Symbol("string".into()))
@@ -254,10 +266,7 @@ mod tests {
                 actual: Val::Float(f64::INFINITY),
             })
         );
-        assert_eq!(
-            int_fn(&[Val::Float(1e30)]),
-            Err(VmError::IntegerOverflow)
-        );
+        assert_eq!(int_fn(&[Val::Float(1e30)]), Err(VmError::IntegerOverflow));
         assert_eq!(
             vm.eval_str("(int #true)"),
             Err(VmError::InvalidType {

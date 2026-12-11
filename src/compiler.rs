@@ -36,7 +36,10 @@ pub struct ClosureCaptures {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompilerError {
     ModuleNotFound(ModuleId),
-    ImportNotFound { module: ModuleId, alias: Symbol },
+    ImportNotFound {
+        module: ModuleId,
+        alias: Symbol,
+    },
     ImportNotAtTopLevel,
     ImportAliasConflict {
         alias: Symbol,
@@ -488,10 +491,7 @@ impl<'a> Compiler<'a> {
     ) -> Result<(), CompilerError> {
         self.scopes.push(FunctionScope::new(parameters));
         let compile_result = self.compile_begin(body, true);
-        let scope = self
-            .scopes
-            .pop()
-            .expect("pushed lambda scope must exist");
+        let scope = self.scopes.pop().expect("pushed lambda scope must exist");
         compile_result?;
 
         if !scope.captures.is_empty() {
@@ -681,7 +681,10 @@ mod tests {
             Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile_to_instructions(&empty)
                 .unwrap(),
-            vec![Instruction::PushConst(Val::Bool(false)), Instruction::Return]
+            vec![
+                Instruction::PushConst(Val::Bool(false)),
+                Instruction::Return
+            ]
         );
 
         let single = Ast::parse_in(ModuleId::USER, "(or 1)").unwrap();
@@ -1033,7 +1036,10 @@ mod tests {
         let expr = Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (x) (+ x 1)))").unwrap();
         let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr);
-        assert!(res.is_ok(), "shadowed parameter should not be a closure: {res:?}");
+        assert!(
+            res.is_ok(),
+            "shadowed parameter should not be a closure: {res:?}"
+        );
 
         let three_level =
             Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (x) (lambda () x)))").unwrap();
@@ -1074,7 +1080,8 @@ mod tests {
 
     #[test]
     fn outer_parameter_shadows_module_global_for_capture() {
-        let expr = Ast::parse_in(ModuleId::USER, "(define x 10) (lambda (x) (lambda () x))").unwrap();
+        let expr =
+            Ast::parse_in(ModuleId::USER, "(define x 10) (lambda (x) (lambda () x))").unwrap();
         let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr);
         assert_eq!(
@@ -1170,8 +1177,8 @@ mod tests {
     #[test]
     fn compile_module_for_file_returns_closures_not_implemented() {
         let file_mod = ModuleId::file("lib/closure.tl");
-        let expr = Ast::parse_in(file_mod.clone(), "(define (adder x) (lambda (y) (+ x y)))")
-            .unwrap();
+        let expr =
+            Ast::parse_in(file_mod.clone(), "(define (adder x) (lambda (y) (+ x y)))").unwrap();
         let res = Compiler::for_module(file_mod, &mut HashMap::new()).compile_module(&expr);
         assert_eq!(
             res,
