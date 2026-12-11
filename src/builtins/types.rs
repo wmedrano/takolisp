@@ -23,8 +23,8 @@ pub static IS_SYMBOL_FN: NativeFunction = NativeFunction::new(
     is_symbol_fn,
     "(symbol? val)\nReturn #true if val is a symbol.",
 );
-pub static IS_LIST_FN: NativeFunction =
-    NativeFunction::new(is_list_fn, "(list? val)\nReturn #true if val is a list.");
+pub static IS_VEC_FN: NativeFunction =
+    NativeFunction::new(is_vec_fn, "(vec? val)\nReturn #true if val is a vec.");
 pub static IS_FN_FN: NativeFunction =
     NativeFunction::new(is_fn_fn, "(fn? val)\nReturn #true if val is a function.");
 pub static TYPE_OF_FN: NativeFunction = NativeFunction::new(
@@ -79,9 +79,9 @@ fn is_symbol_fn(args: &[Val]) -> Result<Val, VmError> {
     Ok(Val::Bool(matches!(val, Val::Symbol(_))))
 }
 
-fn is_list_fn(args: &[Val]) -> Result<Val, VmError> {
+fn is_vec_fn(args: &[Val]) -> Result<Val, VmError> {
     let [val] = exact_args::<1>(args)?;
-    Ok(Val::Bool(matches!(val, Val::List(_))))
+    Ok(Val::Bool(matches!(val, Val::Vec(_))))
 }
 
 fn is_fn_fn(args: &[Val]) -> Result<Val, VmError> {
@@ -102,7 +102,7 @@ fn type_of_fn(args: &[Val]) -> Result<Val, VmError> {
         Val::Float(_) => "float",
         Val::String(_) => "string",
         Val::Symbol(_) => "symbol",
-        Val::List(_) => "list",
+        Val::Vec(_) => "vec",
         Val::NativeFunction(_) | Val::BytecodeFunction(_) => "fn",
     };
     Ok(Val::Symbol(Symbol::from(name)))
@@ -191,7 +191,8 @@ mod tests {
         assert_eq!(vm.eval_str(r#"(number? "42")"#), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str(r#"(string? "hi")"#), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(symbol? (type-of 1))"), Ok(Val::Bool(true)));
-        assert_eq!(vm.eval_str("(list? (list 1))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(vec? (vec 1))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(vec? 1)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(fn? +)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(fn? (lambda (x) x))"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(fn? 1)"), Ok(Val::Bool(false)));
@@ -218,8 +219,8 @@ mod tests {
             Ok(Val::Symbol("symbol".into()))
         );
         assert_eq!(
-            vm.eval_str("(type-of (list))"),
-            Ok(Val::Symbol("list".into()))
+            vm.eval_str("(type-of (vec))"),
+            Ok(Val::Symbol("vec".into()))
         );
         assert_eq!(vm.eval_str("(type-of +)"), Ok(Val::Symbol("fn".into())));
         assert_eq!(
@@ -237,8 +238,8 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(str)"), Ok(Val::String("".into())));
         assert_eq!(
-            vm.eval_str(r#"(str "x = " 42 ", ok=" #true ", xs=" (list 1 2))"#),
-            Ok(Val::String("x = 42, ok=#true, xs=(1 2)".into()))
+            vm.eval_str(r#"(str "x = " 42 ", ok=" #true ", xs=" (vec 1 2))"#),
+            Ok(Val::String("x = 42, ok=#true, xs=(vec 1 2)".into()))
         );
 
         assert_eq!(vm.eval_str("(int 42)"), Ok(Val::Int(42)));

@@ -60,12 +60,12 @@ mod tests {
             &[
                 Val::String("count:".into()),
                 Val::Int(3),
-                Val::List(vec![Val::Int(1), Val::Int(2)].into()),
+                Val::Vec(vec![Val::Int(1), Val::Int(2)].into()),
             ],
             false,
         )
         .unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "count: 3 (1 2)");
+        assert_eq!(String::from_utf8(buf).unwrap(), "count: 3 (vec 1 2)");
 
         let mut buf = Vec::new();
         write_vals(&mut buf, &[Val::String("hello".into())], true).unwrap();

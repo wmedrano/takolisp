@@ -20,7 +20,7 @@ pub enum Val {
     Float(f64),
     String(Shared<str>),
     Symbol(Symbol),
-    List(SharedMut<Vec<Val>>),
+    Vec(SharedMut<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
     BytecodeFunction(Shared<BytecodeFunction>),
 }
@@ -55,19 +55,19 @@ impl Val {
             Val::Float(n) => write!(f, "{n}"),
             Val::String(s) => write!(f, "{s:?}"),
             Val::Symbol(sym) => write!(f, "{sym}"),
-            Val::List(items) => {
-                let items = items.borrow();
+            Val::Vec(items) => {
+                let Ok(items) = items.try_borrow() else {
+                    return f.write_str("(vec <borrowed>)");
+                };
                 if items.is_empty() {
-                    return f.write_str("()");
+                    return f.write_str("(vec)");
                 }
                 if max_depth == 0 {
-                    return f.write_str("(...)");
+                    return f.write_str("(vec ...)");
                 }
-                f.write_str("(")?;
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        f.write_str(" ")?;
-                    }
+                f.write_str("(vec")?;
+                for item in items.iter() {
+                    f.write_str(" ")?;
                     item.display(f, max_depth - 1)?;
                 }
                 f.write_str(")")
@@ -281,7 +281,7 @@ mod tests {
         assert!(!Val::Float(0.0).is_falsey());
         assert!(!Val::String(Shared::default()).is_falsey());
         assert!(!Val::Symbol("false".into()).is_falsey());
-        assert!(!Val::List(vec![].into()).is_falsey());
+        assert!(!Val::Vec(vec![].into()).is_falsey());
     }
 
     #[test]
@@ -324,28 +324,37 @@ mod tests {
     }
 
     #[test]
-    fn lists_display_with_parentheses() {
-        let empty = Val::List(vec![].into());
-        let nested = Val::List(
+    fn vecs_display_with_vec_constructor() {
+        let empty = Val::Vec(vec![].into());
+        let nested = Val::Vec(
             vec![
                 Val::Int(1),
-                Val::List(vec![Val::Int(2), Val::List(vec![Val::Int(3)].into())].into()),
+                Val::Vec(vec![Val::Int(2), Val::Vec(vec![Val::Int(3)].into())].into()),
             ]
             .into(),
         );
 
-        assert_eq!(empty.to_string(), "()");
-        assert_eq!(nested.to_string(), "(1 (2 (3)))");
+        assert_eq!(empty.to_string(), "(vec)");
+        assert_eq!(nested.to_string(), "(vec 1 (vec 2 (vec 3)))");
     }
 
     #[test]
-    fn nested_lists_beyond_max_depth_truncate_with_ellipsis() {
+    fn nested_vecs_beyond_max_depth_truncate_with_ellipsis() {
         let mut deep = Val::Int(1);
         for _ in 0..100 {
-            deep = Val::List(vec![deep].into());
+            deep = Val::Vec(vec![deep].into());
         }
 
-        assert!(deep.to_string().contains("(...)"));
+        assert!(deep.to_string().contains("(vec ...)"));
+    }
+
+    #[test]
+    fn mutably_borrowed_vec_displays_without_panicking() {
+        let items = SharedMut::new(vec![Val::Int(1)]);
+        let val = Val::Vec(items.clone());
+        let _guard = items.borrow_mut();
+
+        assert_eq!(val.to_string(), "(vec <borrowed>)");
     }
 
     #[test]
@@ -357,14 +366,14 @@ mod tests {
         };
         assert!(Shared::ptr_eq(a, b));
 
-        let l1 = Val::List(vec![Val::Int(1)].into());
-        let l2 = l1.clone();
-        let (Val::List(la), Val::List(lb)) = (&l1, &l2) else {
+        let v1 = Val::Vec(vec![Val::Int(1)].into());
+        let v2 = v1.clone();
+        let (Val::Vec(va), Val::Vec(vb)) = (&v1, &v2) else {
             unreachable!();
         };
-        assert!(SharedMut::ptr_eq(la, lb));
-        la.borrow_mut().push(Val::Int(2));
-        assert_eq!(&*lb.borrow(), &[Val::Int(1), Val::Int(2)]);
+        assert!(SharedMut::ptr_eq(va, vb));
+        va.borrow_mut().push(Val::Int(2));
+        assert_eq!(&*vb.borrow(), &[Val::Int(1), Val::Int(2)]);
 
         let f1 = Val::BytecodeFunction(
             BytecodeFunctionBuilder {

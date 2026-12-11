@@ -5,17 +5,19 @@ use crate::{
     val::{Val, VmError, function::NativeFunction},
 };
 
+mod collection;
 mod io;
-mod list;
 mod math;
 mod string;
 mod types;
+mod vec;
 
+pub use collection::*;
 pub use io::*;
-pub use list::*;
 pub use math::*;
 pub use string::*;
 pub use types::*;
+pub use vec::*;
 
 const BUILTINS: &[(&str, &NativeFunction)] = &[
     // Math, comparisons, and equality
@@ -35,8 +37,12 @@ const BUILTINS: &[(&str, &NativeFunction)] = &[
     ("!=", &NOT_EQUAL_FN),
     ("eq?", &EQ_FN),
     ("not", &NOT_FN),
-    // Lists and polymorphic collections
-    ("list", &LIST_FN),
+    // Vecs and polymorphic collections
+    ("vec", &VEC_FN),
+    ("vec-push!", &VEC_PUSH_FN),
+    ("vec-pop!", &VEC_POP_FN),
+    ("vec-set!", &VEC_SET_FN),
+    ("vec-clear!", &VEC_CLEAR_FN),
     ("len", &LEN_FN),
     ("empty?", &EMPTY_FN),
     ("first", &FIRST_FN),
@@ -44,10 +50,6 @@ const BUILTINS: &[(&str, &NativeFunction)] = &[
     ("rest", &REST_FN),
     ("nth", &NTH_FN),
     ("concat", &CONCAT_FN),
-    ("push!", &PUSH_FN),
-    ("pop!", &POP_FN),
-    ("set-n!", &SET_N_FN),
-    ("clear!", &CLEAR_FN),
     // Strings
     ("str-slice", &STR_SLICE_FN),
     ("str-split", &STR_SPLIT_FN),
@@ -61,7 +63,7 @@ const BUILTINS: &[(&str, &NativeFunction)] = &[
     ("number?", &IS_NUMBER_FN),
     ("string?", &IS_STRING_FN),
     ("symbol?", &IS_SYMBOL_FN),
-    ("list?", &IS_LIST_FN),
+    ("vec?", &IS_VEC_FN),
     ("fn?", &IS_FN_FN),
     ("type-of", &TYPE_OF_FN),
     ("str", &STR_FN),

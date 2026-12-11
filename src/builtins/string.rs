@@ -9,7 +9,7 @@ pub static STR_SLICE_FN: NativeFunction = NativeFunction::new(
 );
 pub static STR_SPLIT_FN: NativeFunction = NativeFunction::new(
     str_split_fn,
-    "(str-split s sep)\nSplit s by sep into a list of strings (an empty sep splits into individual characters).",
+    "(str-split s sep)\nSplit s by sep into a vec of strings (an empty sep splits into individual characters).",
 );
 pub static STR_CONTAINS_FN: NativeFunction = NativeFunction::new(
     str_contains_fn,
@@ -70,7 +70,7 @@ fn str_split_fn(args: &[Val]) -> Result<Val, VmError> {
     } else {
         s.split(sep).map(|part| Val::String(part.into())).collect()
     };
-    Ok(Val::List(parts.into()))
+    Ok(Val::Vec(parts.into()))
 }
 
 fn str_contains_fn(args: &[Val]) -> Result<Val, VmError> {
@@ -140,7 +140,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str(r#"(str-split "a,b,c" ",")"#),
-            Ok(Val::List(
+            Ok(Val::Vec(
                 vec![
                     Val::String("a".into()),
                     Val::String("b".into()),
@@ -151,13 +151,13 @@ mod tests {
         );
         assert_eq!(
             vm.eval_str(r#"(str-split "hé" "")"#),
-            Ok(Val::List(
+            Ok(Val::Vec(
                 vec![Val::String("h".into()), Val::String("é".into())].into()
             ))
         );
         assert_eq!(
             vm.eval_str(r#"(str-split "abc" "-")"#),
-            Ok(Val::List(vec![Val::String("abc".into())].into()))
+            Ok(Val::Vec(vec![Val::String("abc".into())].into()))
         );
     }
 

@@ -24,6 +24,10 @@ impl<T: ?Sized> Shared<T> {
         Rc::ptr_eq(&this.0, &other.0)
     }
 
+    pub fn ptr_addr(this: &Self) -> usize {
+        (Rc::as_ptr(&this.0) as *const ()).addr()
+    }
+
     pub fn strong_count(this: &Self) -> usize {
         Rc::strong_count(&this.0)
     }
@@ -63,7 +67,7 @@ impl<T: ?Sized + fmt::Display> fmt::Display for Shared<T> {
 
 impl<T: ?Sized + PartialEq> PartialEq for Shared<T> {
     fn eq(&self, other: &Self) -> bool {
-        *self.0 == *other.0
+        Self::ptr_eq(self, other) || *self.0 == *other.0
     }
 }
 
@@ -244,6 +248,10 @@ impl<T: ?Sized> SharedMut<T> {
         Rc::ptr_eq(&this.0, &other.0)
     }
 
+    pub fn ptr_addr(this: &Self) -> usize {
+        (Rc::as_ptr(&this.0) as *const ()).addr()
+    }
+
     pub fn strong_count(this: &Self) -> usize {
         Rc::strong_count(&this.0)
     }
@@ -266,7 +274,7 @@ impl<T: ?Sized + fmt::Debug> fmt::Debug for SharedMut<T> {
 
 impl<T: ?Sized + PartialEq> PartialEq for SharedMut<T> {
     fn eq(&self, other: &Self) -> bool {
-        *self.borrow() == *other.borrow()
+        Self::ptr_eq(self, other) || *self.borrow() == *other.borrow()
     }
 }
 
@@ -322,6 +330,7 @@ mod tests {
         let b = a.clone();
 
         assert!(SharedMut::ptr_eq(&a, &b));
+        assert_eq!(SharedMut::ptr_addr(&a), SharedMut::ptr_addr(&b));
         assert_eq!(SharedMut::strong_count(&a), 2);
 
         b.borrow_mut().push(3);

@@ -283,7 +283,7 @@ fn greater_than_or_equal_fn(args: &[Val]) -> Result<Val, VmError> {
 fn vals_equal(lhs: &Val, rhs: &Val) -> Result<bool, VmError> {
     match (lhs, rhs) {
         (Val::Int(a), Val::Float(b)) | (Val::Float(b), Val::Int(a)) => Ok((*a as f64) == *b),
-        (Val::List(a), Val::List(b)) => {
+        (Val::Vec(a), Val::Vec(b)) => {
             if SharedMut::ptr_eq(a, b) {
                 return Ok(true);
             }
@@ -331,7 +331,7 @@ fn eq_fn(args: &[Val]) -> Result<Val, VmError> {
         (Val::Float(a), Val::Float(b)) => a == b,
         (Val::Symbol(a), Val::Symbol(b)) => a == b,
         (Val::String(a), Val::String(b)) => Shared::ptr_eq(a, b),
-        (Val::List(a), Val::List(b)) => SharedMut::ptr_eq(a, b),
+        (Val::Vec(a), Val::Vec(b)) => SharedMut::ptr_eq(a, b),
         (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
         (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => Shared::ptr_eq(a, b),
         _ => false,
@@ -451,10 +451,7 @@ mod tests {
         assert_eq!(vm.eval_str("(= 1 2)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str(r#"(= "a" "a")"#), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(= #true #false)"), Ok(Val::Bool(false)));
-        assert_eq!(
-            vm.eval_str("(= (list 1 2) (list 1 2))"),
-            Ok(Val::Bool(true))
-        );
+        assert_eq!(vm.eval_str("(= (vec 1 2) (vec 1 2))"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(=)"), Err(VmError::MissingArgument));
 
         assert_eq!(vm.eval_str("(!= 1 2)"), Ok(Val::Bool(true)));
@@ -472,9 +469,9 @@ mod tests {
         assert_eq!(vm.eval_str("(eq? 1 1.0)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(eq? + +)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(eq? + -)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(eq? (list 1) (list 1))"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(eq? (vec 1) (vec 1))"), Ok(Val::Bool(false)));
         assert_eq!(
-            vm.eval_str("(define xs (list 1)) (eq? xs xs)"),
+            vm.eval_str("(define xs (vec 1)) (eq? xs xs)"),
             Ok(Val::Bool(true))
         );
         assert_eq!(
@@ -494,10 +491,10 @@ mod tests {
     }
 
     #[test]
-    fn equal_handles_self_referential_list_without_recursing_infinitely() {
+    fn self_referential_vec_compares_equal_without_recursing_infinitely() {
         let mut vm = Vm::new();
         assert_eq!(
-            vm.eval_str("(define xs (list 1)) (push! xs xs) (= xs xs)"),
+            vm.eval_str("(define xs (vec 1)) (vec-push! xs xs) (= xs xs)"),
             Ok(Val::Bool(true))
         );
     }
