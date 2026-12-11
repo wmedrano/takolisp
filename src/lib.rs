@@ -402,7 +402,7 @@ impl Vm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::val::Symbol;
+    use crate::val::{Symbol, function::BytecodeFunctionBuilder};
 
     #[test]
     fn function_is_called() {
@@ -587,14 +587,13 @@ mod tests {
 
     #[test]
     fn eval_with_insufficient_stack_returns_stack_underflow() {
-        use crate::val::function::BytecodeFunction;
-
         let mut vm = Vm::new();
         let func = Val::BytecodeFunction(
-            BytecodeFunction::new(
-                ModuleId::USER,
-                [Instruction::Eval(1), Instruction::Return].into(),
-            )
+            BytecodeFunctionBuilder {
+                instructions: vec![Instruction::Eval(1), Instruction::Return],
+                ..Default::default()
+            }
+            .build()
             .into(),
         );
         assert_eq!(vm.eval(func, []), Err(VmError::StackUnderflow));
@@ -863,21 +862,20 @@ mod tests {
 
     #[test]
     fn define_in_missing_module_returns_module_not_found_error() {
-        use crate::val::function::BytecodeFunction;
-
         let mut vm = Vm::new();
         let missing_mod = ModuleId::internal("missing");
         let func = Val::BytecodeFunction(
-            BytecodeFunction::new(
-                missing_mod.clone(),
-                [
+            BytecodeFunctionBuilder {
+                module: missing_mod.clone(),
+                instructions: vec![
                     Instruction::PushConst(Val::Int(42)),
                     Instruction::Define(crate::val::Symbol::from("x")),
                     Instruction::PushConst(Val::Nil),
                     Instruction::Return,
-                ]
-                .into(),
-            )
+                ],
+                ..Default::default()
+            }
+            .build()
             .into(),
         );
 
@@ -973,23 +971,21 @@ mod tests {
 
     #[test]
     fn mark_loaded_sets_module_loaded_state() {
-        use crate::val::function::BytecodeFunction;
-
         let mut vm = Vm::new();
         let file_mod = ModuleId::file("lib/math.tl");
         vm.module_or_init(&file_mod);
         assert!(!vm.module(&file_mod).unwrap().is_loaded());
 
         let func = Val::BytecodeFunction(
-            BytecodeFunction::new(
-                ModuleId::USER,
-                [
+            BytecodeFunctionBuilder {
+                instructions: vec![
                     Instruction::MarkLoaded(file_mod.clone()),
                     Instruction::PushConst(Val::Nil),
                     Instruction::Return,
-                ]
-                .into(),
-            )
+                ],
+                ..Default::default()
+            }
+            .build()
             .into(),
         );
 
@@ -999,20 +995,18 @@ mod tests {
 
     #[test]
     fn mark_loaded_missing_module_returns_module_not_found_error() {
-        use crate::val::function::BytecodeFunction;
-
         let mut vm = Vm::new();
         let missing_mod = ModuleId::file("lib/missing.tl");
         let func = Val::BytecodeFunction(
-            BytecodeFunction::new(
-                ModuleId::USER,
-                [
+            BytecodeFunctionBuilder {
+                instructions: vec![
                     Instruction::MarkLoaded(missing_mod.clone()),
                     Instruction::PushConst(Val::Nil),
                     Instruction::Return,
-                ]
-                .into(),
-            )
+                ],
+                ..Default::default()
+            }
+            .build()
             .into(),
         );
 
@@ -1071,7 +1065,6 @@ mod tests {
 
     #[test]
     fn ensure_loaded_missing_file_returns_io_error() {
-        use crate::val::function::BytecodeFunction;
         let mut path = std::env::temp_dir();
         path.push(format!(
             "takolisp_ensure_loaded_missing_file_test_{}.tl",
@@ -1082,10 +1075,11 @@ mod tests {
         let mut vm = Vm::new();
         let file_mod = ModuleId::file(&path);
         let func = Val::BytecodeFunction(
-            BytecodeFunction::new(
-                ModuleId::USER,
-                [Instruction::EnsureLoaded(file_mod), Instruction::Return].into(),
-            )
+            BytecodeFunctionBuilder {
+                instructions: vec![Instruction::EnsureLoaded(file_mod), Instruction::Return],
+                ..Default::default()
+            }
+            .build()
             .into(),
         );
         assert_eq!(

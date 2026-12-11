@@ -5,14 +5,14 @@ use crate::{
     ast::{Ast, AstKind},
     val::{
         Symbol, Val,
-        function::{BytecodeFunction, Instruction},
+        function::{BytecodeFunction, BytecodeFunctionBuilder, Instruction},
     },
 };
 
 /// Where a closure captures a value from in its immediately enclosing function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureSource {
-    /// A local slot (parameter) in the immediately enclosing function.
+    /// A local slot (parameter or let binding) in the immediately enclosing function.
     Local(usize),
     /// A capture slot in the immediately enclosing closure.
     Capture(usize),
@@ -102,9 +102,14 @@ impl FunctionScope {
     }
 
     fn into_bytecode(self, module: ModuleId, name: Option<Symbol>) -> BytecodeFunction {
-        BytecodeFunction::new(module, self.instructions.into())
-            .with_parameters(name, self.parameters)
-            .with_locals(self.locals_count)
+        BytecodeFunctionBuilder {
+            module,
+            name,
+            parameters: self.parameters,
+            locals_count: self.locals_count,
+            instructions: self.instructions,
+        }
+        .build()
     }
 }
 
@@ -151,6 +156,7 @@ impl<'a> Compiler<'a> {
             .expect("compiler always has at least one scope")
     }
 
+    #[cfg(test)]
     fn into_instructions(mut self) -> Vec<Instruction> {
         self.scopes
             .pop()
@@ -181,7 +187,8 @@ impl<'a> Compiler<'a> {
         Ok(self.into_bytecode())
     }
 
-    pub fn compile_to_instructions(mut self, ast: &Ast) -> Result<Vec<Instruction>, CompilerError> {
+    #[cfg(test)]
+    fn compile_to_instructions(mut self, ast: &Ast) -> Result<Vec<Instruction>, CompilerError> {
         self.compile_root(ast, true)?;
         Ok(self.into_instructions())
     }
@@ -863,18 +870,18 @@ mod tests {
             instructions,
             vec![
                 Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunction::new(
-                        ModuleId::internal("user"),
-                        vec![
+                    BytecodeFunctionBuilder {
+                        parameters: vec!["x".into(), "y".into()],
+                        instructions: vec![
                             Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
                             Instruction::LookupLocal(0),
                             Instruction::LookupLocal(1),
                             Instruction::Eval(2),
                             Instruction::Return,
-                        ]
-                        .into()
-                    )
-                    .with_parameters(None, vec!["x".into(), "y".into()])
+                        ],
+                        ..Default::default()
+                    }
+                    .build()
                     .into(),
                 )),
                 Instruction::Return,
@@ -893,29 +900,31 @@ mod tests {
             instructions,
             vec![
                 Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunction::new(
-                        module.clone(),
-                        vec![
+                    BytecodeFunctionBuilder {
+                        module: module.clone(),
+                        parameters: vec!["x".into()],
+                        instructions: vec![
                             Instruction::PushConst(Val::BytecodeFunction(
-                                BytecodeFunction::new(
-                                    module.clone(),
-                                    vec![
+                                BytecodeFunctionBuilder {
+                                    module: module.clone(),
+                                    parameters: vec!["y".into()],
+                                    instructions: vec![
                                         Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
                                         Instruction::Lookup(ModuleId::GLOBAL, "z".into()),
                                         Instruction::LookupLocal(0),
                                         Instruction::Eval(2),
                                         Instruction::Return,
-                                    ]
-                                    .into(),
-                                )
-                                .with_parameters(None, vec!["y".into()])
+                                    ],
+                                    ..Default::default()
+                                }
+                                .build()
                                 .into(),
                             )),
                             Instruction::Return,
-                        ]
-                        .into(),
-                    )
-                    .with_parameters(None, vec!["x".into()])
+                        ],
+                        ..Default::default()
+                    }
+                    .build()
                     .into(),
                 )),
                 Instruction::Return,
@@ -1562,9 +1571,10 @@ mod tests {
             instructions,
             vec![
                 Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunction::new(
-                        ModuleId::USER,
-                        vec![
+                    BytecodeFunctionBuilder {
+                        parameters: vec!["a".into()],
+                        locals_count: 2,
+                        instructions: vec![
                             Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
                             Instruction::PushConst(Val::Int(1)),
                             Instruction::SetLocal(1),
@@ -1577,11 +1587,10 @@ mod tests {
                             Instruction::LookupLocal(0),
                             Instruction::Eval(2),
                             Instruction::Return,
-                        ]
-                        .into(),
-                    )
-                    .with_parameters(None, vec!["a".into()])
-                    .with_locals(2)
+                        ],
+                        ..Default::default()
+                    }
+                    .build()
                     .into(),
                 )),
                 Instruction::Return,

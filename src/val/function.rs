@@ -49,35 +49,6 @@ pub struct BytecodeFunction {
 }
 
 impl BytecodeFunction {
-    pub fn new(module: ModuleId, instructions: Shared<[Instruction]>) -> BytecodeFunction {
-        BytecodeFunction {
-            module,
-            name: None,
-            parameters: Vec::new(),
-            locals_count: 0,
-            instructions,
-        }
-    }
-
-    pub fn with_parameters(
-        self,
-        name: Option<Symbol>,
-        parameters: Vec<Symbol>,
-    ) -> BytecodeFunction {
-        BytecodeFunction {
-            name,
-            parameters,
-            ..self
-        }
-    }
-
-    pub fn with_locals(self, locals_count: usize) -> BytecodeFunction {
-        BytecodeFunction {
-            locals_count,
-            ..self
-        }
-    }
-
     pub fn module(&self) -> &ModuleId {
         &self.module
     }
@@ -94,7 +65,7 @@ impl BytecodeFunction {
         self.locals_count
     }
 
-    pub fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmError> {
+    pub(crate) fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmError> {
         if arg_count == self.parameters.len() {
             Ok(())
         } else {
@@ -103,6 +74,38 @@ impl BytecodeFunction {
                 expected: self.parameters.len(),
                 actual: arg_count,
             })
+        }
+    }
+}
+
+pub struct BytecodeFunctionBuilder {
+    pub module: ModuleId,
+    pub name: Option<Symbol>,
+    pub parameters: Vec<Symbol>,
+    pub locals_count: usize,
+    pub instructions: Vec<Instruction>,
+}
+
+impl Default for BytecodeFunctionBuilder {
+    fn default() -> Self {
+        Self {
+            module: ModuleId::USER,
+            name: None,
+            parameters: Vec::new(),
+            locals_count: 0,
+            instructions: Vec::new(),
+        }
+    }
+}
+
+impl BytecodeFunctionBuilder {
+    pub fn build(self) -> BytecodeFunction {
+        BytecodeFunction {
+            module: self.module,
+            name: self.name,
+            parameters: self.parameters,
+            locals_count: self.locals_count,
+            instructions: self.instructions.into(),
         }
     }
 }
