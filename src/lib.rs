@@ -6,7 +6,10 @@ use crate::{
     ast::Ast,
     compiler::{Compiler, CompilerError},
     module::LoadState,
-    val::{IoError, Shared, Val, VmError, function::Instruction},
+    val::{
+        IoError, Shared, Val, VmError,
+        function::{BytecodeFunction, Instruction},
+    },
 };
 /// Parse text into AST (abstract syntax tree).
 pub mod ast;
@@ -149,17 +152,38 @@ impl Vm {
         module_id: ModuleId,
         source: SmolStr,
         as_module: bool,
-    ) -> Result<Shared<[Instruction]>, VmError> {
+    ) -> Result<BytecodeFunction, VmError> {
         self.module_or_init(&module_id);
         let ast = Ast::parse_in(module_id.clone(), &source)
             .map_err(|error| VmError::ParseError { source, error })?;
         let compiler = Compiler::for_module(module_id, &mut self.modules);
-        let instructions = if as_module {
+        let bytecode = if as_module {
             compiler.compile_module(&ast)?
         } else {
-            compiler.compile_to_instructions(&ast)?
+            compiler.compile(&ast)?
         };
-        Ok(instructions.into())
+        Ok(bytecode)
+    }
+
+    fn push_call_frame<'a>(
+        &mut self,
+        call_frames: &'a mut Vec<CallFrame>,
+        bytecode: &BytecodeFunction,
+        kind: FrameKind,
+        return_address: ReturnAddress,
+        stack_start: usize,
+    ) -> &'a mut CallFrame {
+        self.stack
+            .extend(std::iter::repeat_n(Val::Undefined, bytecode.locals_count()));
+        call_frames.push(CallFrame {
+            kind,
+            return_address,
+            module_id: bytecode.module().clone(),
+            instructions: bytecode.instructions().clone(),
+            instruction_idx: 0,
+            stack_start,
+        });
+        call_frames.last_mut().expect("just pushed a call frame")
     }
 
     fn eval_source_in(
@@ -168,17 +192,16 @@ impl Vm {
         source: SmolStr,
         as_module: bool,
     ) -> Result<Val, VmError> {
-        let instructions = self.compile_source_in(module_id.clone(), source, as_module)?;
+        let bytecode = self.compile_source_in(module_id, source, as_module)?;
         self.stack.clear();
         let mut call_frames = Vec::with_capacity(64);
-        call_frames.push(CallFrame {
-            kind: FrameKind::Normal,
-            return_address: ReturnAddress::Exit,
-            module_id,
-            instructions,
-            instruction_idx: 0,
-            stack_start: 0,
-        });
+        self.push_call_frame(
+            &mut call_frames,
+            &bytecode,
+            FrameKind::Normal,
+            ReturnAddress::Exit,
+            0,
+        );
         self.run(&mut call_frames)
     }
 
@@ -220,6 +243,14 @@ impl Vm {
                         .get_mut(&call_frame.module_id)
                         .ok_or_else(|| VmError::ModuleNotFound(call_frame.module_id.clone()))?
                         .insert(sym.clone(), val);
+                }
+                Instruction::SetLocal(idx) => {
+                    let val = self.stack.pop().ok_or(VmError::StackUnderflow)?;
+                    let absolute_idx = idx + call_frame.stack_start;
+                    *self
+                        .stack
+                        .get_mut(absolute_idx)
+                        .ok_or(VmError::StackUnderflow)? = val;
                 }
                 Instruction::Lookup(module, sym) => {
                     let mod_ref = self
@@ -298,7 +329,7 @@ impl Vm {
                             LoadState::Unloaded => {}
                         }
                     }
-                    let instructions = read_file_to_string(path)
+                    let bytecode = read_file_to_string(path)
                         .map_err(VmError::from)
                         .and_then(|source| self.compile_source_in(module_id.clone(), source, true))
                         .map_err(|err| VmError::ModuleLoadError {
@@ -307,15 +338,14 @@ impl Vm {
                         })?;
                     self.module_or_init(&module_id)
                         .set_load_state(LoadState::Loading);
-                    call_frames.push(CallFrame {
-                        kind: FrameKind::ModuleImport,
-                        return_address: ReturnAddress::Discard,
-                        module_id,
-                        instructions,
-                        instruction_idx: 0,
-                        stack_start: self.stack.len(),
-                    });
-                    call_frame = call_frames.last_mut().ok_or(VmError::StackUnderflow)?;
+                    let stack_start = self.stack.len();
+                    call_frame = self.push_call_frame(
+                        call_frames,
+                        &bytecode,
+                        FrameKind::ModuleImport,
+                        ReturnAddress::Discard,
+                        stack_start,
+                    );
                 }
                 Instruction::Return => {
                     let return_val = self.stack.pop().ok_or(VmError::StackUnderflow)?;
@@ -354,21 +384,15 @@ impl Vm {
                 call_frames.last_mut().ok_or(VmError::StackUnderflow)
             }
             Val::BytecodeFunction(bytecode_function) => {
-                bytecode_function.validate_arity(&func_val, n)?;
-                let call_frame = CallFrame {
-                    kind: FrameKind::Normal,
-                    return_address: ReturnAddress::Stack(func_idx),
-                    module_id: bytecode_function.module().clone(),
-                    instructions: bytecode_function.instructions().clone(),
-                    instruction_idx: 0,
+                bytecode_function.validate_arity(func_val, n)?;
+                let bytecode_function = bytecode_function.clone();
+                Ok(self.push_call_frame(
+                    call_frames,
+                    &bytecode_function,
+                    FrameKind::Normal,
+                    ReturnAddress::Stack(func_idx),
                     stack_start,
-                };
-                self.stack.extend(std::iter::repeat_n(
-                    Val::Undefined,
-                    bytecode_function.locals_count(),
-                ));
-                call_frames.push(call_frame);
-                call_frames.last_mut().ok_or(VmError::StackUnderflow)
+                ))
             }
             other => Err(VmError::NotCallable(other.clone())),
         }
@@ -649,11 +673,30 @@ mod tests {
     }
 
     #[test]
-    fn let_returns_not_implemented_error() {
+    fn let_binds_locals_at_top_level_and_in_lambdas() {
         let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("(let ((x 1)) x)"), Ok(Val::Int(1)));
         assert_eq!(
-            vm.eval_str("(let ((x 1)) x)"),
-            Err(VmError::NotImplemented("let"))
+            vm.eval_str("(let ((x 1) (y (+ x 2))) (+ x y))"),
+            Ok(Val::Int(4))
+        );
+        assert_eq!(
+            vm.eval_str("(+ 1 (let ((x 2)) x) (let ((y 3)) y))"),
+            Ok(Val::Int(6))
+        );
+        assert_eq!(vm.eval_str("(let () 42)"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(let ((x 1)))"), Ok(Val::Nil));
+        assert_eq!(
+            vm.eval_str("(let ((x 10)) (+ x 1) (+ x 2))"),
+            Ok(Val::Int(12))
+        );
+        assert_eq!(
+            vm.eval_str("((lambda (a) (let ((b (+ a 1))) (+ a b))) 10)"),
+            Ok(Val::Int(21))
+        );
+        assert_eq!(
+            vm.eval_str("((lambda (x) (+ (let ((x (+ x 10))) (let ((x (+ x 1))) x)) x)) 5)"),
+            Ok(Val::Int(21))
         );
     }
 
@@ -1075,6 +1118,27 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         assert_eq!(result, Ok(Val::Int(42)));
+        assert!(vm.module(&ModuleId::file(&path)).unwrap().is_loaded());
+    }
+
+    #[test]
+    fn import_loads_file_module_with_top_level_let() {
+        let mut path = std::env::temp_dir();
+        path.push(format!(
+            "takolisp_import_let_test_{}.tl",
+            std::process::id()
+        ));
+        std::fs::write(&path, "(let ((base 40)) (define answer (+ base 2)))").unwrap();
+
+        let mut vm = Vm::new();
+        let import_src = format!(
+            r#"(import "{}" as m) (+ 10 m.answer)"#,
+            path.to_string_lossy().replace('\\', "\\\\")
+        );
+        let result = vm.eval_str(&import_src);
+
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(result, Ok(Val::Int(52)));
         assert!(vm.module(&ModuleId::file(&path)).unwrap().is_loaded());
     }
 
