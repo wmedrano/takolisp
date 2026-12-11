@@ -5,14 +5,14 @@ use crate::{
     ast::{Ast, AstKind},
     val::{
         Symbol, Val,
-        function::{BytecodeFunction, Instruction},
+        function::{BytecodeFunction, BytecodeFunctionBuilder, Instruction},
     },
 };
 
 /// Where a closure captures a value from in its immediately enclosing function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureSource {
-    /// A local slot (parameter) in the immediately enclosing function.
+    /// A local slot (parameter or let binding) in the immediately enclosing function.
     Local(usize),
     /// A capture slot in the immediately enclosing closure.
     Capture(usize),
@@ -52,6 +52,8 @@ pub enum CompilerError {
 
 struct FunctionScope {
     parameters: Vec<Symbol>,
+    active_locals: Vec<(Symbol, usize)>,
+    locals_count: usize,
     captures: Vec<Capture>,
     instructions: Vec<Instruction>,
 }
@@ -60,6 +62,8 @@ impl FunctionScope {
     fn new(parameters: Vec<Symbol>) -> Self {
         Self {
             parameters,
+            active_locals: Vec::new(),
+            locals_count: 0,
             captures: Vec::new(),
             instructions: Vec::new(),
         }
@@ -74,13 +78,38 @@ impl FunctionScope {
         idx
     }
 
+    fn push_local(&mut self, name: Symbol) -> usize {
+        let idx = self.locals_count + self.parameters.len();
+        self.active_locals.push((name, idx));
+        self.locals_count += 1;
+        idx
+    }
+
+    fn pop_locals(&mut self, count: usize) {
+        for _ in 0..count {
+            self.active_locals.pop();
+        }
+    }
+
+    fn find_local(&self, name: &Symbol) -> Option<usize> {
+        if let Some((_, local_idx)) = self.active_locals.iter().rfind(|(local, _)| local == name) {
+            return Some(*local_idx);
+        }
+        if let Some(local_idx) = self.parameters.iter().rposition(|param| param == name) {
+            return Some(local_idx);
+        }
+        None
+    }
+
     fn into_bytecode(self, module: ModuleId, name: Option<Symbol>) -> BytecodeFunction {
-        BytecodeFunction {
+        BytecodeFunctionBuilder {
             module,
             name,
             parameters: self.parameters,
-            instructions: self.instructions.into(),
+            locals_count: self.locals_count,
+            instructions: self.instructions,
         }
+        .build()
     }
 }
 
@@ -127,6 +156,7 @@ impl<'a> Compiler<'a> {
             .expect("compiler always has at least one scope")
     }
 
+    #[cfg(test)]
     fn into_instructions(mut self) -> Vec<Instruction> {
         self.scopes
             .pop()
@@ -134,28 +164,44 @@ impl<'a> Compiler<'a> {
             .instructions
     }
 
-    pub fn compile_to_instructions(mut self, ast: &Ast) -> Result<Vec<Instruction>, CompilerError> {
+    fn into_bytecode(mut self) -> BytecodeFunction {
+        self.scopes
+            .pop()
+            .expect("compiler always has at least one scope")
+            .into_bytecode(self.module, None)
+    }
+
+    fn compile_root(&mut self, ast: &Ast, tail_call: bool) -> Result<(), CompilerError> {
         self.prepare_module(ast, true)?;
-        self.compile_one(ast, true)?;
+        self.compile_one(ast, tail_call)?;
         if !self.closures.is_empty() {
-            return Err(CompilerError::ClosuresNotImplemented(self.closures));
+            return Err(CompilerError::ClosuresNotImplemented(std::mem::take(
+                &mut self.closures,
+            )));
         }
+        Ok(())
+    }
+
+    pub fn compile(mut self, ast: &Ast) -> Result<BytecodeFunction, CompilerError> {
+        self.compile_root(ast, true)?;
+        Ok(self.into_bytecode())
+    }
+
+    #[cfg(test)]
+    fn compile_to_instructions(mut self, ast: &Ast) -> Result<Vec<Instruction>, CompilerError> {
+        self.compile_root(ast, true)?;
         Ok(self.into_instructions())
     }
 
-    pub fn compile_module(mut self, ast: &Ast) -> Result<Vec<Instruction>, CompilerError> {
+    pub fn compile_module(mut self, ast: &Ast) -> Result<BytecodeFunction, CompilerError> {
         match &self.module {
             ModuleId::File(_) => {
-                self.prepare_module(ast, true)?;
-                self.compile_one(ast, false)?;
-                if !self.closures.is_empty() {
-                    return Err(CompilerError::ClosuresNotImplemented(self.closures));
-                }
+                self.compile_root(ast, false)?;
                 self.push(Instruction::MarkLoaded(self.module.clone()));
                 self.push(Instruction::Return);
-                Ok(self.into_instructions())
+                Ok(self.into_bytecode())
             }
-            ModuleId::Internal(_) => self.compile_to_instructions(ast),
+            ModuleId::Internal(_) => self.compile(ast),
         }
     }
 
@@ -225,7 +271,14 @@ impl<'a> Compiler<'a> {
                     self.prepare_module(expr, false)?;
                 }
             }
-            AstKind::Let { .. } => return Err(CompilerError::NotImplemented("let")),
+            AstKind::Let { bindings, body } => {
+                for (_, expr) in bindings {
+                    self.prepare_module(expr, false)?;
+                }
+                for expr in body {
+                    self.prepare_module(expr, false)?;
+                }
+            }
             AstKind::Const(_) | AstKind::Lookup { .. } => {}
         }
         Ok(())
@@ -239,15 +292,9 @@ impl<'a> Compiler<'a> {
     }
 
     fn resolve_capture(&mut self, scope_idx: usize, ident: &Symbol) -> Option<usize> {
-        if scope_idx == 0 {
-            return None;
-        }
-        let parent_idx = scope_idx - 1;
-        let source = if let Some(local_idx) = self.scopes[parent_idx]
-            .parameters
-            .iter()
-            .rposition(|param| param == ident)
-        {
+        let parent_idx = scope_idx.checked_sub(1)?;
+        let scope = &self.scopes[parent_idx];
+        let source = if let Some(local_idx) = scope.find_local(ident) {
             CaptureSource::Local(local_idx)
         } else {
             let parent_capture_idx = self.resolve_capture(parent_idx, ident)?;
@@ -259,8 +306,7 @@ impl<'a> Compiler<'a> {
     fn compile_one(&mut self, ast: &Ast, tail_call: bool) -> Result<(), CompilerError> {
         match &ast.kind {
             AstKind::Begin(exprs) | AstKind::TopLevel(exprs) => {
-                self.compile_begin(exprs.as_slice(), tail_call)?;
-                return Ok(());
+                return self.compile_begin(exprs.as_slice(), tail_call);
             }
             AstKind::And(exprs) => {
                 self.compile_short_circuit(
@@ -302,7 +348,7 @@ impl<'a> Compiler<'a> {
                 parameters,
                 body,
             } => self.compile_lambda(name.clone(), parameters.clone(), body)?,
-            AstKind::Let { .. } => return Err(CompilerError::NotImplemented("let")),
+            AstKind::Let { bindings, body } => return self.compile_let(bindings, body, tail_call),
             AstKind::Import { module, .. } => {
                 self.push(Instruction::EnsureLoaded(module.clone()));
                 self.compile_const(Val::Nil);
@@ -345,13 +391,8 @@ impl<'a> Compiler<'a> {
             return Ok(());
         }
 
-        // 2. Function parameter
-        if let Some(idx) = self
-            .current_scope()
-            .parameters
-            .iter()
-            .rposition(|param| param == ident)
-        {
+        // 2. Local variables
+        if let Some(idx) = self.current_scope().find_local(ident) {
             self.push(Instruction::LookupLocal(idx));
             return Ok(());
         }
@@ -480,6 +521,22 @@ impl<'a> Compiler<'a> {
             self.current_scope_mut().instructions[end_jump_idx] =
                 Instruction::Jump(end - end_jump_idx - 1);
         }
+        Ok(())
+    }
+
+    fn compile_let(
+        &mut self,
+        bindings: &[(Symbol, Ast)],
+        body: &[Ast],
+        tail_call: bool,
+    ) -> Result<(), CompilerError> {
+        for (name, expr) in bindings {
+            self.compile_one(expr, false)?;
+            let idx = self.current_scope_mut().push_local(name.clone());
+            self.push(Instruction::SetLocal(idx));
+        }
+        self.compile_begin(body, tail_call)?;
+        self.current_scope_mut().pop_locals(bindings.len());
         Ok(())
     }
 
@@ -813,9 +870,7 @@ mod tests {
             instructions,
             vec![
                 Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunction {
-                        module: ModuleId::internal("user"),
-                        name: None,
+                    BytecodeFunctionBuilder {
                         parameters: vec!["x".into(), "y".into()],
                         instructions: vec![
                             Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
@@ -823,9 +878,10 @@ mod tests {
                             Instruction::LookupLocal(1),
                             Instruction::Eval(2),
                             Instruction::Return,
-                        ]
-                        .into(),
+                        ],
+                        ..Default::default()
                     }
+                    .build()
                     .into(),
                 )),
                 Instruction::Return,
@@ -844,15 +900,13 @@ mod tests {
             instructions,
             vec![
                 Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunction {
+                    BytecodeFunctionBuilder {
                         module: module.clone(),
-                        name: None,
                         parameters: vec!["x".into()],
                         instructions: vec![
                             Instruction::PushConst(Val::BytecodeFunction(
-                                BytecodeFunction {
+                                BytecodeFunctionBuilder {
                                     module: module.clone(),
-                                    name: None,
                                     parameters: vec!["y".into()],
                                     instructions: vec![
                                         Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
@@ -860,15 +914,17 @@ mod tests {
                                         Instruction::LookupLocal(0),
                                         Instruction::Eval(2),
                                         Instruction::Return,
-                                    ]
-                                    .into(),
+                                    ],
+                                    ..Default::default()
                                 }
+                                .build()
                                 .into(),
                             )),
                             Instruction::Return,
-                        ]
-                        .into(),
+                        ],
+                        ..Default::default()
                     }
+                    .build()
                     .into(),
                 )),
                 Instruction::Return,
@@ -1312,7 +1368,7 @@ mod tests {
             panic!("expected BytecodeFunction");
         };
         assert_eq!(
-            f.instructions.as_ref(),
+            f.instructions().as_ref(),
             &[
                 Instruction::Lookup(current, "g".into()),
                 Instruction::Return
@@ -1377,7 +1433,7 @@ mod tests {
             panic!("expected BytecodeFunction");
         };
         assert_eq!(
-            f.instructions.as_ref(),
+            f.instructions().as_ref(),
             &[
                 Instruction::Lookup(ModuleId::file("lib/math.tl"), "add".into()),
                 Instruction::Return,
@@ -1417,12 +1473,12 @@ mod tests {
     fn compile_module_emits_mark_loaded_for_file_modules_only() {
         let file_mod = ModuleId::file("lib/math.tl");
         let file_expr = Ast::parse_in(file_mod.clone(), "(if #true 1 2)").unwrap();
-        let file_instructions = Compiler::for_module(file_mod.clone(), &mut HashMap::new())
+        let file_func = Compiler::for_module(file_mod.clone(), &mut HashMap::new())
             .compile_module(&file_expr)
             .unwrap();
         assert_eq!(
-            file_instructions,
-            vec![
+            file_func.instructions().as_ref(),
+            &[
                 Instruction::PushConst(Val::Bool(true)),
                 Instruction::JumpIfNot(2),
                 Instruction::PushConst(Val::Int(1)),
@@ -1434,24 +1490,170 @@ mod tests {
         );
 
         let internal_expr = Ast::parse_in(ModuleId::USER, "(if #true 1 2)").unwrap();
-        let internal_instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let internal_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_module(&internal_expr)
             .unwrap();
         assert!(
-            !internal_instructions
+            !internal_func
+                .instructions()
                 .iter()
                 .any(|instr| matches!(instr, Instruction::MarkLoaded(_)))
         );
     }
 
     #[test]
-    fn let_returns_not_implemented_error() {
-        for source in ["(let ((x 1)) x)", "(lambda () (let ((x 1)) x))"] {
-            let expr = Ast::parse_in(ModuleId::USER, source).unwrap();
-            let mut modules = HashMap::new();
-            let res =
-                Compiler::for_module(ModuleId::USER, &mut modules).compile_to_instructions(&expr);
-            assert_eq!(res, Err(CompilerError::NotImplemented("let")), "{source}");
-        }
+    fn let_compiles_bindings_and_sets_locals_count() {
+        let expr = Ast::parse_in(ModuleId::USER, "(let ((x 1) (y 2)) (+ x y))").unwrap();
+        let func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
+        assert_eq!(func.locals_count(), 2);
+        assert_eq!(
+            func.instructions().as_ref(),
+            &[
+                Instruction::PushConst(Val::Int(1)),
+                Instruction::SetLocal(0),
+                Instruction::PushConst(Val::Int(2)),
+                Instruction::SetLocal(1),
+                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::LookupLocal(0),
+                Instruction::LookupLocal(1),
+                Instruction::Eval(2),
+                Instruction::Return,
+            ]
+        );
+
+        let non_tail = Ast::parse_in(ModuleId::USER, "(+ 1 (let ((x 2)) x))").unwrap();
+        let non_tail_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&non_tail)
+            .unwrap();
+        assert_eq!(non_tail_func.locals_count(), 1);
+        assert_eq!(
+            non_tail_func.instructions().as_ref(),
+            &[
+                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::PushConst(Val::Int(1)),
+                Instruction::PushConst(Val::Int(2)),
+                Instruction::SetLocal(0),
+                Instruction::LookupLocal(0),
+                Instruction::Eval(2),
+                Instruction::Return,
+            ]
+        );
+
+        let empty_body = Ast::parse_in(ModuleId::USER, "(let ((x 1)))").unwrap();
+        let empty_body_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&empty_body)
+            .unwrap();
+        assert_eq!(empty_body_func.locals_count(), 1);
+        assert_eq!(
+            empty_body_func.instructions().as_ref(),
+            &[
+                Instruction::PushConst(Val::Int(1)),
+                Instruction::SetLocal(0),
+                Instruction::PushConst(Val::Nil),
+                Instruction::Return,
+            ]
+        );
+    }
+
+    #[test]
+    fn let_offsets_locals_after_parameters_and_handles_shadowing() {
+        let expr = Ast::parse_in(
+            ModuleId::USER,
+            "(lambda (a) (+ (let ((b 1) (a (+ a b))) a) a))",
+        )
+        .unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile_to_instructions(&expr)
+            .unwrap();
+        assert_eq!(
+            instructions,
+            vec![
+                Instruction::PushConst(Val::BytecodeFunction(
+                    BytecodeFunctionBuilder {
+                        parameters: vec!["a".into()],
+                        locals_count: 2,
+                        instructions: vec![
+                            Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                            Instruction::PushConst(Val::Int(1)),
+                            Instruction::SetLocal(1),
+                            Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                            Instruction::LookupLocal(0),
+                            Instruction::LookupLocal(1),
+                            Instruction::Eval(2),
+                            Instruction::SetLocal(2),
+                            Instruction::LookupLocal(2),
+                            Instruction::LookupLocal(0),
+                            Instruction::Eval(2),
+                            Instruction::Return,
+                        ],
+                        ..Default::default()
+                    }
+                    .build()
+                    .into(),
+                )),
+                Instruction::Return,
+            ]
+        );
+    }
+
+    #[test]
+    fn lambda_capturing_let_binding_identifies_local_capture() {
+        let param_and_let = Ast::parse_in(
+            ModuleId::USER,
+            "(lambda (a) (let ((b 1)) (lambda () (+ a b))))",
+        )
+        .unwrap();
+        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new()).compile(&param_and_let);
+        assert_eq!(
+            res,
+            Err(CompilerError::ClosuresNotImplemented(vec![
+                ClosureCaptures {
+                    name: None,
+                    captures: vec![
+                        Capture {
+                            name: "a".into(),
+                            source: CaptureSource::Local(0),
+                        },
+                        Capture {
+                            name: "b".into(),
+                            source: CaptureSource::Local(1),
+                        },
+                    ],
+                }
+            ]))
+        );
+
+        let shadowed =
+            Ast::parse_in(ModuleId::USER, "(lambda (a) (let ((a 1)) (lambda () a)))").unwrap();
+        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new()).compile(&shadowed);
+        assert_eq!(
+            res,
+            Err(CompilerError::ClosuresNotImplemented(vec![
+                ClosureCaptures {
+                    name: None,
+                    captures: vec![Capture {
+                        name: "a".into(),
+                        source: CaptureSource::Local(1),
+                    }],
+                }
+            ]))
+        );
+
+        let top_level = Ast::parse_in(ModuleId::USER, "(let ((x 1)) (lambda () x))").unwrap();
+        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new()).compile(&top_level);
+        assert_eq!(
+            res,
+            Err(CompilerError::ClosuresNotImplemented(vec![
+                ClosureCaptures {
+                    name: None,
+                    captures: vec![Capture {
+                        name: "x".into(),
+                        source: CaptureSource::Local(0),
+                    }],
+                }
+            ]))
+        );
     }
 }

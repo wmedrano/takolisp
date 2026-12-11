@@ -41,15 +41,72 @@ impl PartialEq for NativeFunction {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BytecodeFunction {
-    pub(crate) module: ModuleId,
-    pub(crate) name: Option<Symbol>,
-    pub(crate) parameters: Vec<Symbol>,
-    pub(crate) instructions: Shared<[Instruction]>,
+    module: ModuleId,
+    name: Option<Symbol>,
+    parameters: Vec<Symbol>,
+    locals_count: usize,
+    instructions: Shared<[Instruction]>,
 }
 
 impl BytecodeFunction {
     pub fn module(&self) -> &ModuleId {
         &self.module
+    }
+
+    pub fn name(&self) -> Option<&Symbol> {
+        self.name.as_ref()
+    }
+
+    pub fn instructions(&self) -> &Shared<[Instruction]> {
+        &self.instructions
+    }
+
+    pub fn locals_count(&self) -> usize {
+        self.locals_count
+    }
+
+    pub(crate) fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmError> {
+        if arg_count == self.parameters.len() {
+            Ok(())
+        } else {
+            Err(VmError::ArityMismatch {
+                func: func.clone(),
+                expected: self.parameters.len(),
+                actual: arg_count,
+            })
+        }
+    }
+}
+
+pub struct BytecodeFunctionBuilder {
+    pub module: ModuleId,
+    pub name: Option<Symbol>,
+    pub parameters: Vec<Symbol>,
+    pub locals_count: usize,
+    pub instructions: Vec<Instruction>,
+}
+
+impl Default for BytecodeFunctionBuilder {
+    fn default() -> Self {
+        Self {
+            module: ModuleId::USER,
+            name: None,
+            parameters: Vec::new(),
+            locals_count: 0,
+            instructions: Vec::new(),
+        }
+    }
+}
+
+impl BytecodeFunctionBuilder {
+    pub fn build(self) -> BytecodeFunction {
+        BytecodeFunction {
+            module: self.module,
+            name: self.name,
+            parameters: self.parameters,
+            locals_count: self.locals_count,
+            instructions: self.instructions.into(),
+        }
     }
 }
 
@@ -57,6 +114,7 @@ impl BytecodeFunction {
 pub enum Instruction {
     PushConst(Val),
     Define(Symbol),
+    SetLocal(usize),
     Lookup(ModuleId, Symbol),
     LookupLocal(usize),
     Eval(usize),
