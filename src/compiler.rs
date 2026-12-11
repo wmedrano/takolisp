@@ -44,6 +44,7 @@ pub enum CompilerError {
         new: ModuleId,
     },
     ClosuresNotImplemented(Vec<ClosureCaptures>),
+    NotImplemented(&'static str),
 }
 
 struct FunctionScope {
@@ -221,6 +222,7 @@ impl<'a> Compiler<'a> {
                     self.prepare_module(expr, false)?;
                 }
             }
+            AstKind::Let { .. } => return Err(CompilerError::NotImplemented("let")),
             AstKind::Const(_) | AstKind::Lookup { .. } => {}
         }
         Ok(())
@@ -297,6 +299,7 @@ impl<'a> Compiler<'a> {
                 parameters,
                 body,
             } => self.compile_lambda(name.clone(), parameters.clone(), body)?,
+            AstKind::Let { .. } => return Err(CompilerError::NotImplemented("let")),
             AstKind::Import { module, .. } => {
                 self.push(Instruction::EnsureLoaded(module.clone()));
                 self.compile_const(Val::Nil);
@@ -1432,5 +1435,16 @@ mod tests {
                 .iter()
                 .any(|instr| matches!(instr, Instruction::MarkLoaded(_)))
         );
+    }
+
+    #[test]
+    fn let_returns_not_implemented_error() {
+        for source in ["(let ((x 1)) x)", "(lambda () (let ((x 1)) x))"] {
+            let expr = Ast::parse_in(ModuleId::USER, source).unwrap();
+            let mut modules = HashMap::new();
+            let res =
+                Compiler::for_module(ModuleId::USER, &mut modules).compile_to_instructions(&expr);
+            assert_eq!(res, Err(CompilerError::NotImplemented("let")), "{source}");
+        }
     }
 }
