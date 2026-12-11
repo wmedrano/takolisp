@@ -43,6 +43,7 @@ impl From<CompilerError> for VmError {
                 new,
             },
             CompilerError::ClosuresNotImplemented(_) => VmError::NotImplemented("closures"),
+            CompilerError::NotImplemented(what) => VmError::NotImplemented(what),
         }
     }
 }
@@ -648,6 +649,15 @@ mod tests {
         assert_eq!(
             vm.eval_str("((lambda (x) ((lambda (x) (+ x 1)) 10)) 5)"),
             Ok(Val::Int(11))
+        );
+    }
+
+    #[test]
+    fn let_returns_not_implemented_error() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str("(let ((x 1)) x)"),
+            Err(VmError::NotImplemented("let"))
         );
     }
 

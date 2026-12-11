@@ -43,6 +43,10 @@ pub enum AstKind {
         parameters: Vec<Symbol>,
         body: Vec<Ast>,
     },
+    Let {
+        bindings: Vec<(Symbol, Ast)>,
+        body: Vec<Ast>,
+    },
     Import {
         module: ModuleId,
         alias: Symbol,
@@ -124,6 +128,7 @@ impl AstKind {
                         "define" => return Self::parse_define(rest, span, module),
                         "if" => return Self::parse_if(rest, span, module),
                         "lambda" => return Self::parse_lambda(rest, span, module),
+                        "let" => return Self::parse_let(rest, span, module),
                         "import" => return Self::parse_import(rest, span, module),
                         "begin" => return Self::parse_begin(rest, module),
                         "and" => return Self::parse_and(rest, module),
@@ -285,6 +290,66 @@ impl AstKind {
         Ok(AstKind::Lambda {
             name,
             parameters,
+            body,
+        })
+    }
+
+    fn parse_let(
+        args: &[SExpr],
+        span: Span,
+        module: &ModuleId,
+    ) -> Result<AstKind, AstBuilderError> {
+        let [bindings, body @ ..] = args else {
+            return Err(AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidArgCount {
+                    expected: "bindings list with body",
+                    actual: args.len(),
+                },
+                span,
+            });
+        };
+        let SExprKind::List(binding_exprs) = &bindings.kind else {
+            return Err(AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidLetBindings,
+                span: bindings.span,
+            });
+        };
+        let mut parsed_bindings = Vec::with_capacity(binding_exprs.len());
+        for binding in binding_exprs {
+            let SExprKind::List(pair) = &binding.kind else {
+                return Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidLetBindings,
+                    span: binding.span,
+                });
+            };
+            let [name_expr, value_expr] = pair.as_slice() else {
+                return Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidLetBindings,
+                    span: binding.span,
+                });
+            };
+            let SExprKind::Ident(name) = &name_expr.kind else {
+                return Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidLetBindings,
+                    span: name_expr.span,
+                });
+            };
+            reject_qualified_name(
+                name,
+                name_expr.span,
+                AstBuilderErrorKind::InvalidLetBindings,
+            )?;
+            parsed_bindings.push((
+                Symbol::from(name.as_str()),
+                Ast::from_sexpr(value_expr, module)?,
+            ));
+        }
+        let body = body
+            .iter()
+            .map(|expr| Ast::from_sexpr(expr, module))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AstKind::Let {
+            bindings: parsed_bindings,
             body,
         })
     }
@@ -457,6 +522,7 @@ pub enum AstBuilderErrorKind {
         actual: usize,
     },
     InvalidLambdaParameters,
+    InvalidLetBindings,
     InvalidDefineTarget,
     InvalidImport,
     InvalidLookup,
@@ -475,6 +541,7 @@ impl std::fmt::Display for AstBuilderErrorKind {
                 write!(f, "expected {expected} arguments but got {actual}")
             }
             Self::InvalidLambdaParameters => f.write_str("invalid lambda parameters"),
+            Self::InvalidLetBindings => f.write_str("invalid let bindings"),
             Self::InvalidDefineTarget => f.write_str("invalid define target"),
             Self::InvalidImport => f.write_str("invalid import, expected (import \"path\" [as alias])"),
             Self::InvalidLookup => f.write_str("invalid qualified lookup, expected alias.name"),
@@ -859,6 +926,115 @@ mod tests {
                 span: (0..12).into(),
             }),
         );
+    }
+
+    #[test]
+    fn let_returns_let_node() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(let ())"),
+            Ok(Ast {
+                kind: AstKind::Let {
+                    bindings: vec![],
+                    body: vec![],
+                },
+                span: (0..8).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(let ((x 1) (y (+ x 2))) x y)"),
+            Ok(Ast {
+                kind: AstKind::Let {
+                    bindings: vec![
+                        (
+                            "x".into(),
+                            Ast {
+                                kind: AstKind::Const(Val::Int(1)),
+                                span: (9..10).into(),
+                            },
+                        ),
+                        (
+                            "y".into(),
+                            Ast {
+                                kind: AstKind::Eval {
+                                    func: Box::new(Ast {
+                                        kind: AstKind::Lookup {
+                                            module_alias: None,
+                                            name: "+".into(),
+                                        },
+                                        span: (16..17).into(),
+                                    }),
+                                    args: vec![
+                                        Ast {
+                                            kind: AstKind::Lookup {
+                                                module_alias: None,
+                                                name: "x".into(),
+                                            },
+                                            span: (18..19).into(),
+                                        },
+                                        Ast {
+                                            kind: AstKind::Const(Val::Int(2)),
+                                            span: (20..21).into(),
+                                        },
+                                    ],
+                                },
+                                span: (15..22).into(),
+                            },
+                        ),
+                    ],
+                    body: vec![
+                        Ast {
+                            kind: AstKind::Lookup {
+                                module_alias: None,
+                                name: "x".into(),
+                            },
+                            span: (25..26).into(),
+                        },
+                        Ast {
+                            kind: AstKind::Lookup {
+                                module_alias: None,
+                                name: "y".into(),
+                            },
+                            span: (27..28).into(),
+                        },
+                    ],
+                },
+                span: (0..29).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn let_bad_bindings_is_error() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(let)"),
+            Err(AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidArgCount {
+                    expected: "bindings list with body",
+                    actual: 0,
+                },
+                span: (0..5).into(),
+            })
+        );
+        for (source, span) in [
+            ("(let 1 2)", 5..6),
+            ("(let x x)", 5..6),
+            ("(let (x 1) x)", 6..7),
+            ("(let (()) 1)", 6..8),
+            ("(let ((x)) x)", 6..9),
+            ("(let ((x 1 2)) x)", 6..13),
+            ("(let ((1 2)) 3)", 7..8),
+            ("(let (((x) 1)) x)", 7..10),
+            ("(let ((a.b 1)) 2)", 7..10),
+        ] {
+            assert_eq!(
+                Ast::parse_in(ModuleId::USER, source),
+                Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidLetBindings,
+                    span: span.into(),
+                }),
+                "{source}"
+            );
+        }
     }
 
     #[test]
