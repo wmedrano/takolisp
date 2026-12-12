@@ -339,7 +339,11 @@ impl Vm {
                     }
                 }
                 Instruction::MakeClosure(bytecode_function) => {
-                    let closure = ClosureFunction::new(bytecode_function.clone(), call_frame);
+                    let closure = ClosureFunction::new(
+                        bytecode_function.clone(),
+                        call_frame,
+                        self.stack.len(),
+                    )?;
                     self.stack.push(Val::ClosureFunction(Shared::new(closure)));
                 }
                 Instruction::MarkLoaded(module) => {
@@ -879,6 +883,95 @@ mod tests {
             Err(VmError::DivisionByZero)
         );
         assert_eq!(vm.eval_str("(saved)"), Ok(Val::Int(42)));
+    }
+
+    #[test]
+    fn invalid_make_closure_and_lookup_upvalue_return_stack_underflow() {
+        use crate::upvalue::UpvalueSource;
+
+        let mut vm = Vm::new();
+
+        // Out-of-bounds local capture in MakeClosure
+        let bad_local_inner = Shared::new(
+            BytecodeFunctionBuilder {
+                captures: vec![UpvalueSource::Local(10)].into(),
+                instructions: vec![Instruction::LookupUpvalue(0), Instruction::Return],
+                ..Default::default()
+            }
+            .build(),
+        );
+        let bad_local_outer = Val::BytecodeFunction(
+            BytecodeFunctionBuilder {
+                instructions: vec![
+                    Instruction::MakeClosure(bad_local_inner),
+                    Instruction::Return,
+                ],
+                ..Default::default()
+            }
+            .build()
+            .into(),
+        );
+        assert_eq!(vm.eval(bad_local_outer, []), Err(VmError::StackUnderflow));
+
+        // Out-of-bounds parent capture in MakeClosure
+        let bad_capture_inner = Shared::new(
+            BytecodeFunctionBuilder {
+                captures: vec![UpvalueSource::Capture(0)].into(),
+                instructions: vec![Instruction::LookupUpvalue(0), Instruction::Return],
+                ..Default::default()
+            }
+            .build(),
+        );
+        let bad_capture_outer = Val::BytecodeFunction(
+            BytecodeFunctionBuilder {
+                instructions: vec![
+                    Instruction::MakeClosure(bad_capture_inner),
+                    Instruction::Return,
+                ],
+                ..Default::default()
+            }
+            .build()
+            .into(),
+        );
+        assert_eq!(vm.eval(bad_capture_outer, []), Err(VmError::StackUnderflow));
+
+        // Out-of-bounds LookupUpvalue
+        let bad_lookup = Val::BytecodeFunction(
+            BytecodeFunctionBuilder {
+                instructions: vec![Instruction::LookupUpvalue(0), Instruction::Return],
+                ..Default::default()
+            }
+            .build()
+            .into(),
+        );
+        assert_eq!(vm.eval(bad_lookup, []), Err(VmError::StackUnderflow));
+
+        // Popping below an open upvalue before Return closes safely without panicking
+        let inner = Shared::new(
+            BytecodeFunctionBuilder {
+                captures: vec![UpvalueSource::Local(0)].into(),
+                instructions: vec![Instruction::LookupUpvalue(0), Instruction::Return],
+                ..Default::default()
+            }
+            .build(),
+        );
+        let pop_below_upvalue = Val::BytecodeFunction(
+            BytecodeFunctionBuilder {
+                parameters: vec!["x".into()],
+                instructions: vec![
+                    Instruction::MakeClosure(inner),
+                    Instruction::Pop(10),
+                    Instruction::Return,
+                ],
+                ..Default::default()
+            }
+            .build()
+            .into(),
+        );
+        assert_eq!(
+            vm.eval(pop_below_upvalue, [Val::Int(1)]),
+            Err(VmError::StackUnderflow)
+        );
     }
 
     #[test]

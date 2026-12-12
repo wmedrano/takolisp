@@ -36,7 +36,7 @@ impl OpenUpvalues {
             let mut upvalue_inner = upvalue.borrow_mut();
             match *upvalue_inner {
                 Upvalue::Open(idx) => {
-                    let val = stack[idx].clone();
+                    let val = stack.get(idx).cloned().unwrap_or(Val::Undefined);
                     *upvalue_inner = Upvalue::Closed(val);
                 }
                 // Should not be reachable. All upvalues should be open.

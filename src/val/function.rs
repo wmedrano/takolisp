@@ -94,19 +94,27 @@ impl ClosureFunction {
     pub(crate) fn new(
         bytecode: Shared<BytecodeFunction>,
         call_frame: &mut CallFrame,
-    ) -> ClosureFunction {
+        stack_len: usize,
+    ) -> Result<ClosureFunction, VmError> {
         let upvalues = bytecode
             .captures()
             .iter()
             .map(|source| match source {
                 UpvalueSource::Local(idx) => {
-                    let absolute_idx = idx + call_frame.stack_start;
-                    call_frame.open_upvalues.open(absolute_idx)
+                    let absolute_idx = idx
+                        .checked_add(call_frame.stack_start)
+                        .filter(|&i| i < stack_len)
+                        .ok_or(VmError::StackUnderflow)?;
+                    Ok(call_frame.open_upvalues.open(absolute_idx))
                 }
-                UpvalueSource::Capture(idx) => call_frame.upvalues[*idx].clone(),
+                UpvalueSource::Capture(idx) => call_frame
+                    .upvalues
+                    .get(*idx)
+                    .cloned()
+                    .ok_or(VmError::StackUnderflow),
             })
-            .collect();
-        ClosureFunction { bytecode, upvalues }
+            .collect::<Result<Shared<[_]>, VmError>>()?;
+        Ok(ClosureFunction { bytecode, upvalues })
     }
 }
 
