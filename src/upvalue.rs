@@ -1,5 +1,3 @@
-use smallvec::SmallVec;
-
 use crate::val::{SharedMut, Val};
 
 #[derive(Debug)]
@@ -12,7 +10,7 @@ pub(crate) enum Upvalue {
 
 /// The open upvalues that reference values within the current stack frame. Sorted by index.
 #[derive(Debug, Default)]
-pub(crate) struct OpenUpvalues(SmallVec<[SharedMut<Upvalue>; 2]>);
+pub(crate) struct OpenUpvalues(Vec<SharedMut<Upvalue>>);
 
 impl OpenUpvalues {
     pub fn close(&self, stack: &[Val]) {

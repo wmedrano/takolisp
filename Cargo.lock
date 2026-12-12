@@ -502,7 +502,6 @@ dependencies = [
  "annotate-snippets",
  "criterion",
  "rustyline",
- "smallvec",
  "smol_str",
 ]
 

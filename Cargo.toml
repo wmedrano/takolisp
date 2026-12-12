@@ -6,7 +6,6 @@ edition = "2024"
 [dependencies]
 annotate-snippets = "0.12.18"
 rustyline = "19.0.0"
-smallvec = "1.16.6"
 smol_str = "0.3.7"
 
 [dev-dependencies]
