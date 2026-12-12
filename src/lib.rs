@@ -8,7 +8,7 @@ use crate::{
     module::LoadState,
     upvalue::{OpenUpvalues, Upvalue},
     val::{
-        IoError, Shared, SharedMut, Val, VmError, VmErrorKind,
+        IoError, Shared, SharedMut, StackFrame, StackTrace, Symbol, Val, VmError, VmErrorKind,
         function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
@@ -75,10 +75,25 @@ enum ReturnAddress {
     Exit,
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum FrameKind {
-    Normal,
+    TopLevel,
+    Function(Option<Symbol>),
     ModuleImport,
+}
+
+struct LoopError {
+    kind: VmErrorKind,
+    native_frame: Option<StackFrame>,
+}
+
+impl From<VmErrorKind> for LoopError {
+    fn from(kind: VmErrorKind) -> Self {
+        Self {
+            kind,
+            native_frame: None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -122,7 +137,7 @@ impl Vm {
         let instructions = [Instruction::Eval(self.stack.len() - 1)].into();
         let mut call_frames = Vec::with_capacity(64);
         call_frames.push(CallFrame {
-            kind: FrameKind::Normal,
+            kind: FrameKind::TopLevel,
             return_address: ReturnAddress::Exit,
             module_id: ModuleId::USER,
             instructions,
@@ -213,7 +228,7 @@ impl Vm {
             &mut call_frames,
             &bytecode,
             Shared::default(), // no upvalues
-            FrameKind::Normal,
+            FrameKind::TopLevel,
             ReturnAddress::Exit,
             0,
         );
@@ -227,27 +242,40 @@ impl Vm {
         }
         match res {
             Ok(val) => Ok(val),
-            Err(mut kind) => {
+            Err(LoopError {
+                mut kind,
+                native_frame,
+            }) => {
+                let mut frames = Vec::new();
+                if let Some(frame) = native_frame {
+                    frames.push(frame);
+                }
                 for frame in call_frames.drain(..).rev() {
-                    if frame.kind == FrameKind::ModuleImport {
-                        self.module_or_init(&frame.module_id)
-                            .set_load_state(LoadState::Unloaded);
-                        if let ModuleId::File(path) = frame.module_id {
-                            kind = VmErrorKind::ModuleLoadError {
-                                path,
-                                error: Box::new(kind),
-                            };
+                    match frame.kind {
+                        FrameKind::Function(name) => {
+                            frames.push(StackFrame::new(name));
+                        }
+                        FrameKind::TopLevel => {}
+                        FrameKind::ModuleImport => {
+                            self.module_or_init(&frame.module_id)
+                                .set_load_state(LoadState::Unloaded);
+                            if let ModuleId::File(path) = frame.module_id {
+                                kind = VmErrorKind::ModuleLoadError {
+                                    path,
+                                    error: Box::new(kind),
+                                };
+                            }
                         }
                     }
                 }
-                Err(VmError::new(kind))
+                Err(VmError::with_stack_trace(kind, StackTrace::new(frames)))
             }
         }
     }
 
-    fn run_loop(&mut self, call_frames: &mut Vec<CallFrame>) -> Result<Val, VmErrorKind> {
+    fn run_loop(&mut self, call_frames: &mut Vec<CallFrame>) -> Result<Val, LoopError> {
         let Some(mut call_frame) = call_frames.last_mut() else {
-            return Err(VmErrorKind::StackUnderflow);
+            return Err(VmErrorKind::StackUnderflow.into());
         };
         loop {
             let instruction = call_frame
@@ -369,7 +397,8 @@ impl Vm {
                                 return Err(VmErrorKind::ModuleLoadError {
                                     path: path.clone(),
                                     error: Box::new(VmErrorKind::CircularImport(path.clone())),
-                                });
+                                }
+                                .into());
                             }
                             LoadState::Unloaded => {}
                         }
@@ -413,7 +442,7 @@ impl Vm {
         &mut self,
         n: usize,
         call_frames: &'a mut Vec<CallFrame>,
-    ) -> Result<&'a mut CallFrame, VmErrorKind> {
+    ) -> Result<&'a mut CallFrame, LoopError> {
         let stack_start = self
             .stack
             .len()
@@ -427,19 +456,25 @@ impl Vm {
             Val::NativeFunction(native_function) => {
                 let native_function = *native_function;
                 let args = &self.stack[stack_start..];
-                let ret = native_function.eval(args)?;
+                let ret = native_function.eval(args).map_err(|kind| LoopError {
+                    kind,
+                    native_frame: Some(native_function.stack_frame()),
+                })?;
                 self.stack[func_idx] = ret;
                 self.stack.truncate(stack_start);
-                call_frames.last_mut().ok_or(VmErrorKind::StackUnderflow)
+                call_frames
+                    .last_mut()
+                    .ok_or_else(|| VmErrorKind::StackUnderflow.into())
             }
             Val::BytecodeFunction(bytecode_function) => {
                 bytecode_function.validate_arity(func_val, n)?;
                 let bytecode_function = bytecode_function.clone();
+                let name = bytecode_function.name().cloned();
                 Ok(self.push_call_frame(
                     call_frames,
                     &bytecode_function,
                     Shared::default(), // no upvalues
-                    FrameKind::Normal,
+                    FrameKind::Function(name),
                     ReturnAddress::Stack(func_idx),
                     stack_start,
                 ))
@@ -447,16 +482,17 @@ impl Vm {
             Val::ClosureFunction(closure_function) => {
                 closure_function.bytecode.validate_arity(func_val, n)?;
                 let bytecode_function = closure_function.bytecode.clone();
+                let name = bytecode_function.name().cloned();
                 Ok(self.push_call_frame(
                     call_frames,
                     &bytecode_function,
                     closure_function.upvalues.clone(),
-                    FrameKind::Normal,
+                    FrameKind::Function(name),
                     ReturnAddress::Stack(func_idx),
                     stack_start,
                 ))
             }
-            other => Err(VmErrorKind::NotCallable(other.clone())),
+            other => Err(VmErrorKind::NotCallable(other.clone()).into()),
         }
     }
 }
@@ -1570,6 +1606,279 @@ mod tests {
         assert_eq!(
             vm.module(&ModuleId::file(&path)).unwrap().load_state(),
             LoadState::Unloaded
+        );
+    }
+
+    #[test]
+    fn nested_function_error_captures_innermost_to_outermost_stack_trace() {
+        let mut vm = Vm::new();
+        let err = vm
+            .eval_str(
+                "
+                (define (outer x) (middle x))
+                (define (middle x) (inner x))
+                (define (inner x) (/ 1 x))
+                (outer 0)
+                ",
+            )
+            .unwrap_err();
+
+        assert_eq!(err.kind(), &VmErrorKind::DivisionByZero);
+        assert_eq!(
+            err.stack_trace().frames(),
+            &[
+                StackFrame::named("/"),
+                StackFrame::named("inner"),
+                StackFrame::named("middle"),
+                StackFrame::named("outer"),
+            ]
+        );
+        assert_eq!(
+            err.stack_trace().to_string(),
+            "stack trace:\n  at /\n  at inner\n  at middle\n  at outer"
+        );
+    }
+
+    #[test]
+    fn anonymous_lambda_and_closure_errors_record_active_stack_frames() {
+        let mut vm = Vm::new();
+
+        let lambda_err = vm
+            .eval_str(
+                "
+                (define (run f) (f 0))
+                (run (lambda (x) (/ 1 x)))
+                ",
+            )
+            .unwrap_err();
+        assert_eq!(lambda_err.kind(), &VmErrorKind::DivisionByZero);
+        assert_eq!(
+            lambda_err.stack_trace().frames(),
+            &[
+                StackFrame::named("/"),
+                StackFrame::anonymous(),
+                StackFrame::named("run"),
+            ]
+        );
+        assert_eq!(
+            lambda_err.stack_trace().to_string(),
+            "stack trace:\n  at /\n  at <lambda>\n  at run"
+        );
+
+        let named_closure_err = vm
+            .eval_str(
+                "
+                (define (make-divider num)
+                  (define (div denom) (/ num denom))
+                  div)
+                ((make-divider 10) 0)
+                ",
+            )
+            .unwrap_err();
+        assert_eq!(named_closure_err.kind(), &VmErrorKind::DivisionByZero);
+        assert_eq!(
+            named_closure_err.stack_trace().frames(),
+            &[StackFrame::named("/"), StackFrame::named("div")]
+        );
+
+        let anon_closure_err = vm
+            .eval_str("((let ((n 10)) (lambda (d) (/ n d))) 0)")
+            .unwrap_err();
+        assert_eq!(anon_closure_err.kind(), &VmErrorKind::DivisionByZero);
+        assert_eq!(
+            anon_closure_err.stack_trace().frames(),
+            &[StackFrame::named("/"), StackFrame::anonymous()]
+        );
+    }
+
+    #[test]
+    fn recursive_function_error_records_each_active_call() {
+        let mut vm = Vm::new();
+        let err = vm
+            .eval_str(
+                "
+                (define (countdown n)
+                  (if (= n 0) (/ 1 0) (countdown (- n 1))))
+                (countdown 2)
+                ",
+            )
+            .unwrap_err();
+
+        assert_eq!(err.kind(), &VmErrorKind::DivisionByZero);
+        assert_eq!(
+            err.stack_trace().frames(),
+            &[
+                StackFrame::named("/"),
+                StackFrame::named("countdown"),
+                StackFrame::named("countdown"),
+                StackFrame::named("countdown"),
+            ]
+        );
+    }
+
+    #[test]
+    fn completed_calls_before_error_are_omitted_from_stack_trace() {
+        let mut vm = Vm::new();
+        let err = vm
+            .eval_str(
+                "
+                (define (ok) 1)
+                (define (fail) (/ 1 0))
+                (ok)
+                (fail)
+                ",
+            )
+            .unwrap_err();
+
+        assert_eq!(err.kind(), &VmErrorKind::DivisionByZero);
+        assert_eq!(
+            err.stack_trace().frames(),
+            &[StackFrame::named("/"), StackFrame::named("fail")]
+        );
+    }
+
+    #[test]
+    fn non_builtin_runtime_errors_record_calling_functions_in_stack_trace() {
+        let mut vm = Vm::new();
+
+        let sym_err = vm
+            .eval_str(
+                "
+                (define (outer) (inner))
+                (define (inner) unknown_symbol)
+                (outer)
+                ",
+            )
+            .unwrap_err();
+        assert_eq!(
+            sym_err.kind(),
+            &VmErrorKind::SymbolNotFound {
+                module: ModuleId::GLOBAL,
+                name: Symbol::from("unknown_symbol"),
+            }
+        );
+        assert_eq!(
+            sym_err.stack_trace().frames(),
+            &[StackFrame::named("inner"), StackFrame::named("outer")]
+        );
+
+        let arity_err = vm
+            .eval_str(
+                "
+                (define (add a b) (+ a b))
+                (define (caller) (add 1))
+                (caller)
+                ",
+            )
+            .unwrap_err();
+        assert!(matches!(
+            arity_err.kind(),
+            VmErrorKind::ArityMismatch { .. }
+        ));
+        assert_eq!(
+            arity_err.stack_trace().frames(),
+            &[StackFrame::named("caller")]
+        );
+
+        let not_callable_err = vm
+            .eval_str(
+                "
+                (define (caller) (42))
+                (caller)
+                ",
+            )
+            .unwrap_err();
+        assert_eq!(
+            not_callable_err.kind(),
+            &VmErrorKind::NotCallable(Val::Int(42))
+        );
+        assert_eq!(
+            not_callable_err.stack_trace().frames(),
+            &[StackFrame::named("caller")]
+        );
+    }
+
+    #[test]
+    fn top_level_and_parse_errors_have_empty_stack_trace() {
+        let mut vm = Vm::new();
+
+        let parse_err = vm.eval_str("(define m.x 1)").unwrap_err();
+        assert!(parse_err.stack_trace().is_empty());
+        assert_eq!(parse_err.stack_trace().to_string(), "");
+
+        let sym_err = vm.eval_str("unknown_top_level").unwrap_err();
+        assert!(sym_err.stack_trace().is_empty());
+
+        let call_err = vm.eval_str("(1 2)").unwrap_err();
+        assert!(call_err.stack_trace().is_empty());
+    }
+
+    #[test]
+    fn direct_vm_eval_error_excludes_synthetic_entry_frame() {
+        let mut vm = Vm::new();
+        let func = vm
+            .eval_str("(define (reciprocal x) (/ 1 x)) reciprocal")
+            .unwrap();
+
+        let err = vm.eval(func, [Val::Int(0)]).unwrap_err();
+        assert_eq!(err.kind(), &VmErrorKind::DivisionByZero);
+        assert_eq!(
+            err.stack_trace().frames(),
+            &[StackFrame::named("/"), StackFrame::named("reciprocal")]
+        );
+
+        let divide = vm.eval_str("/").unwrap();
+        let native_err = vm.eval(divide, [Val::Int(1), Val::Int(0)]).unwrap_err();
+        assert_eq!(native_err.kind(), &VmErrorKind::DivisionByZero);
+        assert_eq!(native_err.stack_trace().frames(), &[StackFrame::named("/")]);
+    }
+
+    #[test]
+    fn imported_module_errors_preserve_function_stack_trace() {
+        let pid = std::process::id();
+        let mut init_fail_path = std::env::temp_dir();
+        init_fail_path.push(format!("takolisp_stack_trace_init_fail_{pid}.tl"));
+        std::fs::write(&init_fail_path, "(define (boom) (/ 1 0)) (boom)").unwrap();
+
+        let mut vm = Vm::new();
+        let escaped_init = init_fail_path.to_string_lossy().replace('\\', "\\\\");
+        let init_err = vm
+            .eval_str(&format!(r#"(import "{escaped_init}" as bad)"#))
+            .unwrap_err();
+        let _ = std::fs::remove_file(&init_fail_path);
+
+        assert_eq!(
+            init_err.kind(),
+            &VmErrorKind::ModuleLoadError {
+                path: init_fail_path,
+                error: Box::new(VmErrorKind::DivisionByZero),
+            }
+        );
+        assert_eq!(
+            init_err.stack_trace().frames(),
+            &[StackFrame::named("/"), StackFrame::named("boom")]
+        );
+
+        let mut mod_path = std::env::temp_dir();
+        mod_path.push(format!("takolisp_stack_trace_mod_{pid}.tl"));
+        std::fs::write(&mod_path, "(define (boom) (/ 1 0))").unwrap();
+
+        let escaped_mod = mod_path.to_string_lossy().replace('\\', "\\\\");
+        let call_err = vm
+            .eval_str(&format!(
+                r#"(import "{escaped_mod}" as m) (define (caller) (m.boom)) (caller)"#
+            ))
+            .unwrap_err();
+        let _ = std::fs::remove_file(&mod_path);
+
+        assert_eq!(call_err.kind(), &VmErrorKind::DivisionByZero);
+        assert_eq!(
+            call_err.stack_trace().frames(),
+            &[
+                StackFrame::named("/"),
+                StackFrame::named("boom"),
+                StackFrame::named("caller"),
+            ]
         );
     }
 }

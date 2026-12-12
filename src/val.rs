@@ -6,7 +6,7 @@ mod error;
 pub mod function;
 pub mod shared;
 
-pub use error::{IoError, VmError, VmErrorKind};
+pub use error::{IoError, StackFrame, StackTrace, VmError, VmErrorKind};
 #[cfg(test)]
 use function::BytecodeFunctionBuilder;
 use function::{BytecodeFunction, NativeFunction};

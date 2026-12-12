@@ -1,7 +1,9 @@
+use smol_str::SmolStr;
+
 use crate::{
     CallFrame, ModuleId,
     upvalue::{Upvalue, UpvalueSource},
-    val::{Shared, SharedMut, Symbol, Val, VmErrorKind},
+    val::{Shared, SharedMut, StackFrame, Symbol, Val, VmErrorKind},
 };
 
 pub struct NativeFunction {
@@ -33,6 +35,14 @@ impl NativeFunction {
 
     pub fn eval(&self, args: &[Val]) -> Result<Val, VmErrorKind> {
         (self.func)(args)
+    }
+
+    pub(crate) fn stack_frame(&self) -> StackFrame {
+        if self.name.is_empty() {
+            StackFrame::anonymous()
+        } else {
+            StackFrame::named(Symbol(SmolStr::new_static(self.name)))
+        }
     }
 }
 

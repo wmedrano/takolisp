@@ -26,6 +26,76 @@ impl std::fmt::Display for IoError {
 
 impl std::error::Error for IoError {}
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StackFrame {
+    function: Option<Symbol>,
+}
+
+impl StackFrame {
+    pub fn new(function: Option<Symbol>) -> Self {
+        Self { function }
+    }
+
+    pub fn named(name: impl Into<Symbol>) -> Self {
+        Self {
+            function: Some(name.into()),
+        }
+    }
+
+    pub fn anonymous() -> Self {
+        Self { function: None }
+    }
+
+    pub fn function(&self) -> Option<&Symbol> {
+        self.function.as_ref()
+    }
+}
+
+impl std::fmt::Display for StackFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.function {
+            Some(name) => write!(f, "{name}"),
+            None => f.write_str("<lambda>"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StackTrace {
+    frames: Vec<StackFrame>,
+}
+
+impl StackTrace {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    pub fn new(frames: Vec<StackFrame>) -> Self {
+        Self { frames }
+    }
+
+    pub fn frames(&self) -> &[StackFrame] {
+        &self.frames
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+}
+
+impl std::fmt::Display for StackTrace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.frames.is_empty() {
+            return Ok(());
+        }
+        f.write_str("stack trace:")?;
+        for frame in &self.frames {
+            write!(f, "\n  at {frame}")?;
+        }
+        Ok(())
+    }
+}
+
 #[non_exhaustive]
 #[derive(Debug, PartialEq)]
 pub enum VmErrorKind {
@@ -169,11 +239,19 @@ impl std::error::Error for VmErrorKind {}
 #[derive(Debug, PartialEq)]
 pub struct VmError {
     kind: VmErrorKind,
+    stack_trace: StackTrace,
 }
 
 impl VmError {
     pub fn new(kind: VmErrorKind) -> Self {
-        Self { kind }
+        Self {
+            kind,
+            stack_trace: StackTrace::empty(),
+        }
+    }
+
+    pub fn with_stack_trace(kind: VmErrorKind, stack_trace: StackTrace) -> Self {
+        Self { kind, stack_trace }
     }
 
     pub fn kind(&self) -> &VmErrorKind {
@@ -182,6 +260,10 @@ impl VmError {
 
     pub fn into_kind(self) -> VmErrorKind {
         self.kind
+    }
+
+    pub fn stack_trace(&self) -> &StackTrace {
+        &self.stack_trace
     }
 }
 
