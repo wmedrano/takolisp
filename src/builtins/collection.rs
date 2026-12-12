@@ -3,7 +3,7 @@ use crate::{
         exact_args, expect_int,
         vec::{checked_index, expect_vec},
     },
-    val::{SharedMut, Val, VmError, function::NativeFunction},
+    val::{SharedMut, Val, VmErrorKind, function::NativeFunction},
 };
 
 pub static LEN_FN: NativeFunction = NativeFunction::new(
@@ -39,7 +39,7 @@ fn for_each_list_elem(
     val: &Val,
     expected_type: &'static str,
     mut f: impl FnMut(&Val),
-) -> Result<(), VmError> {
+) -> Result<(), VmErrorKind> {
     let mut slow = val.clone();
     let mut fast = val.clone();
     let mut advance_slow = false;
@@ -55,7 +55,7 @@ fn for_each_list_elem(
                 fast = cdr;
             }
             _ => {
-                return Err(VmError::InvalidType {
+                return Err(VmErrorKind::InvalidType {
                     expected: expected_type,
                     actual: val.clone(),
                 });
@@ -68,7 +68,7 @@ fn for_each_list_elem(
         if let (Val::Pair(s), Val::Pair(f)) = (&slow, &fast)
             && SharedMut::ptr_eq(s, f)
         {
-            return Err(VmError::InvalidValue {
+            return Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
                 actual: val.clone(),
             });
@@ -76,7 +76,7 @@ fn for_each_list_elem(
     }
 }
 
-fn len_fn(args: &[Val]) -> Result<Val, VmError> {
+fn len_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     let len = match val {
         Val::Nil => 0,
@@ -88,17 +88,17 @@ fn len_fn(args: &[Val]) -> Result<Val, VmError> {
         Val::Vec(vec) => vec.try_borrow()?.len(),
         Val::String(s) => s.chars().count(),
         _ => {
-            return Err(VmError::InvalidType {
+            return Err(VmErrorKind::InvalidType {
                 expected: "list, vec, or string",
                 actual: val.clone(),
             });
         }
     };
-    let len = i64::try_from(len).map_err(|_| VmError::IntegerOverflow)?;
+    let len = i64::try_from(len).map_err(|_| VmErrorKind::IntegerOverflow)?;
     Ok(Val::Int(len))
 }
 
-fn empty_fn(args: &[Val]) -> Result<Val, VmError> {
+fn empty_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     let is_empty = match val {
         Val::Nil => true,
@@ -106,7 +106,7 @@ fn empty_fn(args: &[Val]) -> Result<Val, VmError> {
         Val::Vec(vec) => vec.try_borrow()?.is_empty(),
         Val::String(s) => s.is_empty(),
         _ => {
-            return Err(VmError::InvalidType {
+            return Err(VmErrorKind::InvalidType {
                 expected: "list, vec, or string",
                 actual: val.clone(),
             });
@@ -115,20 +115,20 @@ fn empty_fn(args: &[Val]) -> Result<Val, VmError> {
     Ok(Val::Bool(is_empty))
 }
 
-fn first_fn(args: &[Val]) -> Result<Val, VmError> {
+fn first_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Nil => Ok(Val::Nil),
         Val::Pair(pair) => Ok(pair.try_borrow()?.car.clone()),
         Val::Vec(vec) => Ok(vec.try_borrow()?.first().cloned().unwrap_or(Val::Nil)),
-        _ => Err(VmError::InvalidType {
+        _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
             actual: val.clone(),
         }),
     }
 }
 
-fn last_fn(args: &[Val]) -> Result<Val, VmError> {
+fn last_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Nil => Ok(Val::Nil),
@@ -138,14 +138,14 @@ fn last_fn(args: &[Val]) -> Result<Val, VmError> {
             Ok(last)
         }
         Val::Vec(vec) => Ok(vec.try_borrow()?.last().cloned().unwrap_or(Val::Nil)),
-        _ => Err(VmError::InvalidType {
+        _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
             actual: val.clone(),
         }),
     }
 }
 
-fn rest_fn(args: &[Val]) -> Result<Val, VmError> {
+fn rest_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Nil => Ok(Val::Nil),
@@ -155,18 +155,18 @@ fn rest_fn(args: &[Val]) -> Result<Val, VmError> {
             let tail = items.get(1..).unwrap_or(&[]).to_vec();
             Ok(Val::Vec(tail.into()))
         }
-        _ => Err(VmError::InvalidType {
+        _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
             actual: val.clone(),
         }),
     }
 }
 
-fn nth_list(collection: &Val, index: i64) -> Result<Val, VmError> {
+fn nth_list(collection: &Val, index: i64) -> Result<Val, VmErrorKind> {
     let Ok(target) = usize::try_from(index) else {
         let mut len = 0usize;
         for_each_list_elem(collection, "list, vec, or string", |_| len += 1)?;
-        return Err(VmError::IndexOutOfBounds { index, len });
+        return Err(VmErrorKind::IndexOutOfBounds { index, len });
     };
 
     let mut slow = collection.clone();
@@ -176,7 +176,7 @@ fn nth_list(collection: &Val, index: i64) -> Result<Val, VmError> {
     loop {
         match fast {
             Val::Nil => {
-                return Err(VmError::IndexOutOfBounds { index, len: steps });
+                return Err(VmErrorKind::IndexOutOfBounds { index, len: steps });
             }
             Val::Pair(pair) => {
                 let cdr = {
@@ -190,7 +190,7 @@ fn nth_list(collection: &Val, index: i64) -> Result<Val, VmError> {
                 fast = cdr;
             }
             _ => {
-                return Err(VmError::InvalidType {
+                return Err(VmErrorKind::InvalidType {
                     expected: "list, vec, or string",
                     actual: collection.clone(),
                 });
@@ -203,7 +203,7 @@ fn nth_list(collection: &Val, index: i64) -> Result<Val, VmError> {
         if let (Val::Pair(s), Val::Pair(f)) = (&slow, &fast)
             && SharedMut::ptr_eq(s, f)
         {
-            return Err(VmError::InvalidValue {
+            return Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
                 actual: collection.clone(),
             });
@@ -211,11 +211,11 @@ fn nth_list(collection: &Val, index: i64) -> Result<Val, VmError> {
     }
 }
 
-fn nth_fn(args: &[Val]) -> Result<Val, VmError> {
+fn nth_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [collection, index_val] = exact_args::<2>(args)?;
     let index = expect_int(index_val)?;
     match collection {
-        Val::Nil => Err(VmError::IndexOutOfBounds { index, len: 0 }),
+        Val::Nil => Err(VmErrorKind::IndexOutOfBounds { index, len: 0 }),
         Val::Pair(_) => nth_list(collection, index),
         Val::Vec(vec) => {
             let items = vec.try_borrow()?;
@@ -228,19 +228,19 @@ fn nth_fn(args: &[Val]) -> Result<Val, VmError> {
             {
                 return Ok(Val::String(ch.to_string().into()));
             }
-            Err(VmError::IndexOutOfBounds {
+            Err(VmErrorKind::IndexOutOfBounds {
                 index,
                 len: s.chars().count(),
             })
         }
-        _ => Err(VmError::InvalidType {
+        _ => Err(VmErrorKind::InvalidType {
             expected: "list, vec, or string",
             actual: collection.clone(),
         }),
     }
 }
 
-fn concat_fn(args: &[Val]) -> Result<Val, VmError> {
+fn concat_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let Some((first, rest)) = args.split_first() else {
         return Ok(Val::Nil);
     };
@@ -260,7 +260,7 @@ fn concat_fn(args: &[Val]) -> Result<Val, VmError> {
             }
             Ok(Val::list(result))
         }
-        _ => Err(VmError::InvalidType {
+        _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
             actual: first.clone(),
         }),
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(vm.eval_str(r#"(len "héllo 🐙")"#), Ok(Val::Int(7)));
         assert_eq!(
             vm.eval_str("(len 123)"),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "list, vec, or string",
                 actual: Val::Int(123),
             })
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(vm.eval_str(r#"(empty? "a")"#), Ok(Val::Bool(false)));
         assert_eq!(
             vm.eval_str("(empty? 123)"),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "list, vec, or string",
                 actual: Val::Int(123),
             })
@@ -379,28 +379,28 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("(concat (list 1) 2)"),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "list",
                 actual: Val::Int(2),
             })
         );
         assert_eq!(
             vm.eval_str("(concat (list 1) (vec 2))"),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "list",
                 actual: Val::Vec(vec![Val::Int(2)].into()),
             })
         );
         assert_eq!(
             vm.eval_str("(concat (vec 1) (list 2))"),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "vec",
                 actual: Val::list([Val::Int(2)]),
             })
         );
         assert_eq!(
             vm.eval_str("(concat 1 2)"),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "list or vec",
                 actual: Val::Int(1),
             })
@@ -428,31 +428,31 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("(nth (list) 0)"),
-            Err(VmError::IndexOutOfBounds { index: 0, len: 0 })
+            Err(VmErrorKind::IndexOutOfBounds { index: 0, len: 0 })
         );
         assert_eq!(
             vm.eval_str("(nth (list 10 20) -1)"),
-            Err(VmError::IndexOutOfBounds { index: -1, len: 2 })
+            Err(VmErrorKind::IndexOutOfBounds { index: -1, len: 2 })
         );
         assert_eq!(
             vm.eval_str("(nth (list 10 20) 2)"),
-            Err(VmError::IndexOutOfBounds { index: 2, len: 2 })
+            Err(VmErrorKind::IndexOutOfBounds { index: 2, len: 2 })
         );
         assert_eq!(
             vm.eval_str("(nth (vec 10 20) -1)"),
-            Err(VmError::IndexOutOfBounds { index: -1, len: 2 })
+            Err(VmErrorKind::IndexOutOfBounds { index: -1, len: 2 })
         );
         assert_eq!(
             vm.eval_str("(nth (vec 10 20) 2)"),
-            Err(VmError::IndexOutOfBounds { index: 2, len: 2 })
+            Err(VmErrorKind::IndexOutOfBounds { index: 2, len: 2 })
         );
         assert_eq!(
             vm.eval_str(r#"(nth "ab" 2)"#),
-            Err(VmError::IndexOutOfBounds { index: 2, len: 2 })
+            Err(VmErrorKind::IndexOutOfBounds { index: 2, len: 2 })
         );
         assert_eq!(
             vm.eval_str(r#"(nth (vec 1) "0")"#),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "int",
                 actual: Val::String("0".into()),
             })
@@ -464,21 +464,21 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("(len (cons 1 2))"),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "list, vec, or string",
                 actual: Val::pair(Val::Int(1), Val::Int(2)),
             })
         );
         assert_eq!(
             vm.eval_str("(last (cons 1 2))"),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "list or vec",
                 actual: Val::pair(Val::Int(1), Val::Int(2)),
             })
         );
         assert_eq!(
             vm.eval_str("(nth (cons 1 2) 1)"),
-            Err(VmError::InvalidType {
+            Err(VmErrorKind::InvalidType {
                 expected: "list, vec, or string",
                 actual: Val::pair(Val::Int(1), Val::Int(2)),
             })
@@ -488,28 +488,28 @@ mod tests {
             .unwrap();
         assert!(matches!(
             vm.eval_str("(len p)"),
-            Err(VmError::InvalidValue {
+            Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
                 ..
             })
         ));
         assert!(matches!(
             vm.eval_str("(last p)"),
-            Err(VmError::InvalidValue {
+            Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
                 ..
             })
         ));
         assert!(matches!(
             vm.eval_str("(nth p 5)"),
-            Err(VmError::InvalidValue {
+            Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
                 ..
             })
         ));
         assert!(matches!(
             vm.eval_str("(concat p)"),
-            Err(VmError::InvalidValue {
+            Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
                 ..
             })
@@ -525,7 +525,7 @@ mod tests {
         let _vec_guard = vec.borrow_mut();
         assert_eq!(
             vm.eval(Val::NativeFunction(&LEN_FN), [vec_val]),
-            Err(VmError::BorrowConflict)
+            Err(VmErrorKind::BorrowConflict)
         );
 
         let pair = SharedMut::new(Pair::new(Val::Int(1), Val::Nil));
@@ -533,30 +533,30 @@ mod tests {
         let _pair_guard = pair.borrow_mut();
         assert_eq!(
             vm.eval(Val::NativeFunction(&LEN_FN), [pair_val.clone()]),
-            Err(VmError::BorrowConflict)
+            Err(VmErrorKind::BorrowConflict)
         );
         assert_eq!(
             vm.eval(Val::NativeFunction(&FIRST_FN), [pair_val.clone()]),
-            Err(VmError::BorrowConflict)
+            Err(VmErrorKind::BorrowConflict)
         );
         assert_eq!(
             vm.eval(Val::NativeFunction(&LAST_FN), [pair_val.clone()]),
-            Err(VmError::BorrowConflict)
+            Err(VmErrorKind::BorrowConflict)
         );
         assert_eq!(
             vm.eval(Val::NativeFunction(&REST_FN), [pair_val.clone()]),
-            Err(VmError::BorrowConflict)
+            Err(VmErrorKind::BorrowConflict)
         );
         assert_eq!(
             vm.eval(
                 Val::NativeFunction(&NTH_FN),
                 [pair_val.clone(), Val::Int(0)]
             ),
-            Err(VmError::BorrowConflict)
+            Err(VmErrorKind::BorrowConflict)
         );
         assert_eq!(
             vm.eval(Val::NativeFunction(&CONCAT_FN), [pair_val]),
-            Err(VmError::BorrowConflict)
+            Err(VmErrorKind::BorrowConflict)
         );
     }
 }

@@ -2,7 +2,7 @@ use std::io::Write;
 
 use crate::{
     builtins::write_val_unquoted,
-    val::{IoError, Val, VmError, function::NativeFunction},
+    val::{IoError, Val, VmErrorKind, function::NativeFunction},
 };
 
 pub static PRINT_FN: NativeFunction = NativeFunction::new(
@@ -33,17 +33,17 @@ pub(crate) fn write_vals(
     writer.flush()
 }
 
-fn print_fn(args: &[Val]) -> Result<Val, VmError> {
+fn print_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, args, false)
-        .map_err(|err| VmError::IoError(IoError::WriteStdout(err.kind())))?;
+        .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
     Ok(Val::Nil)
 }
 
-fn println_fn(args: &[Val]) -> Result<Val, VmError> {
+fn println_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, args, true)
-        .map_err(|err| VmError::IoError(IoError::WriteStdout(err.kind())))?;
+        .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
     Ok(Val::Nil)
 }
 

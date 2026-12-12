@@ -171,27 +171,27 @@ pub enum IoError {
     WriteStdout(std::io::ErrorKind),
 }
 
-impl From<IoError> for VmError {
+impl From<IoError> for VmErrorKind {
     fn from(err: IoError) -> Self {
-        VmError::IoError(err)
+        VmErrorKind::IoError(err)
     }
 }
 
-impl From<BorrowError> for VmError {
+impl From<BorrowError> for VmErrorKind {
     fn from(_: BorrowError) -> Self {
-        VmError::BorrowConflict
+        VmErrorKind::BorrowConflict
     }
 }
 
-impl From<BorrowMutError> for VmError {
+impl From<BorrowMutError> for VmErrorKind {
     fn from(_: BorrowMutError) -> Self {
-        VmError::BorrowConflict
+        VmErrorKind::BorrowConflict
     }
 }
 
 #[non_exhaustive]
 #[derive(Debug, PartialEq)]
-pub enum VmError {
+pub enum VmErrorKind {
     StackUnderflow,
     StackOverflow,
     NotCallable(Val),
@@ -240,7 +240,7 @@ pub enum VmError {
     CircularImport(std::path::PathBuf),
     ModuleLoadError {
         path: std::path::PathBuf,
-        error: Box<VmError>,
+        error: Box<VmErrorKind>,
     },
     NotImplemented(&'static str),
 }
@@ -256,15 +256,15 @@ impl std::fmt::Display for IoError {
     }
 }
 
-impl std::fmt::Display for VmError {
+impl std::fmt::Display for VmErrorKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            VmError::StackUnderflow => f.write_str("stack underflow"),
-            VmError::StackOverflow => f.write_str("stack overflow"),
-            VmError::NotCallable(val) => write!(f, "value is not callable: {val}"),
-            VmError::MissingArgument => f.write_str("missing argument"),
-            VmError::TooManyArguments => f.write_str("too many arguments"),
-            VmError::ArityMismatch {
+            VmErrorKind::StackUnderflow => f.write_str("stack underflow"),
+            VmErrorKind::StackOverflow => f.write_str("stack overflow"),
+            VmErrorKind::NotCallable(val) => write!(f, "value is not callable: {val}"),
+            VmErrorKind::MissingArgument => f.write_str("missing argument"),
+            VmErrorKind::TooManyArguments => f.write_str("too many arguments"),
+            VmErrorKind::ArityMismatch {
                 func,
                 expected,
                 actual,
@@ -276,24 +276,24 @@ impl std::fmt::Display for VmError {
                 };
                 write!(f, "{func}: expected {expected} {noun}, got {actual}")
             }
-            VmError::IntegerOverflow => f.write_str("integer overflow"),
-            VmError::DivisionByZero => f.write_str("division by zero"),
-            VmError::IndexOutOfBounds { index, len } => {
+            VmErrorKind::IntegerOverflow => f.write_str("integer overflow"),
+            VmErrorKind::DivisionByZero => f.write_str("division by zero"),
+            VmErrorKind::IndexOutOfBounds { index, len } => {
                 write!(f, "index {index} out of bounds for length {len}")
             }
-            VmError::InvalidValue { expected, actual } => {
+            VmErrorKind::InvalidValue { expected, actual } => {
                 write!(f, "invalid value: expected {expected}, got {actual}")
             }
-            VmError::BorrowConflict => f.write_str("value is already borrowed"),
-            VmError::InvalidType { expected, actual } => {
+            VmErrorKind::BorrowConflict => f.write_str("value is already borrowed"),
+            VmErrorKind::InvalidType { expected, actual } => {
                 write!(f, "invalid type: expected {expected}, got {actual}")
             }
-            VmError::ModuleNotFound(id) => write!(f, "module not found: {id}"),
-            VmError::ImportNotFound { module, alias } => {
+            VmErrorKind::ModuleNotFound(id) => write!(f, "module not found: {id}"),
+            VmErrorKind::ImportNotFound { module, alias } => {
                 write!(f, "no import named `{alias}` in module {module}")
             }
-            VmError::ImportNotAtTopLevel => f.write_str("import is only allowed at top level"),
-            VmError::ImportAliasConflict {
+            VmErrorKind::ImportNotAtTopLevel => f.write_str("import is only allowed at top level"),
+            VmErrorKind::ImportAliasConflict {
                 alias,
                 existing,
                 new,
@@ -301,26 +301,26 @@ impl std::fmt::Display for VmError {
                 f,
                 "import alias `{alias}` is already bound to {existing}, cannot rebind to {new}"
             ),
-            VmError::SymbolNotFound { module, name } => {
+            VmErrorKind::SymbolNotFound { module, name } => {
                 write!(f, "symbol `{name}` not found in module {module}")
             }
-            VmError::ParseError { source, error } => {
+            VmErrorKind::ParseError { source, error } => {
                 let title = format!("parse error: {}", error.kind());
                 format_source_span(f, source, error.span(), &title)
             }
-            VmError::IoError(err) => write!(f, "{err}"),
-            VmError::CircularImport(path) => {
+            VmErrorKind::IoError(err) => write!(f, "{err}"),
+            VmErrorKind::CircularImport(path) => {
                 write!(f, "circular import of {}", path.display())
             }
-            VmError::ModuleLoadError { path, error } => {
+            VmErrorKind::ModuleLoadError { path, error } => {
                 write!(f, "failed to load {}: {error}", path.display())
             }
-            VmError::NotImplemented(what) => write!(f, "not implemented: {what}"),
+            VmErrorKind::NotImplemented(what) => write!(f, "not implemented: {what}"),
         }
     }
 }
 
-impl std::error::Error for VmError {}
+impl std::error::Error for VmErrorKind {}
 
 fn format_source_span(
     f: &mut std::fmt::Formatter<'_>,
@@ -372,7 +372,7 @@ mod tests {
 
     #[test]
     fn functions_display_with_tag_and_optional_name() {
-        fn noop(_: &[Val]) -> Result<Val, VmError> {
+        fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static NATIVE: NativeFunction = NativeFunction::new(noop, "");
@@ -568,7 +568,7 @@ mod error_display_tests {
         );
 
         assert_eq!(
-            VmError::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: anon_fn.clone(),
                 expected: 0,
                 actual: 1,
@@ -577,7 +577,7 @@ mod error_display_tests {
             "#<fn>: expected 0 arguments, got 1"
         );
         assert_eq!(
-            VmError::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: anon_fn,
                 expected: 1,
                 actual: 0,
@@ -586,7 +586,7 @@ mod error_display_tests {
             "#<fn>: expected 1 argument, got 0"
         );
         assert_eq!(
-            VmError::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: named_fn,
                 expected: 2,
                 actual: 3,
@@ -598,9 +598,9 @@ mod error_display_tests {
 
     #[test]
     fn module_load_error_is_readable() {
-        let err = VmError::ModuleLoadError {
+        let err = VmErrorKind::ModuleLoadError {
             path: "lib/nope.tl".into(),
-            error: Box::new(VmError::IoError(IoError::ReadFile {
+            error: Box::new(VmErrorKind::IoError(IoError::ReadFile {
                 path: "lib/nope.tl".into(),
                 kind: std::io::ErrorKind::NotFound,
             })),
@@ -644,13 +644,13 @@ mod error_display_tests {
 
     #[test]
     fn builtin_errors_display_readably() {
-        assert_eq!(VmError::DivisionByZero.to_string(), "division by zero");
+        assert_eq!(VmErrorKind::DivisionByZero.to_string(), "division by zero");
         assert_eq!(
-            VmError::IndexOutOfBounds { index: 5, len: 3 }.to_string(),
+            VmErrorKind::IndexOutOfBounds { index: 5, len: 3 }.to_string(),
             "index 5 out of bounds for length 3"
         );
         assert_eq!(
-            VmError::InvalidValue {
+            VmErrorKind::InvalidValue {
                 expected: "integer string",
                 actual: Val::String("abc".into()),
             }
@@ -658,15 +658,15 @@ mod error_display_tests {
             r#"invalid value: expected integer string, got "abc""#
         );
         assert_eq!(
-            VmError::BorrowConflict.to_string(),
+            VmErrorKind::BorrowConflict.to_string(),
             "value is already borrowed"
         );
         assert_eq!(
-            VmError::IoError(IoError::WriteStdout(std::io::ErrorKind::BrokenPipe)).to_string(),
+            VmErrorKind::IoError(IoError::WriteStdout(std::io::ErrorKind::BrokenPipe)).to_string(),
             "could not write to stdout: broken pipe"
         );
         assert_eq!(
-            VmError::NotImplemented("closures").to_string(),
+            VmErrorKind::NotImplemented("closures").to_string(),
             "not implemented: closures"
         );
     }

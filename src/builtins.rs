@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use crate::{
     Module,
-    val::{Val, VmError, function::NativeFunction},
+    val::{Val, VmErrorKind, function::NativeFunction},
 };
 
 mod collection;
@@ -90,27 +90,27 @@ pub fn register(module: &mut Module) {
     }
 }
 
-pub(crate) fn exact_args<const N: usize>(args: &[Val]) -> Result<&[Val; N], VmError> {
+pub(crate) fn exact_args<const N: usize>(args: &[Val]) -> Result<&[Val; N], VmErrorKind> {
     if args.len() < N {
-        return Err(VmError::MissingArgument);
+        return Err(VmErrorKind::MissingArgument);
     }
-    args.try_into().map_err(|_| VmError::TooManyArguments)
+    args.try_into().map_err(|_| VmErrorKind::TooManyArguments)
 }
 
-pub(crate) fn expect_int(value: &Val) -> Result<i64, VmError> {
+pub(crate) fn expect_int(value: &Val) -> Result<i64, VmErrorKind> {
     match value {
         Val::Int(n) => Ok(*n),
-        _ => Err(VmError::InvalidType {
+        _ => Err(VmErrorKind::InvalidType {
             expected: "int",
             actual: value.clone(),
         }),
     }
 }
 
-pub(crate) fn expect_str(value: &Val) -> Result<&str, VmError> {
+pub(crate) fn expect_str(value: &Val) -> Result<&str, VmErrorKind> {
     match value {
         Val::String(s) => Ok(s.as_ref()),
-        _ => Err(VmError::InvalidType {
+        _ => Err(VmErrorKind::InvalidType {
             expected: "string",
             actual: value.clone(),
         }),
