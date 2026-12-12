@@ -3,7 +3,8 @@ use crate::{
         exact_args, expect_int,
         vec::{checked_index, expect_vec},
     },
-    val::{SharedMut, Val, VmErrorKind, function::NativeFunction},
+    error::VmErrorKind,
+    val::{SharedMut, Val, function::NativeFunction},
 };
 
 pub static LEN_FN: NativeFunction = NativeFunction::new(

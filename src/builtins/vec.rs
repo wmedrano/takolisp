@@ -1,6 +1,7 @@
 use crate::{
     builtins::{exact_args, expect_int},
-    val::{SharedMut, Val, VmErrorKind, function::NativeFunction},
+    error::VmErrorKind,
+    val::{SharedMut, Val, function::NativeFunction},
 };
 
 pub static VEC_FN: NativeFunction = NativeFunction::new(

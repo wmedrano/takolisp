@@ -1,7 +1,8 @@
 use crate::{
     CallFrame, ModuleId,
+    error::VmErrorKind,
     upvalue::{Upvalue, UpvalueSource},
-    val::{Shared, SharedMut, Symbol, Val, VmErrorKind},
+    val::{Shared, SharedMut, Symbol, Val},
 };
 
 pub struct NativeFunction {

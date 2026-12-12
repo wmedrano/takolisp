@@ -1,6 +1,7 @@
 use crate::{
     builtins::exact_args,
-    val::{Pair, SharedMut, Val, VmErrorKind, function::NativeFunction},
+    error::VmErrorKind,
+    val::{Pair, SharedMut, Val, function::NativeFunction},
 };
 
 pub static CONS_FN: NativeFunction = NativeFunction::new(

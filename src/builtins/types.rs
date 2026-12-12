@@ -1,6 +1,7 @@
 use crate::{
     builtins::{exact_args, pair::is_proper_list, write_val_unquoted},
-    val::{Symbol, Val, VmErrorKind, function::NativeFunction},
+    error::VmErrorKind,
+    val::{Symbol, Val, function::NativeFunction},
 };
 
 pub static IS_NIL_FN: NativeFunction =

@@ -139,32 +139,6 @@ impl<T: Clone> From<&[T]> for Shared<[T]> {
     }
 }
 
-/// Error returned by [`SharedMut::try_borrow`] when the value is already
-/// mutably borrowed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BorrowError;
-
-impl fmt::Display for BorrowError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("already mutably borrowed")
-    }
-}
-
-impl std::error::Error for BorrowError {}
-
-/// Error returned by [`SharedMut::try_borrow_mut`] when the value is already
-/// borrowed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BorrowMutError;
-
-impl fmt::Display for BorrowMutError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("already borrowed")
-    }
-}
-
-impl std::error::Error for BorrowMutError {}
-
 /// Guard granting immutable access to the value inside a [`SharedMut`].
 pub struct SharedRef<'a, T: ?Sized>(Ref<'a, T>);
 
@@ -297,6 +271,32 @@ impl<T> From<T> for SharedMut<T> {
         Self::new(value)
     }
 }
+
+/// Error returned by [`SharedMut::try_borrow`] when the value is already
+/// mutably borrowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BorrowError;
+
+impl fmt::Display for BorrowError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("already mutably borrowed")
+    }
+}
+
+impl std::error::Error for BorrowError {}
+
+/// Error returned by [`SharedMut::try_borrow_mut`] when the value is already
+/// borrowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BorrowMutError;
+
+impl fmt::Display for BorrowMutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("already borrowed")
+    }
+}
+
+impl std::error::Error for BorrowMutError {}
 
 #[cfg(test)]
 mod tests {

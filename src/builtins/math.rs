@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use crate::{
     builtins::exact_args,
-    val::{Shared, SharedMut, Val, VmErrorKind, function::NativeFunction},
+    error::VmErrorKind,
+    val::{Shared, SharedMut, Val, function::NativeFunction},
 };
 
 pub static PLUS_FN: NativeFunction = NativeFunction::new(

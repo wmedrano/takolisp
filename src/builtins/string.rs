@@ -1,6 +1,7 @@
 use crate::{
     builtins::{exact_args, expect_int, expect_str},
-    val::{Val, VmErrorKind, function::NativeFunction},
+    error::VmErrorKind,
+    val::{Val, function::NativeFunction},
 };
 
 pub static STR_SLICE_FN: NativeFunction = NativeFunction::new(

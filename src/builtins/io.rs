@@ -2,7 +2,8 @@ use std::io::Write;
 
 use crate::{
     builtins::write_val_unquoted,
-    val::{IoError, Val, VmErrorKind, function::NativeFunction},
+    error::{IoError, VmErrorKind},
+    val::{Val, function::NativeFunction},
 };
 
 pub static PRINT_FN: NativeFunction = NativeFunction::new(

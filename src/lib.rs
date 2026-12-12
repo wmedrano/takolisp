@@ -4,11 +4,12 @@ use smol_str::SmolStr;
 
 use crate::{
     ast::Ast,
-    compiler::{Compiler, CompilerError},
+    compiler::Compiler,
+    error::{IoError, VmErrorKind},
     module::LoadState,
     upvalue::{OpenUpvalues, Upvalue},
     val::{
-        IoError, Shared, SharedMut, Val, VmErrorKind,
+        Shared, SharedMut, Val,
         function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
@@ -18,6 +19,8 @@ pub mod ast;
 mod builtins;
 /// Compile Ast into bytecode.
 pub mod compiler;
+/// Takolisp error types.
+pub mod error;
 /// Module identity and global symbol storage.
 pub mod module;
 /// Parse text into datastructures.
@@ -30,28 +33,6 @@ pub mod upvalue;
 pub mod val;
 
 pub use module::{Module, ModuleId};
-
-impl From<CompilerError> for VmErrorKind {
-    fn from(err: CompilerError) -> Self {
-        match err {
-            CompilerError::ModuleNotFound(id) => VmErrorKind::ModuleNotFound(id),
-            CompilerError::ImportNotFound { module, alias } => {
-                VmErrorKind::ImportNotFound { module, alias }
-            }
-            CompilerError::ImportNotAtTopLevel => VmErrorKind::ImportNotAtTopLevel,
-            CompilerError::ImportAliasConflict {
-                alias,
-                existing,
-                new,
-            } => VmErrorKind::ImportAliasConflict {
-                alias,
-                existing,
-                new,
-            },
-            CompilerError::NotImplemented(what) => VmErrorKind::NotImplemented(what),
-        }
-    }
-}
 
 fn read_file_to_string(path: &std::path::Path) -> Result<SmolStr, IoError> {
     std::fs::read_to_string(path)

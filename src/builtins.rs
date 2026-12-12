@@ -2,7 +2,8 @@ use std::fmt::Write as _;
 
 use crate::{
     Module,
-    val::{Val, VmErrorKind, function::NativeFunction},
+    error::VmErrorKind,
+    val::{Val, function::NativeFunction},
 };
 
 mod collection;
