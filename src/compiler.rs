@@ -382,9 +382,8 @@ impl<'a> Compiler<'a> {
 
         // 3. Enclosing lexical scope (closure capture)
         let scope_idx = self.scopes.len() - 1;
-        if self.resolve_capture(scope_idx, ident).is_some() {
-            // Closure bytecode emission is not implemented yet; `compile_lambda`
-            // records the captures and compilation returns `ClosuresNotImplemented`.
+        if let Some(upvalue_idx) = self.resolve_capture(scope_idx, ident) {
+            self.push(Instruction::LookupUpvalue(upvalue_idx));
             return Ok(());
         }
 

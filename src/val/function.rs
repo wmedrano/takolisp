@@ -158,6 +158,7 @@ pub enum Instruction {
     SetLocal(usize),
     Lookup(ModuleId, Symbol),
     LookupLocal(usize),
+    LookupUpvalue(usize),
     Eval(usize),
     Pop(usize),
     Jump(usize),

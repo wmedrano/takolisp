@@ -286,6 +286,20 @@ impl Vm {
                         .ok_or(VmError::StackUnderflow)?;
                     self.stack.push(val.clone());
                 }
+                Instruction::LookupUpvalue(idx) => {
+                    let upvalue = &*call_frame
+                        .upvalues
+                        .get(*idx)
+                        .ok_or(VmError::StackUnderflow)?
+                        .borrow();
+                    let val = match upvalue {
+                        Upvalue::Open(idx) => {
+                            self.stack.get(*idx).ok_or(VmError::StackUnderflow)?.clone()
+                        }
+                        Upvalue::Closed(val) => val.clone(),
+                    };
+                    self.stack.push(val);
+                }
                 Instruction::Eval(n) => {
                     let n = *n;
                     call_frame = self.execute_eval(n, call_frames)?;
