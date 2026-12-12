@@ -8,30 +8,37 @@ use crate::{
 };
 
 pub static LEN_FN: NativeFunction = NativeFunction::new(
+    "len",
     len_fn,
     "(len coll)\nReturn the number of elements in a list or vec, or characters in a string.",
 );
 pub static EMPTY_FN: NativeFunction = NativeFunction::new(
+    "empty?",
     empty_fn,
     "(empty? coll)\nReturn #true if a list, vec, or string is empty.",
 );
 pub static FIRST_FN: NativeFunction = NativeFunction::new(
+    "first",
     first_fn,
     "(first coll)\nReturn the first element of a list or vec, or nil if it is empty.",
 );
 pub static LAST_FN: NativeFunction = NativeFunction::new(
+    "last",
     last_fn,
     "(last coll)\nReturn the last element of a list or vec, or nil if it is empty.",
 );
 pub static REST_FN: NativeFunction = NativeFunction::new(
+    "rest",
     rest_fn,
     "(rest coll)\nReturn all elements after the first (the cdr of a list, a new vec for a vec, or empty if empty).",
 );
 pub static NTH_FN: NativeFunction = NativeFunction::new(
+    "nth",
     nth_fn,
     "(nth coll index)\nReturn the 0-based element of a list or vec, or single-character string at index.",
 );
 pub static CONCAT_FN: NativeFunction = NativeFunction::new(
+    "concat",
     concat_fn,
     "(concat coll ...)\nReturn a new list or vec formed by concatenating collections of the same kind (nil with no arguments).",
 );

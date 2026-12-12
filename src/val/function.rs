@@ -6,16 +6,26 @@ use crate::{
 };
 
 pub struct NativeFunction {
+    name: &'static str,
     func: fn(&[Val]) -> Result<Val, VmErrorKind>,
     docstring: &'static str,
 }
 
 impl NativeFunction {
     pub const fn new(
+        name: &'static str,
         func: fn(&[Val]) -> Result<Val, VmErrorKind>,
         docstring: &'static str,
     ) -> NativeFunction {
-        NativeFunction { func, docstring }
+        NativeFunction {
+            name,
+            func,
+            docstring,
+        }
+    }
+
+    pub const fn name(&self) -> &'static str {
+        self.name
     }
 
     pub const fn docstring(&self) -> &'static str {
@@ -30,6 +40,7 @@ impl NativeFunction {
 impl std::fmt::Debug for NativeFunction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NativeFunction")
+            .field("name", &self.name)
             .field("docstring", &self.docstring)
             .finish_non_exhaustive()
     }
@@ -189,8 +200,8 @@ mod tests {
         fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
-        static FN_A: NativeFunction = NativeFunction::new(noop, "noop doc");
-        static FN_B: NativeFunction = NativeFunction::new(noop, "noop doc");
+        static FN_A: NativeFunction = NativeFunction::new("noop", noop, "noop doc");
+        static FN_B: NativeFunction = NativeFunction::new("noop", noop, "noop doc");
 
         assert_eq!(FN_A, FN_A);
         assert_ne!(FN_A, FN_B);
@@ -202,8 +213,9 @@ mod tests {
             Ok(Val::Nil)
         }
         static DOC: &str = "(noop)\nDoes nothing and returns nil.";
-        static FN: NativeFunction = NativeFunction::new(noop, DOC);
+        static FN: NativeFunction = NativeFunction::new("noop", noop, DOC);
 
+        assert_eq!(FN.name(), "noop");
         assert_eq!(FN.docstring(), DOC);
     }
 }

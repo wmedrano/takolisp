@@ -5,26 +5,32 @@ use crate::{
 };
 
 pub static CONS_FN: NativeFunction = NativeFunction::new(
+    "cons",
     cons_fn,
     "(cons car cdr)\nCreate a new pair with the given car and cdr.",
 );
 pub static CAR_FN: NativeFunction = NativeFunction::new(
+    "car",
     car_fn,
     "(car pair)\nReturn the car (first element) of a pair.",
 );
 pub static CDR_FN: NativeFunction = NativeFunction::new(
+    "cdr",
     cdr_fn,
     "(cdr pair)\nReturn the cdr (second element) of a pair.",
 );
 pub static SET_CAR_FN: NativeFunction = NativeFunction::new(
+    "set-car!",
     set_car_fn,
     "(set-car! pair val)\nReplace the car of a pair in place and return the pair.",
 );
 pub static SET_CDR_FN: NativeFunction = NativeFunction::new(
+    "set-cdr!",
     set_cdr_fn,
     "(set-cdr! pair val)\nReplace the cdr of a pair in place and return the pair.",
 );
 pub static LIST_FN: NativeFunction = NativeFunction::new(
+    "list",
     list_fn,
     "(list val ...)\nCreate a new proper list containing the given arguments.",
 );

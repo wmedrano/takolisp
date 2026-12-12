@@ -418,7 +418,22 @@ impl Vm {
         match func_val {
             Val::NativeFunction(native_function) => {
                 let args = &self.stack[stack_start..];
-                let ret = native_function.eval(args)?;
+                let ret = native_function.eval(args).inspect_err(|_| {
+                    let func = func_val.clone();
+                    let kind = FrameKind::Normal;
+                    let return_address = ReturnAddress::Stack(func_idx);
+                    call_frames.push(CallFrame {
+                        kind,
+                        return_address,
+                        module_id: ModuleId::GLOBAL,
+                        func,
+                        instructions: Shared::default(),
+                        instruction_idx: 0,
+                        stack_start,
+                        upvalues: Shared::default(),
+                        open_upvalues: OpenUpvalues::default(),
+                    });
+                })?;
                 self.stack[func_idx] = ret;
                 self.stack.truncate(stack_start);
                 call_frames.last_mut().ok_or(VmErrorKind::StackUnderflow)
@@ -1562,12 +1577,18 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(err.kind, VmErrorKind::DivisionByZero);
-        let [boom, anon, outer, top] = err.stack_trace.frames() else {
+        let [div, boom, anon, outer, top] = err.stack_trace.frames() else {
             panic!(
-                "expected 4 stack frames, got: {:?}",
+                "expected 5 stack frames, got: {:?}",
                 err.stack_trace.frames()
             );
         };
+        assert_eq!(
+            *div,
+            StackFrame {
+                func: vm.eval_str("/").unwrap(),
+            }
+        );
         assert_eq!(
             *boom,
             StackFrame {
@@ -1610,6 +1631,9 @@ mod tests {
         assert_eq!(
             err.stack_trace.frames(),
             &[
+                StackFrame {
+                    func: vm.eval_str("/").unwrap(),
+                },
                 StackFrame {
                     func: vm.eval_str("inner").unwrap(),
                 },

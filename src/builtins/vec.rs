@@ -5,22 +5,27 @@ use crate::{
 };
 
 pub static VEC_FN: NativeFunction = NativeFunction::new(
+    "vec",
     vec_fn,
     "(vec val ...)\nCreate a new vec containing the given arguments.",
 );
 pub static VEC_PUSH_FN: NativeFunction = NativeFunction::new(
+    "vec-push!",
     vec_push_fn,
     "(vec-push! vec val ...)\nAppend one or more values to a vec in place and return the vec.",
 );
 pub static VEC_POP_FN: NativeFunction = NativeFunction::new(
+    "vec-pop!",
     vec_pop_fn,
     "(vec-pop! vec)\nRemove and return the last element of a vec, or nil if it is empty.",
 );
 pub static VEC_SET_FN: NativeFunction = NativeFunction::new(
+    "vec-set!",
     vec_set_fn,
     "(vec-set! vec index val)\nReplace the element at the 0-based index of a vec in place and return the vec.",
 );
 pub static VEC_CLEAR_FN: NativeFunction = NativeFunction::new(
+    "vec-clear!",
     vec_clear_fn,
     "(vec-clear! vec)\nRemove all elements from a vec in place and return the vec.",
 );

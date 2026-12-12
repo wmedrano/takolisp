@@ -7,64 +7,82 @@ use crate::{
 };
 
 pub static PLUS_FN: NativeFunction = NativeFunction::new(
+    "+",
     plus_fn,
     "(+ num ...)\nReturn the sum of all numeric arguments, or 0 with no arguments.",
 );
 pub static MINUS_FN: NativeFunction = NativeFunction::new(
+    "-",
     minus_fn,
     "(- num ...)\nNegate a single number, or subtract subsequent numbers from the first.",
 );
 pub static MULTIPLY_FN: NativeFunction = NativeFunction::new(
+    "*",
     multiply_fn,
     "(* num ...)\nReturn the product of all numeric arguments, or 1 with no arguments.",
 );
 pub static DIVIDE_FN: NativeFunction = NativeFunction::new(
+    "/",
     divide_fn,
     "(/ num ...)\nReturn the reciprocal of a single number, or divide the first by the rest as a float.",
 );
 pub static MOD_FN: NativeFunction = NativeFunction::new(
+    "mod",
     mod_fn,
     "(mod a b)\nReturn the floored modulo of a by b (same sign as b).",
 );
-pub static ABS_FN: NativeFunction =
-    NativeFunction::new(abs_fn, "(abs num)\nReturn the absolute value of a number.");
+pub static ABS_FN: NativeFunction = NativeFunction::new(
+    "abs",
+    abs_fn,
+    "(abs num)\nReturn the absolute value of a number.",
+);
 pub static MIN_FN: NativeFunction = NativeFunction::new(
+    "min",
     min_fn,
     "(min num ...)\nReturn the smallest of one or more numbers.",
 );
 pub static MAX_FN: NativeFunction = NativeFunction::new(
+    "max",
     max_fn,
     "(max num ...)\nReturn the largest of one or more numbers.",
 );
 pub static LESS_THAN_FN: NativeFunction = NativeFunction::new(
+    "<",
     less_than_fn,
     "(< num ...)\nReturn #true if numbers are in strictly increasing order.",
 );
 pub static GREATER_THAN_FN: NativeFunction = NativeFunction::new(
+    ">",
     greater_than_fn,
     "(> num ...)\nReturn #true if numbers are in strictly decreasing order.",
 );
 pub static LESS_THAN_OR_EQUAL_FN: NativeFunction = NativeFunction::new(
+    "<=",
     less_than_or_equal_fn,
     "(<= num ...)\nReturn #true if numbers are in non-decreasing order.",
 );
 pub static GREATER_THAN_OR_EQUAL_FN: NativeFunction = NativeFunction::new(
+    ">=",
     greater_than_or_equal_fn,
     "(>= num ...)\nReturn #true if numbers are in non-increasing order.",
 );
 pub static EQUAL_FN: NativeFunction = NativeFunction::new(
+    "=",
     equal_fn,
     "(= val ...)\nReturn #true if all arguments are structurally equal (ints and floats compare by numeric value).",
 );
 pub static NOT_EQUAL_FN: NativeFunction = NativeFunction::new(
+    "!=",
     not_equal_fn,
     "(!= val ...)\nReturn #true if not all arguments are structurally equal.",
 );
 pub static EQ_FN: NativeFunction = NativeFunction::new(
+    "eq?",
     eq_fn,
     "(eq? a b)\nReturn #true if a and b are the same object (by identity for heap values, or equal value and type for primitives).",
 );
 pub static NOT_FN: NativeFunction = NativeFunction::new(
+    "not",
     not_fn,
     "(not val)\nReturn #true if val is #false, otherwise #false.",
 );

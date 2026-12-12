@@ -22,72 +22,72 @@ pub use string::*;
 pub use types::*;
 pub use vec::*;
 
-const BUILTINS: &[(&str, &NativeFunction)] = &[
+const BUILTINS: &[&NativeFunction] = &[
     // Math, comparisons, and equality
-    ("+", &PLUS_FN),
-    ("-", &MINUS_FN),
-    ("*", &MULTIPLY_FN),
-    ("/", &DIVIDE_FN),
-    ("mod", &MOD_FN),
-    ("abs", &ABS_FN),
-    ("min", &MIN_FN),
-    ("max", &MAX_FN),
-    ("<", &LESS_THAN_FN),
-    (">", &GREATER_THAN_FN),
-    ("<=", &LESS_THAN_OR_EQUAL_FN),
-    (">=", &GREATER_THAN_OR_EQUAL_FN),
-    ("=", &EQUAL_FN),
-    ("!=", &NOT_EQUAL_FN),
-    ("eq?", &EQ_FN),
-    ("not", &NOT_FN),
+    &PLUS_FN,
+    &MINUS_FN,
+    &MULTIPLY_FN,
+    &DIVIDE_FN,
+    &MOD_FN,
+    &ABS_FN,
+    &MIN_FN,
+    &MAX_FN,
+    &LESS_THAN_FN,
+    &GREATER_THAN_FN,
+    &LESS_THAN_OR_EQUAL_FN,
+    &GREATER_THAN_OR_EQUAL_FN,
+    &EQUAL_FN,
+    &NOT_EQUAL_FN,
+    &EQ_FN,
+    &NOT_FN,
     // Pairs, lists, vecs, and polymorphic collections
-    ("cons", &CONS_FN),
-    ("car", &CAR_FN),
-    ("cdr", &CDR_FN),
-    ("set-car!", &SET_CAR_FN),
-    ("set-cdr!", &SET_CDR_FN),
-    ("list", &LIST_FN),
-    ("vec", &VEC_FN),
-    ("vec-push!", &VEC_PUSH_FN),
-    ("vec-pop!", &VEC_POP_FN),
-    ("vec-set!", &VEC_SET_FN),
-    ("vec-clear!", &VEC_CLEAR_FN),
-    ("len", &LEN_FN),
-    ("empty?", &EMPTY_FN),
-    ("first", &FIRST_FN),
-    ("last", &LAST_FN),
-    ("rest", &REST_FN),
-    ("nth", &NTH_FN),
-    ("concat", &CONCAT_FN),
+    &CONS_FN,
+    &CAR_FN,
+    &CDR_FN,
+    &SET_CAR_FN,
+    &SET_CDR_FN,
+    &LIST_FN,
+    &VEC_FN,
+    &VEC_PUSH_FN,
+    &VEC_POP_FN,
+    &VEC_SET_FN,
+    &VEC_CLEAR_FN,
+    &LEN_FN,
+    &EMPTY_FN,
+    &FIRST_FN,
+    &LAST_FN,
+    &REST_FN,
+    &NTH_FN,
+    &CONCAT_FN,
     // Strings
-    ("str-slice", &STR_SLICE_FN),
-    ("str-split", &STR_SPLIT_FN),
-    ("str-contains?", &STR_CONTAINS_FN),
-    ("str-trim", &STR_TRIM_FN),
+    &STR_SLICE_FN,
+    &STR_SPLIT_FN,
+    &STR_CONTAINS_FN,
+    &STR_TRIM_FN,
     // Type predicates and conversions
-    ("nil?", &IS_NIL_FN),
-    ("bool?", &IS_BOOL_FN),
-    ("int?", &IS_INT_FN),
-    ("float?", &IS_FLOAT_FN),
-    ("number?", &IS_NUMBER_FN),
-    ("string?", &IS_STRING_FN),
-    ("symbol?", &IS_SYMBOL_FN),
-    ("pair?", &IS_PAIR_FN),
-    ("list?", &IS_LIST_FN),
-    ("vec?", &IS_VEC_FN),
-    ("fn?", &IS_FN_FN),
-    ("type-of", &TYPE_OF_FN),
-    ("str", &STR_FN),
-    ("int", &INT_FN),
-    ("float", &FLOAT_FN),
+    &IS_NIL_FN,
+    &IS_BOOL_FN,
+    &IS_INT_FN,
+    &IS_FLOAT_FN,
+    &IS_NUMBER_FN,
+    &IS_STRING_FN,
+    &IS_SYMBOL_FN,
+    &IS_PAIR_FN,
+    &IS_LIST_FN,
+    &IS_VEC_FN,
+    &IS_FN_FN,
+    &TYPE_OF_FN,
+    &STR_FN,
+    &INT_FN,
+    &FLOAT_FN,
     // I/O
-    ("print", &PRINT_FN),
-    ("println", &PRINTLN_FN),
+    &PRINT_FN,
+    &PRINTLN_FN,
 ];
 
 pub fn register(module: &mut Module) {
-    for &(name, func) in BUILTINS {
-        module.insert(name, Val::NativeFunction(func));
+    for &func in BUILTINS {
+        module.insert(func.name(), Val::NativeFunction(func));
     }
 }
 
@@ -133,7 +133,9 @@ mod tests {
 
     #[test]
     fn all_builtins_have_matching_docstrings() {
-        for &(name, func) in BUILTINS {
+        for &func in BUILTINS {
+            let name = func.name();
+            assert!(!name.is_empty(), "builtin has an empty name");
             let doc = func.docstring();
             assert!(!doc.is_empty(), "builtin `{name}` has an empty docstring");
             let first_line = doc.lines().next().unwrap_or("");

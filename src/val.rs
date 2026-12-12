@@ -140,7 +140,13 @@ impl Val {
                 }
                 f.write_str(")")
             }
-            Val::NativeFunction(_) => f.write_str("#<native-fn>"),
+            Val::NativeFunction(func) => {
+                if func.name().is_empty() {
+                    f.write_str("#<native-fn>")
+                } else {
+                    write!(f, "#<native-fn {}>", func.name())
+                }
+            }
             Val::BytecodeFunction(func) => match func.name() {
                 Some(name) => write!(f, "#<fn {name}>"),
                 None => f.write_str("#<fn>"),
@@ -200,8 +206,13 @@ mod tests {
         fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
-        static NATIVE: NativeFunction = NativeFunction::new(noop, "");
+        static NATIVE: NativeFunction = NativeFunction::new("", noop, "");
         assert_eq!(Val::NativeFunction(&NATIVE).to_string(), "#<native-fn>");
+        static NAMED_NATIVE: NativeFunction = NativeFunction::new("add", noop, "");
+        assert_eq!(
+            Val::NativeFunction(&NAMED_NATIVE).to_string(),
+            "#<native-fn add>"
+        );
 
         let named_fn = BytecodeFunctionBuilder {
             module: crate::ModuleId::internal("test"),

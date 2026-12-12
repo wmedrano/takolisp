@@ -25,11 +25,47 @@ impl StackTrace {
     pub fn frames(&self) -> &[StackFrame] {
         &self.frames
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+}
+
+impl std::fmt::Display for StackTrace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.frames.is_empty() {
+            return Ok(());
+        }
+        f.write_str("stack trace:")?;
+        for (idx, frame) in self.frames.iter().enumerate() {
+            write!(f, "\n  {idx}: {frame}")?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, PartialEq)]
 pub struct StackFrame {
     pub func: Val,
+}
+
+impl StackFrame {
+    pub fn module(&self) -> Option<&crate::ModuleId> {
+        match &self.func {
+            Val::BytecodeFunction(func) => Some(func.module()),
+            Val::ClosureFunction(func) => Some(func.bytecode.module()),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for StackFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.module() {
+            Some(module) => write!(f, "{} ({module})", self.func),
+            None => self.func.fmt(f),
+        }
+    }
 }
 
 impl From<VmErrorKind> for VmError {
@@ -43,7 +79,11 @@ impl From<VmErrorKind> for VmError {
 
 impl std::fmt::Display for VmError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.kind.fmt(f)
+        self.kind.fmt(f)?;
+        if !self.stack_trace.is_empty() {
+            write!(f, "\n{}", self.stack_trace)?;
+        }
+        Ok(())
     }
 }
 
@@ -396,6 +436,72 @@ mod tests {
         assert_eq!(
             VmErrorKind::NotImplemented("closures").to_string(),
             "not implemented: closures"
+        );
+    }
+
+    #[test]
+    fn vm_error_displays_rust_style_stack_trace() {
+        let mut vm = crate::Vm::new();
+        let math_mod = crate::ModuleId::file("lib/math.tl");
+        vm.eval_str_in(math_mod.clone(), "(define (boom) (/ 1 0))")
+            .unwrap();
+        let boom = vm
+            .module(&math_mod)
+            .unwrap()
+            .get(&"boom".into())
+            .unwrap()
+            .clone();
+        vm.module_or_init(&crate::ModuleId::USER)
+            .insert("boom", boom);
+
+        let err = vm
+            .eval_str(
+                "
+                (define (make-caller x)
+                  (define (call) (if x (boom) 0))
+                  call)
+                (define (outer) ((lambda () ((make-caller #true)))))
+                (outer)
+                ",
+            )
+            .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            concat!(
+                "division by zero\n",
+                "stack trace:\n",
+                "  0: #<native-fn />\n",
+                "  1: #<fn boom> (lib/math.tl)\n",
+                "  2: #<fn* call> (user)\n",
+                "  3: #<fn> (user)\n",
+                "  4: #<fn outer> (user)\n",
+                "  5: #<fn> (user)",
+            )
+        );
+    }
+
+    #[test]
+    fn stack_trace_display_handles_empty_and_moduleless_frames() {
+        fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
+            Ok(Val::Nil)
+        }
+        static NATIVE: crate::val::function::NativeFunction =
+            crate::val::function::NativeFunction::new("", noop, "");
+
+        let empty_err = VmError::from(VmErrorKind::DivisionByZero);
+        assert_eq!(empty_err.to_string(), "division by zero");
+        assert_eq!(StackTrace::default().to_string(), "");
+
+        let native_err = VmError {
+            kind: VmErrorKind::MissingArgument,
+            stack_trace: StackTrace::new(vec![StackFrame {
+                func: Val::NativeFunction(&NATIVE),
+            }]),
+        };
+        assert_eq!(
+            native_err.to_string(),
+            "missing argument\nstack trace:\n  0: #<native-fn>"
         );
     }
 }

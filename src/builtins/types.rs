@@ -5,48 +5,74 @@ use crate::{
 };
 
 pub static IS_NIL_FN: NativeFunction =
-    NativeFunction::new(is_nil_fn, "(nil? val)\nReturn #true if val is nil.");
-pub static IS_BOOL_FN: NativeFunction =
-    NativeFunction::new(is_bool_fn, "(bool? val)\nReturn #true if val is a boolean.");
-pub static IS_INT_FN: NativeFunction =
-    NativeFunction::new(is_int_fn, "(int? val)\nReturn #true if val is an integer.");
-pub static IS_FLOAT_FN: NativeFunction =
-    NativeFunction::new(is_float_fn, "(float? val)\nReturn #true if val is a float.");
+    NativeFunction::new("nil?", is_nil_fn, "(nil? val)\nReturn #true if val is nil.");
+pub static IS_BOOL_FN: NativeFunction = NativeFunction::new(
+    "bool?",
+    is_bool_fn,
+    "(bool? val)\nReturn #true if val is a boolean.",
+);
+pub static IS_INT_FN: NativeFunction = NativeFunction::new(
+    "int?",
+    is_int_fn,
+    "(int? val)\nReturn #true if val is an integer.",
+);
+pub static IS_FLOAT_FN: NativeFunction = NativeFunction::new(
+    "float?",
+    is_float_fn,
+    "(float? val)\nReturn #true if val is a float.",
+);
 pub static IS_NUMBER_FN: NativeFunction = NativeFunction::new(
+    "number?",
     is_number_fn,
     "(number? val)\nReturn #true if val is an integer or float.",
 );
 pub static IS_STRING_FN: NativeFunction = NativeFunction::new(
+    "string?",
     is_string_fn,
     "(string? val)\nReturn #true if val is a string.",
 );
 pub static IS_SYMBOL_FN: NativeFunction = NativeFunction::new(
+    "symbol?",
     is_symbol_fn,
     "(symbol? val)\nReturn #true if val is a symbol.",
 );
-pub static IS_PAIR_FN: NativeFunction =
-    NativeFunction::new(is_pair_fn, "(pair? val)\nReturn #true if val is a pair.");
+pub static IS_PAIR_FN: NativeFunction = NativeFunction::new(
+    "pair?",
+    is_pair_fn,
+    "(pair? val)\nReturn #true if val is a pair.",
+);
 pub static IS_LIST_FN: NativeFunction = NativeFunction::new(
+    "list?",
     is_list_fn,
     "(list? val)\nReturn #true if val is a proper list (nil or a finite nil-terminated chain of pairs).",
 );
-pub static IS_VEC_FN: NativeFunction =
-    NativeFunction::new(is_vec_fn, "(vec? val)\nReturn #true if val is a vec.");
-pub static IS_FN_FN: NativeFunction =
-    NativeFunction::new(is_fn_fn, "(fn? val)\nReturn #true if val is a function.");
+pub static IS_VEC_FN: NativeFunction = NativeFunction::new(
+    "vec?",
+    is_vec_fn,
+    "(vec? val)\nReturn #true if val is a vec.",
+);
+pub static IS_FN_FN: NativeFunction = NativeFunction::new(
+    "fn?",
+    is_fn_fn,
+    "(fn? val)\nReturn #true if val is a function.",
+);
 pub static TYPE_OF_FN: NativeFunction = NativeFunction::new(
+    "type-of",
     type_of_fn,
     "(type-of val)\nReturn a symbol naming the type of val.",
 );
 pub static STR_FN: NativeFunction = NativeFunction::new(
+    "str",
     str_fn,
     "(str val ...)\nFormat and concatenate all arguments into a string (strings are included unquoted).",
 );
 pub static INT_FN: NativeFunction = NativeFunction::new(
+    "int",
     int_fn,
     "(int val)\nConvert a number (truncating floats toward zero) or numeric string to an integer.",
 );
 pub static FLOAT_FN: NativeFunction = NativeFunction::new(
+    "float",
     float_fn,
     "(float val)\nConvert a number or numeric string to a float.",
 );
