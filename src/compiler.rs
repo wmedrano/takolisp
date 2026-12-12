@@ -5,7 +5,7 @@ use crate::{
     ast::{Ast, AstKind},
     upvalue::UpvalueSource,
     val::{
-        Symbol, Val,
+        Shared, Symbol, Val,
         function::{BytecodeFunction, BytecodeFunctionBuilder, Instruction},
     },
 };
@@ -15,13 +15,6 @@ use crate::{
 pub struct Capture {
     pub name: Symbol,
     pub source: UpvalueSource,
-}
-
-/// Captures identified for a lambda that closes over outer lexical bindings.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClosureCaptures {
-    pub name: Option<Symbol>,
-    pub captures: Vec<Capture>,
 }
 
 #[non_exhaustive]
@@ -38,7 +31,6 @@ pub enum CompilerError {
         existing: ModuleId,
         new: ModuleId,
     },
-    ClosuresNotImplemented(Vec<ClosureCaptures>),
     NotImplemented(&'static str),
 }
 
@@ -115,7 +107,6 @@ pub struct Compiler<'a> {
     module: ModuleId,
     modules: &'a mut HashMap<ModuleId, Module>,
     scopes: Vec<FunctionScope>,
-    closures: Vec<ClosureCaptures>,
 }
 
 impl<'a> Compiler<'a> {
@@ -131,7 +122,6 @@ impl<'a> Compiler<'a> {
             module,
             modules,
             scopes: vec![FunctionScope::new(parameters)],
-            closures: Vec::new(),
         }
     }
 
@@ -172,11 +162,6 @@ impl<'a> Compiler<'a> {
     fn compile_root(&mut self, ast: &Ast, tail_call: bool) -> Result<(), CompilerError> {
         self.prepare_module(ast, true)?;
         self.compile_one(ast, tail_call)?;
-        if !self.closures.is_empty() {
-            return Err(CompilerError::ClosuresNotImplemented(std::mem::take(
-                &mut self.closures,
-            )));
-        }
         Ok(())
     }
 
@@ -549,17 +534,12 @@ impl<'a> Compiler<'a> {
         let scope = self.scopes.pop().expect("pushed lambda scope must exist");
         compile_result?;
 
-        if !scope.captures.is_empty() {
-            self.closures.push(ClosureCaptures {
-                name,
-                captures: scope.captures,
-            });
-            return Ok(());
+        let bytecode_function = Shared::new(scope.into_bytecode(self.module.clone(), name));
+        if bytecode_function.captures().is_empty() {
+            self.compile_const(Val::BytecodeFunction(bytecode_function));
+        } else {
+            self.push(Instruction::MakeClosure(bytecode_function));
         }
-
-        let lambda_val =
-            Val::BytecodeFunction(scope.into_bytecode(self.module.clone(), name).into());
-        self.compile_const(lambda_val);
         Ok(())
     }
 }
@@ -930,47 +910,48 @@ mod tests {
         );
     }
 
+    fn collect_closures(bytecode: &BytecodeFunction) -> Vec<(Option<Symbol>, Vec<UpvalueSource>)> {
+        let mut closures = Vec::new();
+        for instr in bytecode.instructions().iter() {
+            match instr {
+                Instruction::PushConst(Val::BytecodeFunction(f)) => {
+                    assert!(
+                        f.captures().is_empty(),
+                        "non-closure BytecodeFunction should not have captures"
+                    );
+                    closures.extend(collect_closures(f));
+                }
+                Instruction::MakeClosure(f) => {
+                    closures.extend(collect_closures(f));
+                    closures.push((f.name().cloned(), f.captures().to_vec()));
+                }
+                _ => {}
+            }
+        }
+        closures
+    }
+
     #[test]
     fn lambda_capturing_outer_parameter_identifies_local_capture() {
         let expr = Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (y) (+ x y)))").unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "x".into(),
-                        source: UpvalueSource::Local(0),
-                    }],
-                }
-            ]))
+            collect_closures(&bytecode),
+            vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }
 
     #[test]
     fn lambda_capturing_multiple_parameters_records_indices_and_deduplicates() {
         let expr = Ast::parse_in(ModuleId::USER, "(lambda (x y z) (lambda () (+ z x z)))").unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![
-                        Capture {
-                            name: "z".into(),
-                            source: UpvalueSource::Local(2),
-                        },
-                        Capture {
-                            name: "x".into(),
-                            source: UpvalueSource::Local(0),
-                        },
-                    ],
-                }
-            ]))
+            collect_closures(&bytecode),
+            vec![(None, vec![UpvalueSource::Local(2), UpvalueSource::Local(0)])]
         );
     }
 
@@ -981,32 +962,18 @@ mod tests {
             "(lambda (a) (lambda (b) (lambda (c) (+ a b c))))",
         )
         .unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![
-                        Capture {
-                            name: "a".into(),
-                            source: UpvalueSource::Capture(0),
-                        },
-                        Capture {
-                            name: "b".into(),
-                            source: UpvalueSource::Local(0),
-                        },
-                    ],
-                },
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "a".into(),
-                        source: UpvalueSource::Local(0),
-                    }],
-                },
-            ]))
+            collect_closures(&bytecode),
+            vec![
+                (
+                    None,
+                    vec![UpvalueSource::Capture(0), UpvalueSource::Local(0)]
+                ),
+                (None, vec![UpvalueSource::Local(0)]),
+            ]
         );
     }
 
@@ -1017,32 +984,18 @@ mod tests {
             "(lambda (a) (lambda (b) (+ ((lambda (c) (+ a b c)) 1) a)))",
         ] {
             let expr = Ast::parse_in(ModuleId::USER, source).unwrap();
-            let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-                .compile_to_instructions(&expr);
+            let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+                .compile(&expr)
+                .unwrap();
             assert_eq!(
-                res,
-                Err(CompilerError::ClosuresNotImplemented(vec![
-                    ClosureCaptures {
-                        name: None,
-                        captures: vec![
-                            Capture {
-                                name: "a".into(),
-                                source: UpvalueSource::Capture(0),
-                            },
-                            Capture {
-                                name: "b".into(),
-                                source: UpvalueSource::Local(0),
-                            },
-                        ],
-                    },
-                    ClosureCaptures {
-                        name: None,
-                        captures: vec![Capture {
-                            name: "a".into(),
-                            source: UpvalueSource::Local(0),
-                        }],
-                    },
-                ])),
+                collect_closures(&bytecode),
+                vec![
+                    (
+                        None,
+                        vec![UpvalueSource::Capture(0), UpvalueSource::Local(0)]
+                    ),
+                    (None, vec![UpvalueSource::Local(0)]),
+                ],
                 "{source}"
             );
         }
@@ -1055,80 +1008,50 @@ mod tests {
             "(lambda (a) (lambda () (lambda () (lambda () a))))",
         )
         .unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "a".into(),
-                        source: UpvalueSource::Capture(0),
-                    }],
-                },
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "a".into(),
-                        source: UpvalueSource::Capture(0),
-                    }],
-                },
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "a".into(),
-                        source: UpvalueSource::Local(0),
-                    }],
-                },
-            ]))
+            collect_closures(&bytecode),
+            vec![
+                (None, vec![UpvalueSource::Capture(0)]),
+                (None, vec![UpvalueSource::Capture(0)]),
+                (None, vec![UpvalueSource::Local(0)]),
+            ]
         );
     }
 
     #[test]
     fn shadowed_parameter_is_not_captured_from_outer_lambda() {
         let expr = Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (x) (+ x 1)))").unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
         assert!(
-            res.is_ok(),
-            "shadowed parameter should not be a closure: {res:?}"
+            collect_closures(&bytecode).is_empty(),
+            "shadowed parameter should not produce a closure"
         );
 
         let three_level =
             Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (x) (lambda () x)))").unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&three_level);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&three_level)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "x".into(),
-                        source: UpvalueSource::Local(0),
-                    }],
-                }
-            ]))
+            collect_closures(&bytecode),
+            vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }
 
     #[test]
     fn duplicate_outer_parameter_captures_innermost_slot() {
         let expr = Ast::parse_in(ModuleId::USER, "(lambda (x x) (lambda () x))").unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "x".into(),
-                        source: UpvalueSource::Local(1),
-                    }],
-                }
-            ]))
+            collect_closures(&bytecode),
+            vec![(None, vec![UpvalueSource::Local(1)])]
         );
     }
 
@@ -1136,19 +1059,12 @@ mod tests {
     fn outer_parameter_shadows_module_global_for_capture() {
         let expr =
             Ast::parse_in(ModuleId::USER, "(define x 10) (lambda (x) (lambda () x))").unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "x".into(),
-                        source: UpvalueSource::Local(0),
-                    }],
-                }
-            ]))
+            collect_closures(&bytecode),
+            vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }
 
@@ -1159,11 +1075,12 @@ mod tests {
             r#"(import "lib/math.tl" as x) (lambda (x) (lambda () x.y))"#,
         )
         .unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
         assert!(
-            res.is_ok(),
-            "qualified module lookup should not capture outer parameter: {res:?}"
+            collect_closures(&bytecode).is_empty(),
+            "qualified module lookup should not capture outer parameter"
         );
     }
 
@@ -1174,26 +1091,15 @@ mod tests {
             "(define (outer x y) (define (get-x) x) (list get-x (lambda () y)))",
         )
         .unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: Some("get-x".into()),
-                    captures: vec![Capture {
-                        name: "x".into(),
-                        source: UpvalueSource::Local(0),
-                    }],
-                },
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "y".into(),
-                        source: UpvalueSource::Local(1),
-                    }],
-                },
-            ]))
+            collect_closures(&bytecode),
+            vec![
+                (Some("get-x".into()), vec![UpvalueSource::Local(0)]),
+                (None, vec![UpvalueSource::Local(1)]),
+            ]
         );
     }
 
@@ -1210,41 +1116,28 @@ mod tests {
             "(lambda (x) (lambda () (define y x)))",
         ] {
             let expr = Ast::parse_in(ModuleId::USER, source).unwrap();
-            let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-                .compile_to_instructions(&expr);
+            let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+                .compile(&expr)
+                .unwrap();
             assert_eq!(
-                res,
-                Err(CompilerError::ClosuresNotImplemented(vec![
-                    ClosureCaptures {
-                        name: None,
-                        captures: vec![Capture {
-                            name: "x".into(),
-                            source: UpvalueSource::Local(0),
-                        }],
-                    }
-                ])),
+                collect_closures(&bytecode),
+                vec![(None, vec![UpvalueSource::Local(0)])],
                 "{source}"
             );
         }
     }
 
     #[test]
-    fn compile_module_for_file_returns_closures_not_implemented() {
+    fn compile_module_for_file_emits_make_closure() {
         let file_mod = ModuleId::file("lib/closure.tl");
         let expr =
             Ast::parse_in(file_mod.clone(), "(define (adder x) (lambda (y) (+ x y)))").unwrap();
-        let res = Compiler::for_module(file_mod, &mut HashMap::new()).compile_module(&expr);
+        let bytecode = Compiler::for_module(file_mod, &mut HashMap::new())
+            .compile_module(&expr)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "x".into(),
-                        source: UpvalueSource::Local(0),
-                    }],
-                }
-            ]))
+            collect_closures(&bytecode),
+            vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }
 
@@ -1603,55 +1496,31 @@ mod tests {
             "(lambda (a) (let ((b 1)) (lambda () (+ a b))))",
         )
         .unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new()).compile(&param_and_let);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&param_and_let)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![
-                        Capture {
-                            name: "a".into(),
-                            source: UpvalueSource::Local(0),
-                        },
-                        Capture {
-                            name: "b".into(),
-                            source: UpvalueSource::Local(1),
-                        },
-                    ],
-                }
-            ]))
+            collect_closures(&bytecode),
+            vec![(None, vec![UpvalueSource::Local(0), UpvalueSource::Local(1)])]
         );
 
         let shadowed =
             Ast::parse_in(ModuleId::USER, "(lambda (a) (let ((a 1)) (lambda () a)))").unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new()).compile(&shadowed);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&shadowed)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "a".into(),
-                        source: UpvalueSource::Local(1),
-                    }],
-                }
-            ]))
+            collect_closures(&bytecode),
+            vec![(None, vec![UpvalueSource::Local(1)])]
         );
 
         let top_level = Ast::parse_in(ModuleId::USER, "(let ((x 1)) (lambda () x))").unwrap();
-        let res = Compiler::for_module(ModuleId::USER, &mut HashMap::new()).compile(&top_level);
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&top_level)
+            .unwrap();
         assert_eq!(
-            res,
-            Err(CompilerError::ClosuresNotImplemented(vec![
-                ClosureCaptures {
-                    name: None,
-                    captures: vec![Capture {
-                        name: "x".into(),
-                        source: UpvalueSource::Local(0),
-                    }],
-                }
-            ]))
+            collect_closures(&bytecode),
+            vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }
 }
