@@ -9,11 +9,35 @@ use crate::{
 #[derive(Debug, PartialEq)]
 pub struct VmError {
     pub kind: VmErrorKind,
+    pub stack_trace: StackTrace,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct StackTrace {
+    frames: Vec<StackFrame>,
+}
+
+impl StackTrace {
+    pub fn new(frames: Vec<StackFrame>) -> StackTrace {
+        StackTrace { frames }
+    }
+
+    pub fn frames(&self) -> &[StackFrame] {
+        &self.frames
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct StackFrame {
+    pub func: Val,
 }
 
 impl From<VmErrorKind> for VmError {
     fn from(kind: VmErrorKind) -> VmError {
-        VmError { kind }
+        VmError {
+            kind,
+            stack_trace: StackTrace::default(),
+        }
     }
 }
 

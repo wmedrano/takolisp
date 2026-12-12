@@ -5,7 +5,7 @@ use smol_str::SmolStr;
 use crate::{
     ast::Ast,
     compiler::Compiler,
-    error::{IoError, VmError, VmErrorKind},
+    error::{IoError, StackFrame, StackTrace, VmError, VmErrorKind},
     module::LoadState,
     upvalue::{OpenUpvalues, Upvalue},
     val::{
@@ -51,6 +51,7 @@ enum ReturnAddress {
 enum FrameKind {
     Normal,
     ModuleImport,
+    EvalTrampoline,
 }
 
 #[derive(Debug)]
@@ -58,6 +59,7 @@ struct CallFrame {
     kind: FrameKind,
     return_address: ReturnAddress,
     module_id: ModuleId,
+    func: Val,
     instructions: Shared<[Instruction]>,
     instruction_idx: usize,
     stack_start: usize,
@@ -88,15 +90,16 @@ impl Vm {
     pub fn eval(&mut self, func: Val, args: impl IntoIterator<Item = Val>) -> Result<Val, VmError> {
         // 1. Set up stack
         self.stack.clear();
-        self.stack.extend(std::iter::once(func).chain(args));
+        self.stack.extend(std::iter::once(func.clone()).chain(args));
 
         // 2. Set up call frame with synthesized instruction that evaluates function.
         let instructions = [Instruction::Eval(self.stack.len() - 1)].into();
         let mut call_frames = Vec::with_capacity(64);
         call_frames.push(CallFrame {
-            kind: FrameKind::Normal,
+            kind: FrameKind::EvalTrampoline,
             return_address: ReturnAddress::Exit,
             module_id: ModuleId::USER,
+            func,
             instructions,
             instruction_idx: 0,
             stack_start: 0,
@@ -151,6 +154,7 @@ impl Vm {
     fn push_call_frame<'a>(
         &mut self,
         call_frames: &'a mut Vec<CallFrame>,
+        func: Val,
         bytecode: &BytecodeFunction,
         upvalues: Shared<[SharedMut<Upvalue>]>,
         kind: FrameKind,
@@ -163,6 +167,7 @@ impl Vm {
             kind,
             return_address,
             module_id: bytecode.module().clone(),
+            func,
             instructions: bytecode.instructions().clone(),
             instruction_idx: 0,
             stack_start,
@@ -178,11 +183,13 @@ impl Vm {
         source: SmolStr,
         as_module: bool,
     ) -> Result<Val, VmError> {
-        let bytecode = self.compile_source_in(module_id, source, as_module)?;
+        let bytecode = Shared::new(self.compile_source_in(module_id, source, as_module)?);
+        let func = Val::BytecodeFunction(bytecode.clone());
         self.stack.clear();
         let mut call_frames = Vec::with_capacity(64);
         self.push_call_frame(
             &mut call_frames,
+            func,
             &bytecode,
             Shared::default(), // no upvalues
             FrameKind::Normal,
@@ -198,7 +205,13 @@ impl Vm {
             std::mem::take(&mut call_frame.open_upvalues).close(&self.stack);
         }
         if let Err(mut err) = res {
+            let mut frames = Vec::with_capacity(call_frames.len());
             for frame in call_frames.drain(..).rev() {
+                if frame.kind != FrameKind::EvalTrampoline {
+                    frames.push(StackFrame {
+                        func: frame.func.clone(),
+                    });
+                }
                 if frame.kind == FrameKind::ModuleImport {
                     self.module_or_init(&frame.module_id)
                         .set_load_state(LoadState::Unloaded);
@@ -210,7 +223,10 @@ impl Vm {
                     }
                 }
             }
-            return Err(err.into());
+            return Err(VmError {
+                kind: err,
+                stack_trace: StackTrace::new(frames),
+            });
         }
         res.map_err(Into::into)
     }
@@ -344,18 +360,24 @@ impl Vm {
                             LoadState::Unloaded => {}
                         }
                     }
-                    let bytecode = read_file_to_string(path)
-                        .map_err(VmErrorKind::from)
-                        .and_then(|source| self.compile_source_in(module_id.clone(), source, true))
-                        .map_err(|err| VmErrorKind::ModuleLoadError {
-                            path: path.clone(),
-                            error: Box::new(err),
-                        })?;
+                    let bytecode = Shared::new(
+                        read_file_to_string(path)
+                            .map_err(VmErrorKind::from)
+                            .and_then(|source| {
+                                self.compile_source_in(module_id.clone(), source, true)
+                            })
+                            .map_err(|err| VmErrorKind::ModuleLoadError {
+                                path: path.clone(),
+                                error: Box::new(err),
+                            })?,
+                    );
+                    let func = Val::BytecodeFunction(bytecode.clone());
                     self.module_or_init(&module_id)
                         .set_load_state(LoadState::Loading);
                     let stack_start = self.stack.len();
                     call_frame = self.push_call_frame(
                         call_frames,
+                        func,
                         &bytecode,
                         Shared::default(), // no upvalues
                         FrameKind::ModuleImport,
@@ -395,7 +417,6 @@ impl Vm {
         let func_val = &self.stack[func_idx];
         match func_val {
             Val::NativeFunction(native_function) => {
-                let native_function = *native_function;
                 let args = &self.stack[stack_start..];
                 let ret = native_function.eval(args)?;
                 self.stack[func_idx] = ret;
@@ -407,6 +428,7 @@ impl Vm {
                 let bytecode_function = bytecode_function.clone();
                 Ok(self.push_call_frame(
                     call_frames,
+                    func_val.clone(),
                     &bytecode_function,
                     Shared::default(), // no upvalues
                     FrameKind::Normal,
@@ -415,10 +437,11 @@ impl Vm {
                 ))
             }
             Val::ClosureFunction(closure_function) => {
-                closure_function.bytecode.validate_arity(func_val, n)?;
+                closure_function.bytecode.validate_arity(&func_val, n)?;
                 let bytecode_function = closure_function.bytecode.clone();
                 Ok(self.push_call_frame(
                     call_frames,
+                    func_val.clone(),
                     &bytecode_function,
                     closure_function.upvalues.clone(),
                     FrameKind::Normal,
@@ -442,6 +465,8 @@ fn read_file_to_string(path: &std::path::Path) -> Result<SmolStr, IoError> {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
     use crate::{
         error::assert_vm_err,
@@ -1511,6 +1536,87 @@ mod tests {
         assert_eq!(
             vm.module(&ModuleId::file(&path)).unwrap().load_state(),
             LoadState::Unloaded
+        );
+    }
+
+    #[test]
+    fn nested_calls_error_captures_stack_trace_innermost_first() {
+        let mut vm = Vm::new();
+        let other_mod = ModuleId::internal("other");
+        vm.eval_str_in(other_mod.clone(), "(define (boom) (/ 1 0))")
+            .unwrap();
+        let boom = vm
+            .module(&other_mod)
+            .unwrap()
+            .get(&"boom".into())
+            .unwrap()
+            .clone();
+        vm.module_or_init(&ModuleId::USER).insert("boom", boom);
+
+        let err = vm
+            .eval_str(
+                "
+                (define (outer) ((lambda () (boom))))
+                (outer)
+                ",
+            )
+            .unwrap_err();
+        assert_eq!(err.kind, VmErrorKind::DivisionByZero);
+        let [boom, anon, outer, top] = err.stack_trace.frames() else {
+            panic!(
+                "expected 4 stack frames, got: {:?}",
+                err.stack_trace.frames()
+            );
+        };
+        assert_eq!(
+            *boom,
+            StackFrame {
+                func: vm.eval_str("boom").unwrap(),
+            }
+        );
+        assert_matches!(
+            anon,
+            StackFrame {
+                func: Val::BytecodeFunction(_),
+            }
+        );
+        assert_eq!(
+            *outer,
+            StackFrame {
+                func: vm.eval_str("outer").unwrap(),
+            }
+        );
+        assert_matches!(
+            top,
+            StackFrame {
+                func: Val::BytecodeFunction(_),
+            }
+        );
+    }
+
+    #[test]
+    fn direct_eval_error_captures_called_function_frames() {
+        let mut vm = Vm::new();
+        vm.eval_str(
+            "
+            (define (inner) (/ 1 0))
+            (define (outer) (inner))
+            ",
+        )
+        .unwrap();
+        let outer = vm.eval_str("outer").unwrap();
+        let err = vm.eval(outer, []).unwrap_err();
+        assert_eq!(err.kind, VmErrorKind::DivisionByZero);
+        assert_eq!(
+            err.stack_trace.frames(),
+            &[
+                StackFrame {
+                    func: vm.eval_str("inner").unwrap(),
+                },
+                StackFrame {
+                    func: vm.eval_str("outer").unwrap(),
+                },
+            ]
         );
     }
 }
