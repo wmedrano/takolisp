@@ -6,10 +6,10 @@ use crate::{
     ast::Ast,
     compiler::{Compiler, CompilerError},
     module::LoadState,
-    upvalue::OpenUpvalues,
+    upvalue::{OpenUpvalues, Upvalue},
     val::{
-        IoError, Shared, Val, VmError,
-        function::{BytecodeFunction, Instruction},
+        IoError, Shared, SharedMut, Val, VmError,
+        function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
 /// Parse text into AST (abstract syntax tree).
@@ -90,6 +90,7 @@ struct CallFrame {
     instructions: Shared<[Instruction]>,
     instruction_idx: usize,
     stack_start: usize,
+    upvalues: Shared<[SharedMut<Upvalue>]>,
     open_upvalues: OpenUpvalues,
 }
 
@@ -125,6 +126,7 @@ impl Vm {
             instructions: [Instruction::Eval(arg_count)].into(),
             instruction_idx: 0,
             stack_start: 0,
+            upvalues: Shared::default(), // TODO: Figure this out later
             open_upvalues: OpenUpvalues::default(),
         });
         self.run(call_frames)
@@ -187,6 +189,7 @@ impl Vm {
             instructions: bytecode.instructions().clone(),
             instruction_idx: 0,
             stack_start,
+            upvalues: Shared::default(), // TODO: Figure this out later
             open_upvalues: OpenUpvalues::default(),
         });
         call_frames.last_mut().expect("just pushed a call frame")
@@ -213,8 +216,8 @@ impl Vm {
 
     fn run(&mut self, mut call_frames: Vec<CallFrame>) -> Result<Val, VmError> {
         let res = self.run_loop(&mut call_frames);
-        for call_frame in call_frames.iter() {
-            call_frame.open_upvalues.close(&self.stack);
+        for call_frame in call_frames.iter_mut() {
+            std::mem::take(&mut call_frame.open_upvalues).close(&self.stack);
         }
         if let Err(mut err) = res {
             for frame in call_frames.drain(..).rev() {
@@ -314,6 +317,10 @@ impl Vm {
                     } else {
                         self.stack.pop();
                     }
+                }
+                Instruction::MakeClosure(bytecode_function) => {
+                    let closure = ClosureFunction::new(bytecode_function.clone(), call_frame);
+                    self.stack.push(Val::ClosureFunction(Shared::new(closure)));
                 }
                 Instruction::MarkLoaded(module) => {
                     self.modules

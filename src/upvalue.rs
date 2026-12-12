@@ -13,8 +13,26 @@ pub(crate) enum Upvalue {
 pub(crate) struct OpenUpvalues(Vec<SharedMut<Upvalue>>);
 
 impl OpenUpvalues {
-    pub fn close(&self, stack: &[Val]) {
-        for upvalue in &self.0 {
+    pub fn open(&mut self, idx: usize) -> SharedMut<Upvalue> {
+        let found_upvalue = self
+            .0
+            .binary_search_by_key(&idx, |upvalue| match *upvalue.borrow() {
+                Upvalue::Open(idx) => idx,
+                // UNREACHABLE: All values should be open.
+                Upvalue::Closed(_) => usize::MAX,
+            });
+        match found_upvalue {
+            Ok(found_idx) => self.0[found_idx].clone(),
+            Err(insert_idx) => {
+                let upvalue = SharedMut::new(Upvalue::Open(idx));
+                self.0.insert(insert_idx, upvalue.clone());
+                upvalue
+            }
+        }
+    }
+
+    pub fn close(self, stack: &[Val]) {
+        for upvalue in self.0 {
             let mut upvalue_inner = upvalue.borrow_mut();
             match *upvalue_inner {
                 Upvalue::Open(idx) => {

@@ -104,7 +104,7 @@ fn is_fn_fn(args: &[Val]) -> Result<Val, VmError> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(
         val,
-        Val::NativeFunction(_) | Val::BytecodeFunction(_)
+        Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_)
     )))
 }
 
@@ -120,7 +120,7 @@ fn type_of_fn(args: &[Val]) -> Result<Val, VmError> {
         Val::Symbol(_) => "symbol",
         Val::Pair(_) => "pair",
         Val::Vec(_) => "vec",
-        Val::NativeFunction(_) | Val::BytecodeFunction(_) => "fn",
+        Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_) => "fn",
     };
     Ok(Val::Symbol(Symbol::from(name)))
 }

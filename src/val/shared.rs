@@ -103,6 +103,12 @@ impl<T> From<T> for Shared<T> {
     }
 }
 
+impl<T> FromIterator<T> for Shared<[T]> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Self(Rc::from_iter(iter))
+    }
+}
+
 impl From<&str> for Shared<str> {
     fn from(value: &str) -> Self {
         Self(Rc::from(value))

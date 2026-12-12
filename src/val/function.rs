@@ -1,7 +1,7 @@
 use crate::{
-    ModuleId,
-    upvalue::UpvalueSource,
-    val::{Shared, Symbol, Val, VmError},
+    CallFrame, ModuleId,
+    upvalue::{Upvalue, UpvalueSource},
+    val::{Shared, SharedMut, Symbol, Val, VmError},
 };
 
 pub struct NativeFunction {
@@ -67,6 +67,10 @@ impl BytecodeFunction {
         self.locals_count
     }
 
+    pub fn captures(&self) -> &[UpvalueSource] {
+        &self.captures
+    }
+
     pub(crate) fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmError> {
         if arg_count == self.parameters.len() {
             Ok(())
@@ -77,6 +81,38 @@ impl BytecodeFunction {
                 actual: arg_count,
             })
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ClosureFunction {
+    pub(crate) bytecode: Shared<BytecodeFunction>,
+    pub(crate) upvalues: Shared<[SharedMut<Upvalue>]>,
+}
+
+impl ClosureFunction {
+    pub(crate) fn new(
+        bytecode: Shared<BytecodeFunction>,
+        call_frame: &mut CallFrame,
+    ) -> ClosureFunction {
+        let upvalues = bytecode
+            .captures()
+            .iter()
+            .map(|source| match source {
+                UpvalueSource::Local(idx) => {
+                    let absolute_idx = idx + call_frame.stack_start;
+                    call_frame.open_upvalues.open(absolute_idx)
+                }
+                UpvalueSource::Capture(idx) => call_frame.upvalues[*idx].clone(),
+            })
+            .collect();
+        ClosureFunction { bytecode, upvalues }
+    }
+}
+
+impl PartialEq for ClosureFunction {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
     }
 }
 
@@ -128,6 +164,7 @@ pub enum Instruction {
     JumpIfNot(usize),
     JumpIfFalseOrPop(usize),
     JumpIfTrueOrPop(usize),
+    MakeClosure(Shared<BytecodeFunction>),
     MarkLoaded(ModuleId),
     EnsureLoaded(ModuleId),
     Return,

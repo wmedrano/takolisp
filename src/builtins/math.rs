@@ -390,6 +390,7 @@ fn eq_fn(args: &[Val]) -> Result<Val, VmError> {
         (Val::Vec(a), Val::Vec(b)) => SharedMut::ptr_eq(a, b),
         (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
         (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => Shared::ptr_eq(a, b),
+        (Val::ClosureFunction(a), Val::ClosureFunction(b)) => Shared::ptr_eq(a, b),
         _ => false,
     };
     Ok(Val::Bool(same))
