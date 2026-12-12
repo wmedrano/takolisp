@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use smol_str::SmolStr;
 
@@ -20,9 +22,23 @@ pub enum Val {
     Float(f64),
     String(Shared<str>),
     Symbol(Symbol),
-    List(SharedMut<Vec<Val>>),
+    Pair(SharedMut<Pair>),
+    Vec(SharedMut<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
     BytecodeFunction(Shared<BytecodeFunction>),
+}
+
+/// A mutable cons cell holding `car` and `cdr` values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pair {
+    pub car: Val,
+    pub cdr: Val,
+}
+
+impl Pair {
+    pub fn new(car: Val, cdr: Val) -> Self {
+        Self { car, cdr }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -41,6 +57,21 @@ impl std::fmt::Display for Symbol {
 }
 
 impl Val {
+    pub fn pair(car: Val, cdr: Val) -> Self {
+        Val::Pair(SharedMut::new(Pair::new(car, cdr)))
+    }
+
+    pub fn list<I>(items: I) -> Self
+    where
+        I: IntoIterator<Item = Val>,
+        I::IntoIter: DoubleEndedIterator,
+    {
+        items
+            .into_iter()
+            .rev()
+            .fold(Val::Nil, |cdr, car| Val::pair(car, cdr))
+    }
+
     pub fn is_falsey(&self) -> bool {
         matches!(self, Val::Bool(false))
     }
@@ -55,19 +86,54 @@ impl Val {
             Val::Float(n) => write!(f, "{n}"),
             Val::String(s) => write!(f, "{s:?}"),
             Val::Symbol(sym) => write!(f, "{sym}"),
-            Val::List(items) => {
-                let items = items.borrow();
-                if items.is_empty() {
-                    return f.write_str("()");
-                }
+            Val::Pair(pair) => {
                 if max_depth == 0 {
                     return f.write_str("(...)");
                 }
                 f.write_str("(")?;
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        f.write_str(" ")?;
+                let mut seen = HashSet::new();
+                let mut current = pair.clone();
+                loop {
+                    seen.insert(SharedMut::ptr_addr(&current));
+                    let Ok(borrowed) = current.try_borrow() else {
+                        f.write_str("<borrowed>)")?;
+                        return Ok(());
+                    };
+                    borrowed.car.display(f, max_depth - 1)?;
+                    let next = borrowed.cdr.clone();
+                    drop(borrowed);
+                    match next {
+                        Val::Nil => break,
+                        Val::Pair(next_pair) => {
+                            if seen.contains(&SharedMut::ptr_addr(&next_pair)) {
+                                f.write_str(" . (...)")?;
+                                break;
+                            }
+                            f.write_str(" ")?;
+                            current = next_pair;
+                        }
+                        other => {
+                            f.write_str(" . ")?;
+                            other.display(f, max_depth - 1)?;
+                            break;
+                        }
                     }
+                }
+                f.write_str(")")
+            }
+            Val::Vec(items) => {
+                let Ok(items) = items.try_borrow() else {
+                    return f.write_str("(vec <borrowed>)");
+                };
+                if items.is_empty() {
+                    return f.write_str("(vec)");
+                }
+                if max_depth == 0 {
+                    return f.write_str("(vec ...)");
+                }
+                f.write_str("(vec")?;
+                for item in items.iter() {
+                    f.write_str(" ")?;
                     item.display(f, max_depth - 1)?;
                 }
                 f.write_str(")")
@@ -281,7 +347,8 @@ mod tests {
         assert!(!Val::Float(0.0).is_falsey());
         assert!(!Val::String(Shared::default()).is_falsey());
         assert!(!Val::Symbol("false".into()).is_falsey());
-        assert!(!Val::List(vec![].into()).is_falsey());
+        assert!(!Val::pair(Val::Bool(false), Val::Nil).is_falsey());
+        assert!(!Val::Vec(vec![].into()).is_falsey());
     }
 
     #[test]
@@ -324,28 +391,93 @@ mod tests {
     }
 
     #[test]
-    fn lists_display_with_parentheses() {
-        let empty = Val::List(vec![].into());
-        let nested = Val::List(
+    fn proper_and_dotted_pairs_display_as_lisp_lists() {
+        assert_eq!(Val::list([]).to_string(), "nil");
+        assert_eq!(Val::list([Val::Int(1)]).to_string(), "(1)");
+        assert_eq!(
+            Val::list([Val::Int(1), Val::Int(2), Val::Int(3)]).to_string(),
+            "(1 2 3)"
+        );
+        assert_eq!(Val::pair(Val::Int(1), Val::Int(2)).to_string(), "(1 . 2)");
+        assert_eq!(
+            Val::pair(Val::Int(1), Val::pair(Val::Int(2), Val::Int(3))).to_string(),
+            "(1 2 . 3)"
+        );
+        assert_eq!(
+            Val::list([
+                Val::list([Val::Int(1), Val::Int(2)]),
+                Val::pair(Val::Int(3), Val::Int(4)),
+            ])
+            .to_string(),
+            "((1 2) (3 . 4))"
+        );
+    }
+
+    #[test]
+    fn shared_non_cyclic_pairs_display_without_truncation() {
+        let shared = Val::list([Val::Int(1)]);
+        assert_eq!(Val::list([shared.clone(), shared]).to_string(), "((1) (1))");
+    }
+
+    #[test]
+    fn deeply_nested_and_cyclic_pairs_truncate_with_ellipsis() {
+        let mut deep = Val::Int(1);
+        for _ in 0..100 {
+            deep = Val::pair(deep, Val::Nil);
+        }
+        assert!(deep.to_string().contains("(...)"));
+
+        let self_cdr = SharedMut::new(Pair::new(Val::Int(1), Val::Nil));
+        self_cdr.borrow_mut().cdr = Val::Pair(self_cdr.clone());
+        assert_eq!(Val::Pair(self_cdr).to_string(), "(1 . (...))");
+
+        let second = SharedMut::new(Pair::new(Val::Int(2), Val::Nil));
+        let first = SharedMut::new(Pair::new(Val::Int(1), Val::Pair(second.clone())));
+        second.borrow_mut().cdr = Val::Pair(first.clone());
+        assert_eq!(Val::Pair(first).to_string(), "(1 2 . (...))");
+    }
+
+    #[test]
+    fn mutably_borrowed_pair_displays_without_panicking() {
+        let pair = SharedMut::new(Pair::new(Val::Int(1), Val::Nil));
+        let val = Val::Pair(pair.clone());
+        let _guard = pair.borrow_mut();
+
+        assert_eq!(val.to_string(), "(<borrowed>)");
+    }
+
+    #[test]
+    fn vecs_display_with_vec_constructor() {
+        let empty = Val::Vec(vec![].into());
+        let nested = Val::Vec(
             vec![
                 Val::Int(1),
-                Val::List(vec![Val::Int(2), Val::List(vec![Val::Int(3)].into())].into()),
+                Val::Vec(vec![Val::Int(2), Val::Vec(vec![Val::Int(3)].into())].into()),
             ]
             .into(),
         );
 
-        assert_eq!(empty.to_string(), "()");
-        assert_eq!(nested.to_string(), "(1 (2 (3)))");
+        assert_eq!(empty.to_string(), "(vec)");
+        assert_eq!(nested.to_string(), "(vec 1 (vec 2 (vec 3)))");
     }
 
     #[test]
-    fn nested_lists_beyond_max_depth_truncate_with_ellipsis() {
+    fn nested_vecs_beyond_max_depth_truncate_with_ellipsis() {
         let mut deep = Val::Int(1);
         for _ in 0..100 {
-            deep = Val::List(vec![deep].into());
+            deep = Val::Vec(vec![deep].into());
         }
 
-        assert!(deep.to_string().contains("(...)"));
+        assert!(deep.to_string().contains("(vec ...)"));
+    }
+
+    #[test]
+    fn mutably_borrowed_vec_displays_without_panicking() {
+        let items = SharedMut::new(vec![Val::Int(1)]);
+        let val = Val::Vec(items.clone());
+        let _guard = items.borrow_mut();
+
+        assert_eq!(val.to_string(), "(vec <borrowed>)");
     }
 
     #[test]
@@ -357,14 +489,23 @@ mod tests {
         };
         assert!(Shared::ptr_eq(a, b));
 
-        let l1 = Val::List(vec![Val::Int(1)].into());
-        let l2 = l1.clone();
-        let (Val::List(la), Val::List(lb)) = (&l1, &l2) else {
+        let v1 = Val::Vec(vec![Val::Int(1)].into());
+        let v2 = v1.clone();
+        let (Val::Vec(va), Val::Vec(vb)) = (&v1, &v2) else {
             unreachable!();
         };
-        assert!(SharedMut::ptr_eq(la, lb));
-        la.borrow_mut().push(Val::Int(2));
-        assert_eq!(&*lb.borrow(), &[Val::Int(1), Val::Int(2)]);
+        assert!(SharedMut::ptr_eq(va, vb));
+        va.borrow_mut().push(Val::Int(2));
+        assert_eq!(&*vb.borrow(), &[Val::Int(1), Val::Int(2)]);
+
+        let p1 = Val::pair(Val::Int(1), Val::Int(2));
+        let p2 = p1.clone();
+        let (Val::Pair(pa), Val::Pair(pb)) = (&p1, &p2) else {
+            unreachable!();
+        };
+        assert!(SharedMut::ptr_eq(pa, pb));
+        pa.borrow_mut().car = Val::Int(10);
+        assert_eq!(pb.borrow().car, Val::Int(10));
 
         let f1 = Val::BytecodeFunction(
             BytecodeFunctionBuilder {

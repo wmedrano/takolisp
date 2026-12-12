@@ -54,8 +54,8 @@ fn bench_recursive_sum(c: &mut Criterion) {
     });
 }
 
-/// Stress tests heap-allocated `Val::List` and `Val::String` churn on the VM
-/// stack, including intermediate `Pop` cleanup inside `begin` and drop behavior.
+/// Stress tests heap-allocated `Val::Pair` list and `Val::String` churn on the
+/// VM stack, including intermediate `Pop` cleanup inside `begin` and drop behavior.
 fn bench_list_churn(c: &mut Criterion) {
     let mut vm = Vm::new();
     vm.eval_str(
@@ -73,6 +73,29 @@ fn bench_list_churn(c: &mut Criterion) {
     assert_eq!(vm.eval(churn.clone(), [Val::Int(500)]), Ok(Val::Nil));
 
     c.bench_function("list_churn_500", |b| {
+        b.iter(|| black_box(vm.eval(churn.clone(), [Val::Int(black_box(500))]).unwrap()));
+    });
+}
+
+/// Stress tests heap-allocated `Val::Vec` and `Val::String` churn on the VM
+/// stack, including intermediate `Pop` cleanup inside `begin` and drop behavior.
+fn bench_vec_churn(c: &mut Criterion) {
+    let mut vm = Vm::new();
+    vm.eval_str(
+        r#"
+        (define (churn n)
+          (if (<= n 0)
+            (begin)
+            (begin
+              (vec "alpha" "beta" (vec n (+ n 1) (+ n 2)))
+              (churn (- n 1)))))
+        "#,
+    )
+    .unwrap();
+    let churn = vm.eval_str("churn").unwrap();
+    assert_eq!(vm.eval(churn.clone(), [Val::Int(500)]), Ok(Val::Nil));
+
+    c.bench_function("vec_churn_500", |b| {
         b.iter(|| black_box(vm.eval(churn.clone(), [Val::Int(black_box(500))]).unwrap()));
     });
 }
@@ -131,6 +154,7 @@ criterion_group!(
     bench_fib,
     bench_recursive_sum,
     bench_list_churn,
+    bench_vec_churn,
     bench_short_circuit,
     bench_parse_compile_eval
 );

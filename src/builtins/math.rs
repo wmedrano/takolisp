@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::{
     builtins::exact_args,
     val::{Shared, SharedMut, Val, VmError, function::NativeFunction},
@@ -280,26 +282,79 @@ fn greater_than_or_equal_fn(args: &[Val]) -> Result<Val, VmError> {
     compare_numbers(args, |a, b| a >= b, |a, b| a >= b)
 }
 
-fn vals_equal(lhs: &Val, rhs: &Val) -> Result<bool, VmError> {
+fn vals_equal_atom(lhs: &Val, rhs: &Val) -> Result<bool, VmError> {
     match (lhs, rhs) {
         (Val::Int(a), Val::Float(b)) | (Val::Float(b), Val::Int(a)) => Ok((*a as f64) == *b),
-        (Val::List(a), Val::List(b)) => {
+        _ => Ok(lhs == rhs),
+    }
+}
+
+fn vals_equal_rec(
+    lhs: &Val,
+    rhs: &Val,
+    visited: &mut HashSet<(usize, usize)>,
+) -> Result<bool, VmError> {
+    match (lhs, rhs) {
+        (Val::Vec(a), Val::Vec(b)) => {
             if SharedMut::ptr_eq(a, b) {
                 return Ok(true);
             }
-            let a = a.try_borrow()?;
-            let b = b.try_borrow()?;
-            if a.len() != b.len() {
+            if !visited.insert((SharedMut::ptr_addr(a), SharedMut::ptr_addr(b))) {
+                return Ok(true);
+            }
+            let a_items = a.try_borrow()?.clone();
+            let b_items = b.try_borrow()?.clone();
+            if a_items.len() != b_items.len() {
                 return Ok(false);
             }
-            for (x, y) in a.iter().zip(b.iter()) {
-                if !vals_equal(x, y)? {
+            for (x, y) in a_items.iter().zip(b_items.iter()) {
+                if !vals_equal_rec(x, y, visited)? {
                     return Ok(false);
                 }
             }
             Ok(true)
         }
-        _ => Ok(lhs == rhs),
+        (Val::Pair(a), Val::Pair(b)) => {
+            let mut cur_a = a.clone();
+            let mut cur_b = b.clone();
+            loop {
+                if SharedMut::ptr_eq(&cur_a, &cur_b) {
+                    return Ok(true);
+                }
+                if !visited.insert((SharedMut::ptr_addr(&cur_a), SharedMut::ptr_addr(&cur_b))) {
+                    return Ok(true);
+                }
+                let (a_car, a_cdr) = {
+                    let a_ref = cur_a.try_borrow()?;
+                    (a_ref.car.clone(), a_ref.cdr.clone())
+                };
+                let (b_car, b_cdr) = {
+                    let b_ref = cur_b.try_borrow()?;
+                    (b_ref.car.clone(), b_ref.cdr.clone())
+                };
+                if !vals_equal_rec(&a_car, &b_car, visited)? {
+                    return Ok(false);
+                }
+                match (a_cdr, b_cdr) {
+                    (Val::Pair(next_a), Val::Pair(next_b)) => {
+                        cur_a = next_a;
+                        cur_b = next_b;
+                    }
+                    (other_a, other_b) => return vals_equal_rec(&other_a, &other_b, visited),
+                }
+            }
+        }
+        _ => vals_equal_atom(lhs, rhs),
+    }
+}
+
+fn vals_equal(lhs: &Val, rhs: &Val) -> Result<bool, VmError> {
+    match (lhs, rhs) {
+        (Val::Vec(_), Val::Vec(_)) | (Val::Pair(_), Val::Pair(_)) => {
+            let mut visited = HashSet::new();
+            vals_equal_rec(lhs, rhs, &mut visited)
+        }
+        _ => vals_equal_atom(lhs, rhs),
     }
 }
 
@@ -331,7 +386,8 @@ fn eq_fn(args: &[Val]) -> Result<Val, VmError> {
         (Val::Float(a), Val::Float(b)) => a == b,
         (Val::Symbol(a), Val::Symbol(b)) => a == b,
         (Val::String(a), Val::String(b)) => Shared::ptr_eq(a, b),
-        (Val::List(a), Val::List(b)) => SharedMut::ptr_eq(a, b),
+        (Val::Pair(a), Val::Pair(b)) => SharedMut::ptr_eq(a, b),
+        (Val::Vec(a), Val::Vec(b)) => SharedMut::ptr_eq(a, b),
         (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
         (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => Shared::ptr_eq(a, b),
         _ => false,
@@ -451,10 +507,7 @@ mod tests {
         assert_eq!(vm.eval_str("(= 1 2)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str(r#"(= "a" "a")"#), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(= #true #false)"), Ok(Val::Bool(false)));
-        assert_eq!(
-            vm.eval_str("(= (list 1 2) (list 1 2))"),
-            Ok(Val::Bool(true))
-        );
+        assert_eq!(vm.eval_str("(= (vec 1 2) (vec 1 2))"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(=)"), Err(VmError::MissingArgument));
 
         assert_eq!(vm.eval_str("(!= 1 2)"), Ok(Val::Bool(true)));
@@ -472,9 +525,9 @@ mod tests {
         assert_eq!(vm.eval_str("(eq? 1 1.0)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(eq? + +)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(eq? + -)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(eq? (list 1) (list 1))"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(eq? (vec 1) (vec 1))"), Ok(Val::Bool(false)));
         assert_eq!(
-            vm.eval_str("(define xs (list 1)) (eq? xs xs)"),
+            vm.eval_str("(define xs (vec 1)) (eq? xs xs)"),
             Ok(Val::Bool(true))
         );
         assert_eq!(
@@ -494,11 +547,87 @@ mod tests {
     }
 
     #[test]
-    fn equal_handles_self_referential_list_without_recursing_infinitely() {
+    fn self_referential_vec_compares_equal_without_recursing_infinitely() {
         let mut vm = Vm::new();
         assert_eq!(
-            vm.eval_str("(define xs (list 1)) (push! xs xs) (= xs xs)"),
+            vm.eval_str("(define xs (vec 1)) (vec-push! xs xs) (= xs xs)"),
             Ok(Val::Bool(true))
+        );
+    }
+
+    #[test]
+    fn structural_equality_compares_pairs_and_nested_numbers() {
+        let mut vm = Vm::new();
+        let list_a = Val::list([Val::Int(1), Val::Int(2)]);
+        let list_b = Val::list([Val::Int(1), Val::Float(2.0)]);
+        let list_c = Val::list([Val::Int(1), Val::Int(3)]);
+        let vec_a = Val::Vec(vec![Val::Int(1), Val::Int(2)].into());
+
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a.clone(), list_b]),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a.clone(), list_c]),
+            Ok(Val::Bool(false))
+        );
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a, vec_a]),
+            Ok(Val::Bool(false))
+        );
+    }
+
+    #[test]
+    fn identity_equality_distinguishes_distinct_pair_allocations() {
+        let mut vm = Vm::new();
+        let list_a = Val::list([Val::Int(1), Val::Int(2)]);
+        let list_b = Val::list([Val::Int(1), Val::Int(2)]);
+
+        assert_eq!(
+            vm.eval(
+                Val::NativeFunction(&EQ_FN),
+                [list_a.clone(), list_a.clone()]
+            ),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQ_FN), [list_a, list_b]),
+            Ok(Val::Bool(false))
+        );
+    }
+
+    #[test]
+    fn cyclic_pairs_compare_for_equality_without_recursing_infinitely() {
+        use crate::val::Pair;
+
+        let mut vm = Vm::new();
+        let cyc1 = SharedMut::new(Pair::new(Val::Int(1), Val::Nil));
+        cyc1.borrow_mut().cdr = Val::Pair(cyc1.clone());
+        let cyc2 = SharedMut::new(Pair::new(Val::Int(1), Val::Nil));
+        cyc2.borrow_mut().cdr = Val::Pair(cyc2.clone());
+        let cyc3 = SharedMut::new(Pair::new(Val::Int(2), Val::Nil));
+        cyc3.borrow_mut().cdr = Val::Pair(cyc3.clone());
+
+        assert_eq!(
+            vm.eval(
+                Val::NativeFunction(&EQUAL_FN),
+                [Val::Pair(cyc1.clone()), Val::Pair(cyc1.clone())]
+            ),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval(
+                Val::NativeFunction(&EQUAL_FN),
+                [Val::Pair(cyc1.clone()), Val::Pair(cyc2)]
+            ),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval(
+                Val::NativeFunction(&EQUAL_FN),
+                [Val::Pair(cyc1), Val::Pair(cyc3)]
+            ),
+            Ok(Val::Bool(false))
         );
     }
 
