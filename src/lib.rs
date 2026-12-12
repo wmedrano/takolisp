@@ -114,20 +114,25 @@ impl Vm {
     }
 
     pub fn eval(&mut self, func: Val, args: impl IntoIterator<Item = Val>) -> Result<Val, VmError> {
+        // 1. Set up stack
         self.stack.clear();
         self.stack.extend(std::iter::once(func).chain(args));
-        let arg_count = self.stack.len() - 1;
+
+        // 2. Set up call frame with synthesized instruction that evaluates function.
+        let instructions = [Instruction::Eval(self.stack.len() - 1)].into();
         let mut call_frames = Vec::with_capacity(64);
         call_frames.push(CallFrame {
             kind: FrameKind::Normal,
             return_address: ReturnAddress::Exit,
             module_id: ModuleId::USER,
-            instructions: [Instruction::Eval(arg_count)].into(),
+            instructions,
             instruction_idx: 0,
             stack_start: 0,
-            upvalues: Shared::default(), // TODO: Figure this out later
+            upvalues: Shared::default(),
             open_upvalues: OpenUpvalues::default(),
         });
+
+        // 3. Run VM to completion.
         self.run(call_frames)
     }
 
@@ -175,6 +180,7 @@ impl Vm {
         &mut self,
         call_frames: &'a mut Vec<CallFrame>,
         bytecode: &BytecodeFunction,
+        upvalues: Shared<[SharedMut<Upvalue>]>,
         kind: FrameKind,
         return_address: ReturnAddress,
         stack_start: usize,
@@ -188,7 +194,7 @@ impl Vm {
             instructions: bytecode.instructions().clone(),
             instruction_idx: 0,
             stack_start,
-            upvalues: Shared::default(), // TODO: Figure this out later
+            upvalues,
             open_upvalues: OpenUpvalues::default(),
         });
         call_frames.last_mut().expect("just pushed a call frame")
@@ -206,6 +212,7 @@ impl Vm {
         self.push_call_frame(
             &mut call_frames,
             &bytecode,
+            Shared::default(), // no upvalues
             FrameKind::Normal,
             ReturnAddress::Exit,
             0,
@@ -371,6 +378,7 @@ impl Vm {
                     call_frame = self.push_call_frame(
                         call_frames,
                         &bytecode,
+                        Shared::default(), // no upvalues
                         FrameKind::ModuleImport,
                         ReturnAddress::Discard,
                         stack_start,
@@ -419,6 +427,19 @@ impl Vm {
                 Ok(self.push_call_frame(
                     call_frames,
                     &bytecode_function,
+                    Shared::default(), // no upvalues
+                    FrameKind::Normal,
+                    ReturnAddress::Stack(func_idx),
+                    stack_start,
+                ))
+            }
+            Val::ClosureFunction(closure_function) => {
+                closure_function.bytecode.validate_arity(func_val, n)?;
+                let bytecode_function = closure_function.bytecode.clone();
+                Ok(self.push_call_frame(
+                    call_frames,
+                    &bytecode_function,
+                    closure_function.upvalues.clone(),
                     FrameKind::Normal,
                     ReturnAddress::Stack(func_idx),
                     stack_start,
