@@ -25,7 +25,7 @@ pub mod reader;
 /// Tokenize text into stream of Lisp tokens.
 mod tokenizer;
 /// Datastructures to manage closures.
-mod upvalue;
+pub mod upvalue;
 /// Defines the value type that can hold an object of any type.
 pub mod val;
 

@@ -3,26 +3,18 @@ use std::collections::HashMap;
 use crate::{
     Module, ModuleId,
     ast::{Ast, AstKind},
+    upvalue::UpvalueSource,
     val::{
         Symbol, Val,
         function::{BytecodeFunction, BytecodeFunctionBuilder, Instruction},
     },
 };
 
-/// Where a closure captures a value from in its immediately enclosing function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CaptureSource {
-    /// A local slot (parameter or let binding) in the immediately enclosing function.
-    Local(usize),
-    /// A capture slot in the immediately enclosing closure.
-    Capture(usize),
-}
-
 /// A variable captured from an enclosing lexical scope by a lambda.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Capture {
     pub name: Symbol,
-    pub source: CaptureSource,
+    pub source: UpvalueSource,
 }
 
 /// Captures identified for a lambda that closes over outer lexical bindings.
@@ -69,7 +61,7 @@ impl FunctionScope {
         }
     }
 
-    fn add_capture(&mut self, name: Symbol, source: CaptureSource) -> usize {
+    fn add_capture(&mut self, name: Symbol, source: UpvalueSource) -> usize {
         if let Some(idx) = self.captures.iter().position(|c| c.source == source) {
             return idx;
         }
@@ -102,12 +94,18 @@ impl FunctionScope {
     }
 
     fn into_bytecode(self, module: ModuleId, name: Option<Symbol>) -> BytecodeFunction {
+        let captures = self
+            .captures
+            .into_iter()
+            .map(|capture| capture.source)
+            .collect();
         BytecodeFunctionBuilder {
             module,
             name,
             parameters: self.parameters,
             locals_count: self.locals_count,
             instructions: self.instructions,
+            captures,
         }
         .build()
     }
@@ -295,10 +293,10 @@ impl<'a> Compiler<'a> {
         let parent_idx = scope_idx.checked_sub(1)?;
         let scope = &self.scopes[parent_idx];
         let source = if let Some(local_idx) = scope.find_local(ident) {
-            CaptureSource::Local(local_idx)
+            UpvalueSource::Local(local_idx)
         } else {
             let parent_capture_idx = self.resolve_capture(parent_idx, ident)?;
-            CaptureSource::Capture(parent_capture_idx)
+            UpvalueSource::Capture(parent_capture_idx)
         };
         Some(self.scopes[scope_idx].add_capture(ident.clone(), source))
     }
@@ -944,7 +942,7 @@ mod tests {
                     name: None,
                     captures: vec![Capture {
                         name: "x".into(),
-                        source: CaptureSource::Local(0),
+                        source: UpvalueSource::Local(0),
                     }],
                 }
             ]))
@@ -964,11 +962,11 @@ mod tests {
                     captures: vec![
                         Capture {
                             name: "z".into(),
-                            source: CaptureSource::Local(2),
+                            source: UpvalueSource::Local(2),
                         },
                         Capture {
                             name: "x".into(),
-                            source: CaptureSource::Local(0),
+                            source: UpvalueSource::Local(0),
                         },
                     ],
                 }
@@ -993,11 +991,11 @@ mod tests {
                     captures: vec![
                         Capture {
                             name: "a".into(),
-                            source: CaptureSource::Capture(0),
+                            source: UpvalueSource::Capture(0),
                         },
                         Capture {
                             name: "b".into(),
-                            source: CaptureSource::Local(0),
+                            source: UpvalueSource::Local(0),
                         },
                     ],
                 },
@@ -1005,7 +1003,7 @@ mod tests {
                     name: None,
                     captures: vec![Capture {
                         name: "a".into(),
-                        source: CaptureSource::Local(0),
+                        source: UpvalueSource::Local(0),
                     }],
                 },
             ]))
@@ -1029,11 +1027,11 @@ mod tests {
                         captures: vec![
                             Capture {
                                 name: "a".into(),
-                                source: CaptureSource::Capture(0),
+                                source: UpvalueSource::Capture(0),
                             },
                             Capture {
                                 name: "b".into(),
-                                source: CaptureSource::Local(0),
+                                source: UpvalueSource::Local(0),
                             },
                         ],
                     },
@@ -1041,7 +1039,7 @@ mod tests {
                         name: None,
                         captures: vec![Capture {
                             name: "a".into(),
-                            source: CaptureSource::Local(0),
+                            source: UpvalueSource::Local(0),
                         }],
                     },
                 ])),
@@ -1066,21 +1064,21 @@ mod tests {
                     name: None,
                     captures: vec![Capture {
                         name: "a".into(),
-                        source: CaptureSource::Capture(0),
+                        source: UpvalueSource::Capture(0),
                     }],
                 },
                 ClosureCaptures {
                     name: None,
                     captures: vec![Capture {
                         name: "a".into(),
-                        source: CaptureSource::Capture(0),
+                        source: UpvalueSource::Capture(0),
                     }],
                 },
                 ClosureCaptures {
                     name: None,
                     captures: vec![Capture {
                         name: "a".into(),
-                        source: CaptureSource::Local(0),
+                        source: UpvalueSource::Local(0),
                     }],
                 },
             ]))
@@ -1108,7 +1106,7 @@ mod tests {
                     name: None,
                     captures: vec![Capture {
                         name: "x".into(),
-                        source: CaptureSource::Local(0),
+                        source: UpvalueSource::Local(0),
                     }],
                 }
             ]))
@@ -1127,7 +1125,7 @@ mod tests {
                     name: None,
                     captures: vec![Capture {
                         name: "x".into(),
-                        source: CaptureSource::Local(1),
+                        source: UpvalueSource::Local(1),
                     }],
                 }
             ]))
@@ -1147,7 +1145,7 @@ mod tests {
                     name: None,
                     captures: vec![Capture {
                         name: "x".into(),
-                        source: CaptureSource::Local(0),
+                        source: UpvalueSource::Local(0),
                     }],
                 }
             ]))
@@ -1185,14 +1183,14 @@ mod tests {
                     name: Some("get-x".into()),
                     captures: vec![Capture {
                         name: "x".into(),
-                        source: CaptureSource::Local(0),
+                        source: UpvalueSource::Local(0),
                     }],
                 },
                 ClosureCaptures {
                     name: None,
                     captures: vec![Capture {
                         name: "y".into(),
-                        source: CaptureSource::Local(1),
+                        source: UpvalueSource::Local(1),
                     }],
                 },
             ]))
@@ -1221,7 +1219,7 @@ mod tests {
                         name: None,
                         captures: vec![Capture {
                             name: "x".into(),
-                            source: CaptureSource::Local(0),
+                            source: UpvalueSource::Local(0),
                         }],
                     }
                 ])),
@@ -1243,7 +1241,7 @@ mod tests {
                     name: None,
                     captures: vec![Capture {
                         name: "x".into(),
-                        source: CaptureSource::Local(0),
+                        source: UpvalueSource::Local(0),
                     }],
                 }
             ]))
@@ -1614,11 +1612,11 @@ mod tests {
                     captures: vec![
                         Capture {
                             name: "a".into(),
-                            source: CaptureSource::Local(0),
+                            source: UpvalueSource::Local(0),
                         },
                         Capture {
                             name: "b".into(),
-                            source: CaptureSource::Local(1),
+                            source: UpvalueSource::Local(1),
                         },
                     ],
                 }
@@ -1635,7 +1633,7 @@ mod tests {
                     name: None,
                     captures: vec![Capture {
                         name: "a".into(),
-                        source: CaptureSource::Local(1),
+                        source: UpvalueSource::Local(1),
                     }],
                 }
             ]))
@@ -1650,7 +1648,7 @@ mod tests {
                     name: None,
                     captures: vec![Capture {
                         name: "x".into(),
-                        source: CaptureSource::Local(0),
+                        source: UpvalueSource::Local(0),
                     }],
                 }
             ]))

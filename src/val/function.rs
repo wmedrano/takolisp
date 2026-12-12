@@ -1,5 +1,6 @@
 use crate::{
     ModuleId,
+    upvalue::UpvalueSource,
     val::{Shared, Symbol, Val, VmError},
 };
 
@@ -46,6 +47,7 @@ pub struct BytecodeFunction {
     parameters: Vec<Symbol>,
     locals_count: usize,
     instructions: Shared<[Instruction]>,
+    captures: Box<[UpvalueSource]>,
 }
 
 impl BytecodeFunction {
@@ -84,6 +86,7 @@ pub struct BytecodeFunctionBuilder {
     pub parameters: Vec<Symbol>,
     pub locals_count: usize,
     pub instructions: Vec<Instruction>,
+    pub captures: Box<[UpvalueSource]>,
 }
 
 impl Default for BytecodeFunctionBuilder {
@@ -94,6 +97,7 @@ impl Default for BytecodeFunctionBuilder {
             parameters: Vec::new(),
             locals_count: 0,
             instructions: Vec::new(),
+            captures: Box::default(),
         }
     }
 }
@@ -106,6 +110,7 @@ impl BytecodeFunctionBuilder {
             parameters: self.parameters,
             locals_count: self.locals_count,
             instructions: self.instructions.into(),
+            captures: self.captures,
         }
     }
 }
