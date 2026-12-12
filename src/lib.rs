@@ -1,13 +1,15 @@
 use std::collections::HashMap;
 
+use smallvec::SmallVec;
 use smol_str::SmolStr;
 
 use crate::{
     ast::Ast,
     compiler::{Compiler, CompilerError},
     module::LoadState,
+    upvalue::Upvalue,
     val::{
-        IoError, Shared, Val, VmError,
+        IoError, Shared, SharedMut, Val, VmError,
         function::{BytecodeFunction, Instruction},
     },
 };
@@ -23,6 +25,8 @@ pub mod module;
 pub mod reader;
 /// Tokenize text into stream of Lisp tokens.
 mod tokenizer;
+/// Datastructures to manage closures.
+mod upvalue;
 /// Defines the value type that can hold an object of any type.
 pub mod val;
 
@@ -87,6 +91,8 @@ struct CallFrame {
     instructions: Shared<[Instruction]>,
     instruction_idx: usize,
     stack_start: usize,
+    /// The open upvalues that reference values within the current stack frame. Sorted by index.
+    open_upvalues: SmallVec<[SharedMut<Upvalue>; 2]>,
 }
 
 impl Vm {
@@ -121,6 +127,7 @@ impl Vm {
             instructions: [Instruction::Eval(arg_count)].into(),
             instruction_idx: 0,
             stack_start: 0,
+            open_upvalues: SmallVec::new(),
         });
         self.run(&mut call_frames)
     }
@@ -182,6 +189,7 @@ impl Vm {
             instructions: bytecode.instructions().clone(),
             instruction_idx: 0,
             stack_start,
+            open_upvalues: SmallVec::new(),
         });
         call_frames.last_mut().expect("just pushed a call frame")
     }
