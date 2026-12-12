@@ -1,15 +1,14 @@
 use std::collections::HashMap;
 
-use smallvec::SmallVec;
 use smol_str::SmolStr;
 
 use crate::{
     ast::Ast,
     compiler::{Compiler, CompilerError},
     module::LoadState,
-    upvalue::{OpenUpvalues, Upvalue},
+    upvalue::OpenUpvalues,
     val::{
-        IoError, Shared, SharedMut, Val, VmError,
+        IoError, Shared, Val, VmError,
         function::{BytecodeFunction, Instruction},
     },
 };
@@ -128,7 +127,7 @@ impl Vm {
             stack_start: 0,
             open_upvalues: OpenUpvalues::default(),
         });
-        self.run(&mut call_frames)
+        self.run(call_frames)
     }
 
     pub fn eval_str(&mut self, source: &str) -> Result<Val, VmError> {
@@ -209,11 +208,11 @@ impl Vm {
             ReturnAddress::Exit,
             0,
         );
-        self.run(&mut call_frames)
+        self.run(call_frames)
     }
 
-    fn run(&mut self, call_frames: &mut Vec<CallFrame>) -> Result<Val, VmError> {
-        let res = self.run_loop(call_frames);
+    fn run(&mut self, mut call_frames: Vec<CallFrame>) -> Result<Val, VmError> {
+        let res = self.run_loop(&mut call_frames);
         for call_frame in call_frames.iter() {
             call_frame.open_upvalues.close(&self.stack);
         }
