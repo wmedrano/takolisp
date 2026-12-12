@@ -1,27 +1,37 @@
 use crate::{
     CallFrame, ModuleId,
     upvalue::{Upvalue, UpvalueSource},
-    val::{Shared, SharedMut, Symbol, Val, VmError},
+    val::{Shared, SharedMut, Symbol, Val, VmErrorKind},
 };
 
 pub struct NativeFunction {
-    func: fn(&[Val]) -> Result<Val, VmError>,
+    name: &'static str,
+    func: fn(&[Val]) -> Result<Val, VmErrorKind>,
     docstring: &'static str,
 }
 
 impl NativeFunction {
     pub const fn new(
-        func: fn(&[Val]) -> Result<Val, VmError>,
+        name: &'static str,
+        func: fn(&[Val]) -> Result<Val, VmErrorKind>,
         docstring: &'static str,
     ) -> NativeFunction {
-        NativeFunction { func, docstring }
+        NativeFunction {
+            name,
+            func,
+            docstring,
+        }
+    }
+
+    pub const fn name(&self) -> &'static str {
+        self.name
     }
 
     pub const fn docstring(&self) -> &'static str {
         self.docstring
     }
 
-    pub fn eval(&self, args: &[Val]) -> Result<Val, VmError> {
+    pub fn eval(&self, args: &[Val]) -> Result<Val, VmErrorKind> {
         (self.func)(args)
     }
 }
@@ -29,6 +39,7 @@ impl NativeFunction {
 impl std::fmt::Debug for NativeFunction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NativeFunction")
+            .field("name", &self.name)
             .field("docstring", &self.docstring)
             .finish_non_exhaustive()
     }
@@ -71,11 +82,11 @@ impl BytecodeFunction {
         &self.captures
     }
 
-    pub(crate) fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmError> {
+    pub(crate) fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmErrorKind> {
         if arg_count == self.parameters.len() {
             Ok(())
         } else {
-            Err(VmError::ArityMismatch {
+            Err(VmErrorKind::ArityMismatch {
                 func: func.clone(),
                 expected: self.parameters.len(),
                 actual: arg_count,
@@ -95,7 +106,7 @@ impl ClosureFunction {
         bytecode: Shared<BytecodeFunction>,
         call_frame: &mut CallFrame,
         stack_len: usize,
-    ) -> Result<ClosureFunction, VmError> {
+    ) -> Result<ClosureFunction, VmErrorKind> {
         let upvalues = bytecode
             .captures()
             .iter()
@@ -104,16 +115,16 @@ impl ClosureFunction {
                     let absolute_idx = idx
                         .checked_add(call_frame.stack_start)
                         .filter(|&i| i < stack_len)
-                        .ok_or(VmError::StackUnderflow)?;
+                        .ok_or(VmErrorKind::StackUnderflow)?;
                     Ok(call_frame.open_upvalues.open(absolute_idx))
                 }
                 UpvalueSource::Capture(idx) => call_frame
                     .upvalues
                     .get(*idx)
                     .cloned()
-                    .ok_or(VmError::StackUnderflow),
+                    .ok_or(VmErrorKind::StackUnderflow),
             })
-            .collect::<Result<Shared<[_]>, VmError>>()?;
+            .collect::<Result<Shared<[_]>, VmErrorKind>>()?;
         Ok(ClosureFunction { bytecode, upvalues })
     }
 }
@@ -185,11 +196,11 @@ mod tests {
 
     #[test]
     fn native_functions_compare_equal_only_by_identity() {
-        fn noop(_: &[Val]) -> Result<Val, VmError> {
+        fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
-        static FN_A: NativeFunction = NativeFunction::new(noop, "noop doc");
-        static FN_B: NativeFunction = NativeFunction::new(noop, "noop doc");
+        static FN_A: NativeFunction = NativeFunction::new("noop", noop, "noop doc");
+        static FN_B: NativeFunction = NativeFunction::new("noop", noop, "noop doc");
 
         assert_eq!(FN_A, FN_A);
         assert_ne!(FN_A, FN_B);
@@ -197,12 +208,13 @@ mod tests {
 
     #[test]
     fn native_function_stores_docstring() {
-        fn noop(_: &[Val]) -> Result<Val, VmError> {
+        fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static DOC: &str = "(noop)\nDoes nothing and returns nil.";
-        static FN: NativeFunction = NativeFunction::new(noop, DOC);
+        static FN: NativeFunction = NativeFunction::new("noop", noop, DOC);
 
+        assert_eq!(FN.name(), "noop");
         assert_eq!(FN.docstring(), DOC);
     }
 }

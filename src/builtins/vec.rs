@@ -1,67 +1,72 @@
 use crate::{
     builtins::{exact_args, expect_int},
-    val::{SharedMut, Val, VmError, function::NativeFunction},
+    val::{SharedMut, Val, VmErrorKind, function::NativeFunction},
 };
 
 pub static VEC_FN: NativeFunction = NativeFunction::new(
+    "vec",
     vec_fn,
     "(vec val ...)\nCreate a new vec containing the given arguments.",
 );
 pub static VEC_PUSH_FN: NativeFunction = NativeFunction::new(
+    "vec-push!",
     vec_push_fn,
     "(vec-push! vec val ...)\nAppend one or more values to a vec in place and return the vec.",
 );
 pub static VEC_POP_FN: NativeFunction = NativeFunction::new(
+    "vec-pop!",
     vec_pop_fn,
     "(vec-pop! vec)\nRemove and return the last element of a vec, or nil if it is empty.",
 );
 pub static VEC_SET_FN: NativeFunction = NativeFunction::new(
+    "vec-set!",
     vec_set_fn,
     "(vec-set! vec index val)\nReplace the element at the 0-based index of a vec in place and return the vec.",
 );
 pub static VEC_CLEAR_FN: NativeFunction = NativeFunction::new(
+    "vec-clear!",
     vec_clear_fn,
     "(vec-clear! vec)\nRemove all elements from a vec in place and return the vec.",
 );
 
-pub(crate) fn expect_vec(value: &Val) -> Result<&SharedMut<Vec<Val>>, VmError> {
+pub(crate) fn expect_vec(value: &Val) -> Result<&SharedMut<Vec<Val>>, VmErrorKind> {
     match value {
         Val::Vec(vec) => Ok(vec),
-        _ => Err(VmError::InvalidType {
+        _ => Err(VmErrorKind::InvalidType {
             expected: "vec",
             actual: value.clone(),
         }),
     }
 }
 
-pub(crate) fn checked_index(index: i64, len: usize) -> Result<usize, VmError> {
+pub(crate) fn checked_index(index: i64, len: usize) -> Result<usize, VmErrorKind> {
     usize::try_from(index)
         .ok()
         .filter(|&i| i < len)
-        .ok_or(VmError::IndexOutOfBounds { index, len })
+        .ok_or(VmErrorKind::IndexOutOfBounds { index, len })
 }
 
-fn vec_fn(args: &[Val]) -> Result<Val, VmError> {
+fn vec_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Vec(args.to_vec().into()))
 }
 
-fn vec_push_fn(args: &[Val]) -> Result<Val, VmError> {
-    let (vec_val, items) = args.split_first().ok_or(VmError::MissingArgument)?;
+fn vec_push_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+    let (vec_val, items) = args.split_first().ok_or(VmErrorKind::MissingArgument)?;
     if items.is_empty() {
-        return Err(VmError::MissingArgument);
+        return Err(VmErrorKind::MissingArgument);
     }
     let vec = expect_vec(vec_val)?;
     vec.try_borrow_mut()?.extend(items.iter().cloned());
     Ok(vec_val.clone())
 }
 
-fn vec_pop_fn(args: &[Val]) -> Result<Val, VmError> {
+fn vec_pop_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
     let vec = expect_vec(vec_val)?;
     Ok(vec.try_borrow_mut()?.pop().unwrap_or(Val::Nil))
 }
 
-fn vec_set_fn(args: &[Val]) -> Result<Val, VmError> {
+fn vec_set_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val, index_val, value] = exact_args::<3>(args)?;
     let vec = expect_vec(vec_val)?;
     let index = expect_int(index_val)?;
@@ -72,7 +77,7 @@ fn vec_set_fn(args: &[Val]) -> Result<Val, VmError> {
     Ok(vec_val.clone())
 }
 
-fn vec_clear_fn(args: &[Val]) -> Result<Val, VmError> {
+fn vec_clear_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
     let vec = expect_vec(vec_val)?;
     vec.try_borrow_mut()?.clear();
@@ -129,16 +134,16 @@ mod tests {
     fn vec_mutators_with_invalid_args_or_bounds_return_errors() {
         let mut vm = Vm::new();
         assert_eq!(
-            vm.eval_str("(vec-push! (vec 1))"),
-            Err(VmError::MissingArgument)
+            vm.eval_str("(vec-push! (vec 1))").unwrap_err().kind(),
+            &VmErrorKind::MissingArgument
         );
         assert_eq!(
-            vm.eval_str("(vec-set! (vec 1) 1 99)"),
-            Err(VmError::IndexOutOfBounds { index: 1, len: 1 })
+            vm.eval_str("(vec-set! (vec 1) 1 99)").unwrap_err().kind(),
+            &VmErrorKind::IndexOutOfBounds { index: 1, len: 1 }
         );
         assert_eq!(
-            vm.eval_str("(vec-set! (vec 1) -1 99)"),
-            Err(VmError::IndexOutOfBounds { index: -1, len: 1 })
+            vm.eval_str("(vec-set! (vec 1) -1 99)").unwrap_err().kind(),
+            &VmErrorKind::IndexOutOfBounds { index: -1, len: 1 }
         );
     }
 
@@ -153,23 +158,31 @@ mod tests {
             vm.eval(
                 Val::NativeFunction(&VEC_PUSH_FN),
                 [val.clone(), Val::Int(2)]
-            ),
-            Err(VmError::BorrowConflict)
+            )
+            .unwrap_err()
+            .kind(),
+            &VmErrorKind::BorrowConflict
         );
         assert_eq!(
             vm.eval(
                 Val::NativeFunction(&VEC_SET_FN),
                 [val.clone(), Val::Int(0), Val::Int(9)]
-            ),
-            Err(VmError::BorrowConflict)
+            )
+            .unwrap_err()
+            .kind(),
+            &VmErrorKind::BorrowConflict
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&VEC_POP_FN), [val.clone()]),
-            Err(VmError::BorrowConflict)
+            vm.eval(Val::NativeFunction(&VEC_POP_FN), [val.clone()])
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::BorrowConflict
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&VEC_CLEAR_FN), [val]),
-            Err(VmError::BorrowConflict)
+            vm.eval(Val::NativeFunction(&VEC_CLEAR_FN), [val])
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::BorrowConflict
         );
     }
 }

@@ -1,38 +1,42 @@
 use crate::{
     builtins::{exact_args, expect_int, expect_str},
-    val::{Val, VmError, function::NativeFunction},
+    val::{Val, VmErrorKind, function::NativeFunction},
 };
 
 pub static STR_SLICE_FN: NativeFunction = NativeFunction::new(
+    "str-slice",
     str_slice_fn,
     "(str-slice s start [end])\nReturn the substring of s from character index start to end (defaulting to the end of s).",
 );
 pub static STR_SPLIT_FN: NativeFunction = NativeFunction::new(
+    "str-split",
     str_split_fn,
     "(str-split s sep)\nSplit s by sep into a list of strings (an empty sep splits into individual characters).",
 );
 pub static STR_CONTAINS_FN: NativeFunction = NativeFunction::new(
+    "str-contains?",
     str_contains_fn,
     "(str-contains? s substr)\nReturn #true if s contains substr.",
 );
 pub static STR_TRIM_FN: NativeFunction = NativeFunction::new(
+    "str-trim",
     str_trim_fn,
     "(str-trim s)\nReturn s with leading and trailing whitespace removed.",
 );
 
-fn checked_slice_bound(index: i64, len: usize) -> Result<usize, VmError> {
+fn checked_slice_bound(index: i64, len: usize) -> Result<usize, VmErrorKind> {
     usize::try_from(index)
         .ok()
         .filter(|&i| i <= len)
-        .ok_or(VmError::IndexOutOfBounds { index, len })
+        .ok_or(VmErrorKind::IndexOutOfBounds { index, len })
 }
 
-fn str_slice_fn(args: &[Val]) -> Result<Val, VmError> {
+fn str_slice_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let (s_val, start_val, end_val) = match args {
-        [] | [_] => return Err(VmError::MissingArgument),
+        [] | [_] => return Err(VmErrorKind::MissingArgument),
         [s, start] => (s, start, None),
         [s, start, end] => (s, start, Some(end)),
-        _ => return Err(VmError::TooManyArguments),
+        _ => return Err(VmErrorKind::TooManyArguments),
     };
 
     let s = expect_str(s_val)?;
@@ -47,7 +51,7 @@ fn str_slice_fn(args: &[Val]) -> Result<Val, VmError> {
     };
 
     if start_idx > end_idx {
-        return Err(VmError::InvalidValue {
+        return Err(VmErrorKind::InvalidValue {
             expected: "start <= end",
             actual: Val::Int(start),
         });
@@ -58,7 +62,7 @@ fn str_slice_fn(args: &[Val]) -> Result<Val, VmError> {
     Ok(Val::String(s[start_byte..end_byte].into()))
 }
 
-fn str_split_fn(args: &[Val]) -> Result<Val, VmError> {
+fn str_split_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [s_val, sep_val] = exact_args::<2>(args)?;
     let s = expect_str(s_val)?;
     let sep = expect_str(sep_val)?;
@@ -73,14 +77,14 @@ fn str_split_fn(args: &[Val]) -> Result<Val, VmError> {
     Ok(Val::list(parts))
 }
 
-fn str_contains_fn(args: &[Val]) -> Result<Val, VmError> {
+fn str_contains_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [haystack_val, needle_val] = exact_args::<2>(args)?;
     let haystack = expect_str(haystack_val)?;
     let needle = expect_str(needle_val)?;
     Ok(Val::Bool(haystack.contains(needle)))
 }
 
-fn str_trim_fn(args: &[Val]) -> Result<Val, VmError> {
+fn str_trim_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [s_val] = exact_args::<1>(args)?;
     let s = expect_str(s_val)?;
     Ok(Val::String(s.trim().into()))
@@ -111,27 +115,33 @@ mod tests {
             Ok(Val::String("éllo 🐙".into()))
         );
         assert_eq!(
-            vm.eval_str(r#"(str-slice "hello" -1)"#),
-            Err(VmError::IndexOutOfBounds { index: -1, len: 5 })
+            vm.eval_str(r#"(str-slice "hello" -1)"#).unwrap_err().kind(),
+            &VmErrorKind::IndexOutOfBounds { index: -1, len: 5 }
         );
         assert_eq!(
-            vm.eval_str(r#"(str-slice "hello" 0 6)"#),
-            Err(VmError::IndexOutOfBounds { index: 6, len: 5 })
+            vm.eval_str(r#"(str-slice "hello" 0 6)"#)
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::IndexOutOfBounds { index: 6, len: 5 }
         );
         assert_eq!(
-            vm.eval_str(r#"(str-slice "hello" 4 2)"#),
-            Err(VmError::InvalidValue {
+            vm.eval_str(r#"(str-slice "hello" 4 2)"#)
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::InvalidValue {
                 expected: "start <= end",
                 actual: Val::Int(4),
-            })
+            }
         );
         assert_eq!(
-            vm.eval_str(r#"(str-slice "hello")"#),
-            Err(VmError::MissingArgument)
+            vm.eval_str(r#"(str-slice "hello")"#).unwrap_err().kind(),
+            &VmErrorKind::MissingArgument
         );
         assert_eq!(
-            vm.eval_str(r#"(str-slice "hello" 0 1 2)"#),
-            Err(VmError::TooManyArguments)
+            vm.eval_str(r#"(str-slice "hello" 0 1 2)"#)
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::TooManyArguments
         );
     }
 
@@ -175,11 +185,11 @@ mod tests {
             Ok(Val::String("hello".into()))
         );
         assert_eq!(
-            vm.eval_str("(str-trim 42)"),
-            Err(VmError::InvalidType {
+            vm.eval_str("(str-trim 42)").unwrap_err().kind(),
+            &VmErrorKind::InvalidType {
                 expected: "string",
                 actual: Val::Int(42),
-            })
+            }
         );
     }
 }

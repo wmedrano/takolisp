@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
-use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use smol_str::SmolStr;
 
+mod error;
 pub mod function;
 pub mod shared;
 
+pub use error::{IoError, VmError, VmErrorKind};
 #[cfg(test)]
 use function::BytecodeFunctionBuilder;
 use function::{BytecodeFunction, NativeFunction};
@@ -141,7 +142,13 @@ impl Val {
                 }
                 f.write_str(")")
             }
-            Val::NativeFunction(_) => f.write_str("#<native-fn>"),
+            Val::NativeFunction(func) => {
+                if func.name().is_empty() {
+                    f.write_str("#<native-fn>")
+                } else {
+                    write!(f, "#<native-fn {}>", func.name())
+                }
+            }
             Val::BytecodeFunction(func) => match func.name() {
                 Some(name) => write!(f, "#<fn {name}>"),
                 None => f.write_str("#<fn>"),
@@ -159,182 +166,6 @@ impl std::fmt::Display for Val {
         let max_depth = 10;
         self.display(f, max_depth)
     }
-}
-
-#[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum IoError {
-    ReadFile {
-        path: std::path::PathBuf,
-        kind: std::io::ErrorKind,
-    },
-    WriteStdout(std::io::ErrorKind),
-}
-
-impl From<IoError> for VmError {
-    fn from(err: IoError) -> Self {
-        VmError::IoError(err)
-    }
-}
-
-impl From<BorrowError> for VmError {
-    fn from(_: BorrowError) -> Self {
-        VmError::BorrowConflict
-    }
-}
-
-impl From<BorrowMutError> for VmError {
-    fn from(_: BorrowMutError) -> Self {
-        VmError::BorrowConflict
-    }
-}
-
-#[non_exhaustive]
-#[derive(Debug, PartialEq)]
-pub enum VmError {
-    StackUnderflow,
-    StackOverflow,
-    NotCallable(Val),
-    MissingArgument,
-    TooManyArguments,
-    ArityMismatch {
-        func: Val,
-        expected: usize,
-        actual: usize,
-    },
-    IntegerOverflow,
-    DivisionByZero,
-    IndexOutOfBounds {
-        index: i64,
-        len: usize,
-    },
-    InvalidValue {
-        expected: &'static str,
-        actual: Val,
-    },
-    BorrowConflict,
-    InvalidType {
-        expected: &'static str,
-        actual: Val,
-    },
-    ModuleNotFound(crate::ModuleId),
-    ImportNotFound {
-        module: crate::ModuleId,
-        alias: Symbol,
-    },
-    ImportNotAtTopLevel,
-    ImportAliasConflict {
-        alias: Symbol,
-        existing: crate::ModuleId,
-        new: crate::ModuleId,
-    },
-    SymbolNotFound {
-        module: crate::ModuleId,
-        name: Symbol,
-    },
-    ParseError {
-        source: SmolStr,
-        error: crate::ast::AstBuilderError,
-    },
-    IoError(IoError),
-    CircularImport(std::path::PathBuf),
-    ModuleLoadError {
-        path: std::path::PathBuf,
-        error: Box<VmError>,
-    },
-    NotImplemented(&'static str),
-}
-
-impl std::fmt::Display for IoError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            IoError::ReadFile { path, kind } => {
-                write!(f, "could not read {}: {kind}", path.display())
-            }
-            IoError::WriteStdout(kind) => write!(f, "could not write to stdout: {kind}"),
-        }
-    }
-}
-
-impl std::fmt::Display for VmError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            VmError::StackUnderflow => f.write_str("stack underflow"),
-            VmError::StackOverflow => f.write_str("stack overflow"),
-            VmError::NotCallable(val) => write!(f, "value is not callable: {val}"),
-            VmError::MissingArgument => f.write_str("missing argument"),
-            VmError::TooManyArguments => f.write_str("too many arguments"),
-            VmError::ArityMismatch {
-                func,
-                expected,
-                actual,
-            } => {
-                let noun = if *expected == 1 {
-                    "argument"
-                } else {
-                    "arguments"
-                };
-                write!(f, "{func}: expected {expected} {noun}, got {actual}")
-            }
-            VmError::IntegerOverflow => f.write_str("integer overflow"),
-            VmError::DivisionByZero => f.write_str("division by zero"),
-            VmError::IndexOutOfBounds { index, len } => {
-                write!(f, "index {index} out of bounds for length {len}")
-            }
-            VmError::InvalidValue { expected, actual } => {
-                write!(f, "invalid value: expected {expected}, got {actual}")
-            }
-            VmError::BorrowConflict => f.write_str("value is already borrowed"),
-            VmError::InvalidType { expected, actual } => {
-                write!(f, "invalid type: expected {expected}, got {actual}")
-            }
-            VmError::ModuleNotFound(id) => write!(f, "module not found: {id}"),
-            VmError::ImportNotFound { module, alias } => {
-                write!(f, "no import named `{alias}` in module {module}")
-            }
-            VmError::ImportNotAtTopLevel => f.write_str("import is only allowed at top level"),
-            VmError::ImportAliasConflict {
-                alias,
-                existing,
-                new,
-            } => write!(
-                f,
-                "import alias `{alias}` is already bound to {existing}, cannot rebind to {new}"
-            ),
-            VmError::SymbolNotFound { module, name } => {
-                write!(f, "symbol `{name}` not found in module {module}")
-            }
-            VmError::ParseError { source, error } => {
-                let title = format!("parse error: {}", error.kind());
-                format_source_span(f, source, error.span(), &title)
-            }
-            VmError::IoError(err) => write!(f, "{err}"),
-            VmError::CircularImport(path) => {
-                write!(f, "circular import of {}", path.display())
-            }
-            VmError::ModuleLoadError { path, error } => {
-                write!(f, "failed to load {}: {error}", path.display())
-            }
-            VmError::NotImplemented(what) => write!(f, "not implemented: {what}"),
-        }
-    }
-}
-
-impl std::error::Error for VmError {}
-
-fn format_source_span(
-    f: &mut std::fmt::Formatter<'_>,
-    source: &str,
-    span: crate::tokenizer::Span,
-    title: &str,
-) -> std::fmt::Result {
-    let start = source.floor_char_boundary(span.start.min(source.len()));
-    let end = source.ceil_char_boundary(span.end.clamp(start, source.len()));
-    let report = &[Level::ERROR
-        .no_name()
-        .primary_title(title)
-        .element(Snippet::source(source).annotation(AnnotationKind::Primary.span(start..end)))];
-    f.write_str(&Renderer::plain().render(report))
 }
 
 #[cfg(test)]
@@ -372,11 +203,19 @@ mod tests {
 
     #[test]
     fn functions_display_with_tag_and_optional_name() {
-        fn noop(_: &[Val]) -> Result<Val, VmError> {
+        fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
-        static NATIVE: NativeFunction = NativeFunction::new(noop, "");
-        assert_eq!(Val::NativeFunction(&NATIVE).to_string(), "#<native-fn>");
+        static UNNAMED_NATIVE: NativeFunction = NativeFunction::new("", noop, "");
+        assert_eq!(
+            Val::NativeFunction(&UNNAMED_NATIVE).to_string(),
+            "#<native-fn>"
+        );
+        static NAMED_NATIVE: NativeFunction = NativeFunction::new("noop", noop, "");
+        assert_eq!(
+            Val::NativeFunction(&NAMED_NATIVE).to_string(),
+            "#<native-fn noop>"
+        );
 
         let named_fn = BytecodeFunctionBuilder {
             module: crate::ModuleId::internal("test"),
@@ -539,135 +378,5 @@ mod tests {
             unreachable!();
         };
         assert!(Shared::ptr_eq(fa, fb));
-    }
-}
-
-#[cfg(test)]
-mod error_display_tests {
-    use super::*;
-
-    #[test]
-    fn arity_mismatch_is_readable() {
-        let anon_fn = Val::BytecodeFunction(
-            BytecodeFunctionBuilder {
-                module: crate::ModuleId::internal("test"),
-                ..Default::default()
-            }
-            .build()
-            .into(),
-        );
-        let named_fn = Val::BytecodeFunction(
-            BytecodeFunctionBuilder {
-                module: crate::ModuleId::internal("test"),
-                name: Some("add".into()),
-                parameters: vec!["a".into(), "b".into()],
-                ..Default::default()
-            }
-            .build()
-            .into(),
-        );
-
-        assert_eq!(
-            VmError::ArityMismatch {
-                func: anon_fn.clone(),
-                expected: 0,
-                actual: 1,
-            }
-            .to_string(),
-            "#<fn>: expected 0 arguments, got 1"
-        );
-        assert_eq!(
-            VmError::ArityMismatch {
-                func: anon_fn,
-                expected: 1,
-                actual: 0,
-            }
-            .to_string(),
-            "#<fn>: expected 1 argument, got 0"
-        );
-        assert_eq!(
-            VmError::ArityMismatch {
-                func: named_fn,
-                expected: 2,
-                actual: 3,
-            }
-            .to_string(),
-            "#<fn add>: expected 2 arguments, got 3"
-        );
-    }
-
-    #[test]
-    fn module_load_error_is_readable() {
-        let err = VmError::ModuleLoadError {
-            path: "lib/nope.tl".into(),
-            error: Box::new(VmError::IoError(IoError::ReadFile {
-                path: "lib/nope.tl".into(),
-                kind: std::io::ErrorKind::NotFound,
-            })),
-        };
-        assert_eq!(
-            err.to_string(),
-            "failed to load lib/nope.tl: could not read lib/nope.tl: entity not found"
-        );
-    }
-
-    #[test]
-    fn parse_error_displays_source_line_and_caret() {
-        let mut vm = crate::Vm::new();
-
-        let err = vm.eval_str("(define m.x 1)").unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "parse error: invalid define target\n  |\n1 | (define m.x 1)\n  |         ^^^"
-        );
-
-        let err = vm.eval_str("(define x 1)\n(define m.y 2)\n").unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "parse error: invalid define target\n  |\n2 | (define m.y 2)\n  |         ^^^"
-        );
-
-        let err = vm.eval_str("(if\n #true)").unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "parse error: expected 2 or 3 arguments but got 1\n  |\n1 | / (if\n2 | |  #true)\n  | |_______^"
-        );
-
-        let err = vm
-            .eval_str("(define x 1)\r\n(define m.y 2)\r\n")
-            .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "parse error: invalid define target\n  |\n2 | (define m.y 2)\n  |         ^^^"
-        );
-    }
-
-    #[test]
-    fn builtin_errors_display_readably() {
-        assert_eq!(VmError::DivisionByZero.to_string(), "division by zero");
-        assert_eq!(
-            VmError::IndexOutOfBounds { index: 5, len: 3 }.to_string(),
-            "index 5 out of bounds for length 3"
-        );
-        assert_eq!(
-            VmError::InvalidValue {
-                expected: "integer string",
-                actual: Val::String("abc".into()),
-            }
-            .to_string(),
-            r#"invalid value: expected integer string, got "abc""#
-        );
-        assert_eq!(
-            VmError::BorrowConflict.to_string(),
-            "value is already borrowed"
-        );
-        assert_eq!(
-            VmError::IoError(IoError::WriteStdout(std::io::ErrorKind::BrokenPipe)).to_string(),
-            "could not write to stdout: broken pipe"
-        );
-        assert_eq!(
-            VmError::NotImplemented("closures").to_string(),
-            "not implemented: closures"
-        );
     }
 }

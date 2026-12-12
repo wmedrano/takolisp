@@ -1,37 +1,43 @@
 use crate::{
     builtins::exact_args,
-    val::{Pair, SharedMut, Val, VmError, function::NativeFunction},
+    val::{Pair, SharedMut, Val, VmErrorKind, function::NativeFunction},
 };
 
 pub static CONS_FN: NativeFunction = NativeFunction::new(
+    "cons",
     cons_fn,
     "(cons car cdr)\nCreate a new pair with the given car and cdr.",
 );
 pub static CAR_FN: NativeFunction = NativeFunction::new(
+    "car",
     car_fn,
     "(car pair)\nReturn the car (first element) of a pair.",
 );
 pub static CDR_FN: NativeFunction = NativeFunction::new(
+    "cdr",
     cdr_fn,
     "(cdr pair)\nReturn the cdr (second element) of a pair.",
 );
 pub static SET_CAR_FN: NativeFunction = NativeFunction::new(
+    "set-car!",
     set_car_fn,
     "(set-car! pair val)\nReplace the car of a pair in place and return the pair.",
 );
 pub static SET_CDR_FN: NativeFunction = NativeFunction::new(
+    "set-cdr!",
     set_cdr_fn,
     "(set-cdr! pair val)\nReplace the cdr of a pair in place and return the pair.",
 );
 pub static LIST_FN: NativeFunction = NativeFunction::new(
+    "list",
     list_fn,
     "(list val ...)\nCreate a new proper list containing the given arguments.",
 );
 
-pub(crate) fn expect_pair(value: &Val) -> Result<&SharedMut<Pair>, VmError> {
+pub(crate) fn expect_pair(value: &Val) -> Result<&SharedMut<Pair>, VmErrorKind> {
     match value {
         Val::Pair(pair) => Ok(pair),
-        _ => Err(VmError::InvalidType {
+        _ => Err(VmErrorKind::InvalidType {
             expected: "pair",
             actual: value.clone(),
         }),
@@ -40,7 +46,7 @@ pub(crate) fn expect_pair(value: &Val) -> Result<&SharedMut<Pair>, VmError> {
 
 /// Returns `true` if `val` is a proper finite list (`Val::Nil` or a finite
 /// `Val::Pair` chain ending in `Val::Nil`).
-pub(crate) fn is_proper_list(val: &Val) -> Result<bool, VmError> {
+pub(crate) fn is_proper_list(val: &Val) -> Result<bool, VmErrorKind> {
     let mut slow = val.clone();
     let mut fast = val.clone();
     loop {
@@ -64,38 +70,38 @@ pub(crate) fn is_proper_list(val: &Val) -> Result<bool, VmError> {
     }
 }
 
-fn cons_fn(args: &[Val]) -> Result<Val, VmError> {
+fn cons_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [car, cdr] = exact_args::<2>(args)?;
     Ok(Val::pair(car.clone(), cdr.clone()))
 }
 
-fn car_fn(args: &[Val]) -> Result<Val, VmError> {
+fn car_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val] = exact_args::<1>(args)?;
     let pair = expect_pair(pair_val)?;
     Ok(pair.try_borrow()?.car.clone())
 }
 
-fn cdr_fn(args: &[Val]) -> Result<Val, VmError> {
+fn cdr_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val] = exact_args::<1>(args)?;
     let pair = expect_pair(pair_val)?;
     Ok(pair.try_borrow()?.cdr.clone())
 }
 
-fn set_car_fn(args: &[Val]) -> Result<Val, VmError> {
+fn set_car_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val, value] = exact_args::<2>(args)?;
     let pair = expect_pair(pair_val)?;
     pair.try_borrow_mut()?.car = value.clone();
     Ok(pair_val.clone())
 }
 
-fn set_cdr_fn(args: &[Val]) -> Result<Val, VmError> {
+fn set_cdr_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val, value] = exact_args::<2>(args)?;
     let pair = expect_pair(pair_val)?;
     pair.try_borrow_mut()?.cdr = value.clone();
     Ok(pair_val.clone())
 }
 
-fn list_fn(args: &[Val]) -> Result<Val, VmError> {
+fn list_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::list(args.iter().cloned()))
 }
 
@@ -139,26 +145,32 @@ mod tests {
     fn pair_accessors_on_non_pairs_return_type_error() {
         let mut vm = Vm::new();
         assert_eq!(
-            vm.eval_str("(car (list))"),
-            Err(VmError::InvalidType {
+            vm.eval_str("(car (list))").unwrap_err().kind(),
+            &VmErrorKind::InvalidType {
                 expected: "pair",
                 actual: Val::Nil,
-            })
+            }
         );
         assert_eq!(
-            vm.eval_str("(cdr (vec 1 2))"),
-            Err(VmError::InvalidType {
+            vm.eval_str("(cdr (vec 1 2))").unwrap_err().kind(),
+            &VmErrorKind::InvalidType {
                 expected: "pair",
                 actual: Val::Vec(vec![Val::Int(1), Val::Int(2)].into()),
-            })
+            }
         );
     }
 
     #[test]
     fn cons_with_wrong_arity_returns_argument_error() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(cons 1)"), Err(VmError::MissingArgument));
-        assert_eq!(vm.eval_str("(cons 1 2 3)"), Err(VmError::TooManyArguments));
+        assert_eq!(
+            vm.eval_str("(cons 1)").unwrap_err().kind(),
+            &VmErrorKind::MissingArgument
+        );
+        assert_eq!(
+            vm.eval_str("(cons 1 2 3)").unwrap_err().kind(),
+            &VmErrorKind::TooManyArguments
+        );
     }
 
     #[test]
@@ -184,18 +196,18 @@ mod tests {
     fn pair_mutators_on_non_pairs_return_type_error() {
         let mut vm = Vm::new();
         assert_eq!(
-            vm.eval_str("(set-car! (list) 1)"),
-            Err(VmError::InvalidType {
+            vm.eval_str("(set-car! (list) 1)").unwrap_err().kind(),
+            &VmErrorKind::InvalidType {
                 expected: "pair",
                 actual: Val::Nil,
-            })
+            }
         );
         assert_eq!(
-            vm.eval_str("(set-cdr! 42 1)"),
-            Err(VmError::InvalidType {
+            vm.eval_str("(set-cdr! 42 1)").unwrap_err().kind(),
+            &VmErrorKind::InvalidType {
                 expected: "pair",
                 actual: Val::Int(42),
-            })
+            }
         );
     }
 
@@ -207,24 +219,34 @@ mod tests {
         let _guard = pair.borrow_mut();
 
         assert_eq!(
-            vm.eval(Val::NativeFunction(&CAR_FN), [val.clone()]),
-            Err(VmError::BorrowConflict)
+            vm.eval(Val::NativeFunction(&CAR_FN), [val.clone()])
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::BorrowConflict
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&CDR_FN), [val.clone()]),
-            Err(VmError::BorrowConflict)
+            vm.eval(Val::NativeFunction(&CDR_FN), [val.clone()])
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::BorrowConflict
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&SET_CAR_FN), [val.clone(), Val::Int(9)]),
-            Err(VmError::BorrowConflict)
+            vm.eval(Val::NativeFunction(&SET_CAR_FN), [val.clone(), Val::Int(9)])
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::BorrowConflict
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&SET_CDR_FN), [val.clone(), Val::Int(9)]),
-            Err(VmError::BorrowConflict)
+            vm.eval(Val::NativeFunction(&SET_CDR_FN), [val.clone(), Val::Int(9)])
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::BorrowConflict
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&IS_LIST_FN), [val]),
-            Err(VmError::BorrowConflict)
+            vm.eval(Val::NativeFunction(&IS_LIST_FN), [val])
+                .unwrap_err()
+                .kind(),
+            &VmErrorKind::BorrowConflict
         );
     }
 }
