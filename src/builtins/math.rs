@@ -390,6 +390,7 @@ fn eq_fn(args: &[Val]) -> Result<Val, VmError> {
         (Val::Vec(a), Val::Vec(b)) => SharedMut::ptr_eq(a, b),
         (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
         (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => Shared::ptr_eq(a, b),
+        (Val::ClosureFunction(a), Val::ClosureFunction(b)) => Shared::ptr_eq(a, b),
         _ => false,
     };
     Ok(Val::Bool(same))
@@ -544,6 +545,38 @@ mod tests {
         );
         assert_eq!(vm.eval_str("(eq? 1)"), Err(VmError::MissingArgument));
         assert_eq!(vm.eval_str("(eq? 1 2 3)"), Err(VmError::TooManyArguments));
+    }
+
+    #[test]
+    fn closures_compare_equal_only_by_identity() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define (make x) (lambda () x))
+                (define f (make 1))
+                (define g (make 1))
+                (list (eq? f f) (eq? f g) (= f f) (= f g))
+                "
+            ),
+            Ok(Val::list([
+                Val::Bool(true),
+                Val::Bool(false),
+                Val::Bool(true),
+                Val::Bool(false),
+            ]))
+        );
+        assert_eq!(
+            vm.eval_str(
+                "
+                (let ((v (vec)))
+                  (define self-ref (lambda () v))
+                  (vec-push! v self-ref)
+                  (list (= self-ref self-ref) (eq? self-ref self-ref)))
+                "
+            ),
+            Ok(Val::list([Val::Bool(true), Val::Bool(true)]))
+        );
     }
 
     #[test]

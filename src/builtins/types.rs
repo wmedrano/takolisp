@@ -104,7 +104,7 @@ fn is_fn_fn(args: &[Val]) -> Result<Val, VmError> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(
         val,
-        Val::NativeFunction(_) | Val::BytecodeFunction(_)
+        Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_)
     )))
 }
 
@@ -120,7 +120,7 @@ fn type_of_fn(args: &[Val]) -> Result<Val, VmError> {
         Val::Symbol(_) => "symbol",
         Val::Pair(_) => "pair",
         Val::Vec(_) => "vec",
-        Val::NativeFunction(_) | Val::BytecodeFunction(_) => "fn",
+        Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_) => "fn",
     };
     Ok(Val::Symbol(Symbol::from(name)))
 }
@@ -212,6 +212,10 @@ mod tests {
         assert_eq!(vm.eval_str("(vec? 1)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(fn? +)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(fn? (lambda (x) x))"), Ok(Val::Bool(true)));
+        assert_eq!(
+            vm.eval_str("(fn? ((lambda (x) (lambda () x)) 1))"),
+            Ok(Val::Bool(true))
+        );
         assert_eq!(vm.eval_str("(fn? 1)"), Ok(Val::Bool(false)));
 
         assert_eq!(
@@ -254,6 +258,10 @@ mod tests {
         assert_eq!(vm.eval_str("(type-of +)"), Ok(Val::Symbol("fn".into())));
         assert_eq!(
             vm.eval_str("(type-of (lambda () 1))"),
+            Ok(Val::Symbol("fn".into()))
+        );
+        assert_eq!(
+            vm.eval_str("(type-of ((lambda (x) (lambda () x)) 1))"),
             Ok(Val::Symbol("fn".into()))
         );
         assert_eq!(

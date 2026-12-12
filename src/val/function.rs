@@ -1,6 +1,7 @@
 use crate::{
-    ModuleId,
-    val::{Shared, Symbol, Val, VmError},
+    CallFrame, ModuleId,
+    upvalue::{Upvalue, UpvalueSource},
+    val::{Shared, SharedMut, Symbol, Val, VmError},
 };
 
 pub struct NativeFunction {
@@ -46,6 +47,7 @@ pub struct BytecodeFunction {
     parameters: Vec<Symbol>,
     locals_count: usize,
     instructions: Shared<[Instruction]>,
+    captures: Box<[UpvalueSource]>,
 }
 
 impl BytecodeFunction {
@@ -65,6 +67,10 @@ impl BytecodeFunction {
         self.locals_count
     }
 
+    pub fn captures(&self) -> &[UpvalueSource] {
+        &self.captures
+    }
+
     pub(crate) fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmError> {
         if arg_count == self.parameters.len() {
             Ok(())
@@ -78,12 +84,53 @@ impl BytecodeFunction {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct ClosureFunction {
+    pub(crate) bytecode: Shared<BytecodeFunction>,
+    pub(crate) upvalues: Shared<[SharedMut<Upvalue>]>,
+}
+
+impl ClosureFunction {
+    pub(crate) fn new(
+        bytecode: Shared<BytecodeFunction>,
+        call_frame: &mut CallFrame,
+        stack_len: usize,
+    ) -> Result<ClosureFunction, VmError> {
+        let upvalues = bytecode
+            .captures()
+            .iter()
+            .map(|source| match source {
+                UpvalueSource::Local(idx) => {
+                    let absolute_idx = idx
+                        .checked_add(call_frame.stack_start)
+                        .filter(|&i| i < stack_len)
+                        .ok_or(VmError::StackUnderflow)?;
+                    Ok(call_frame.open_upvalues.open(absolute_idx))
+                }
+                UpvalueSource::Capture(idx) => call_frame
+                    .upvalues
+                    .get(*idx)
+                    .cloned()
+                    .ok_or(VmError::StackUnderflow),
+            })
+            .collect::<Result<Shared<[_]>, VmError>>()?;
+        Ok(ClosureFunction { bytecode, upvalues })
+    }
+}
+
+impl PartialEq for ClosureFunction {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 pub struct BytecodeFunctionBuilder {
     pub module: ModuleId,
     pub name: Option<Symbol>,
     pub parameters: Vec<Symbol>,
     pub locals_count: usize,
     pub instructions: Vec<Instruction>,
+    pub captures: Box<[UpvalueSource]>,
 }
 
 impl Default for BytecodeFunctionBuilder {
@@ -94,6 +141,7 @@ impl Default for BytecodeFunctionBuilder {
             parameters: Vec::new(),
             locals_count: 0,
             instructions: Vec::new(),
+            captures: Box::default(),
         }
     }
 }
@@ -106,6 +154,7 @@ impl BytecodeFunctionBuilder {
             parameters: self.parameters,
             locals_count: self.locals_count,
             instructions: self.instructions.into(),
+            captures: self.captures,
         }
     }
 }
@@ -117,12 +166,14 @@ pub enum Instruction {
     SetLocal(usize),
     Lookup(ModuleId, Symbol),
     LookupLocal(usize),
+    LookupUpvalue(usize),
     Eval(usize),
     Pop(usize),
     Jump(usize),
     JumpIfNot(usize),
     JumpIfFalseOrPop(usize),
     JumpIfTrueOrPop(usize),
+    MakeClosure(Shared<BytecodeFunction>),
     MarkLoaded(ModuleId),
     EnsureLoaded(ModuleId),
     Return,

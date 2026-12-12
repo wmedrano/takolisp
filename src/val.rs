@@ -11,6 +11,8 @@ use function::BytecodeFunctionBuilder;
 use function::{BytecodeFunction, NativeFunction};
 pub use shared::{BorrowError, BorrowMutError, Shared, SharedMut, SharedRef, SharedRefMut};
 
+use crate::val::function::ClosureFunction;
+
 /// Contains a value from the Vm.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Val {
@@ -26,6 +28,7 @@ pub enum Val {
     Vec(SharedMut<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
     BytecodeFunction(Shared<BytecodeFunction>),
+    ClosureFunction(Shared<ClosureFunction>),
 }
 
 /// A mutable cons cell holding `car` and `cdr` values.
@@ -142,6 +145,10 @@ impl Val {
             Val::BytecodeFunction(func) => match func.name() {
                 Some(name) => write!(f, "#<fn {name}>"),
                 None => f.write_str("#<fn>"),
+            },
+            Val::ClosureFunction(func) => match func.bytecode.name() {
+                Some(name) => write!(f, "#<fn* {name}>"),
+                None => f.write_str("#<fn*>"),
             },
         }
     }
@@ -388,6 +395,17 @@ mod tests {
         }
         .build();
         assert_eq!(Val::BytecodeFunction(anon_fn.into()).to_string(), "#<fn>");
+
+        let mut vm = crate::Vm::new();
+        let named_closure = vm
+            .eval_str("(define (make x) (define (add y) (+ x y)) add) (make 1)")
+            .unwrap();
+        assert_eq!(named_closure.to_string(), "#<fn* add>");
+
+        let anon_closure = vm
+            .eval_str("((lambda (x) (lambda (y) (+ x y))) 1)")
+            .unwrap();
+        assert_eq!(anon_closure.to_string(), "#<fn*>");
     }
 
     #[test]

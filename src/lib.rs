@@ -6,9 +6,10 @@ use crate::{
     ast::Ast,
     compiler::{Compiler, CompilerError},
     module::LoadState,
+    upvalue::{OpenUpvalues, Upvalue},
     val::{
-        IoError, Shared, Val, VmError,
-        function::{BytecodeFunction, Instruction},
+        IoError, Shared, SharedMut, Val, VmError,
+        function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
 /// Parse text into AST (abstract syntax tree).
@@ -23,6 +24,8 @@ pub mod module;
 pub mod reader;
 /// Tokenize text into stream of Lisp tokens.
 mod tokenizer;
+/// Datastructures to manage closures.
+pub mod upvalue;
 /// Defines the value type that can hold an object of any type.
 pub mod val;
 
@@ -45,7 +48,6 @@ impl From<CompilerError> for VmError {
                 existing,
                 new,
             },
-            CompilerError::ClosuresNotImplemented(_) => VmError::NotImplemented("closures"),
             CompilerError::NotImplemented(what) => VmError::NotImplemented(what),
         }
     }
@@ -87,6 +89,8 @@ struct CallFrame {
     instructions: Shared<[Instruction]>,
     instruction_idx: usize,
     stack_start: usize,
+    upvalues: Shared<[SharedMut<Upvalue>]>,
+    open_upvalues: OpenUpvalues,
 }
 
 impl Vm {
@@ -110,19 +114,26 @@ impl Vm {
     }
 
     pub fn eval(&mut self, func: Val, args: impl IntoIterator<Item = Val>) -> Result<Val, VmError> {
+        // 1. Set up stack
         self.stack.clear();
         self.stack.extend(std::iter::once(func).chain(args));
-        let arg_count = self.stack.len() - 1;
+
+        // 2. Set up call frame with synthesized instruction that evaluates function.
+        let instructions = [Instruction::Eval(self.stack.len() - 1)].into();
         let mut call_frames = Vec::with_capacity(64);
         call_frames.push(CallFrame {
             kind: FrameKind::Normal,
             return_address: ReturnAddress::Exit,
             module_id: ModuleId::USER,
-            instructions: [Instruction::Eval(arg_count)].into(),
+            instructions,
             instruction_idx: 0,
             stack_start: 0,
+            upvalues: Shared::default(),
+            open_upvalues: OpenUpvalues::default(),
         });
-        self.run(&mut call_frames)
+
+        // 3. Run VM to completion.
+        self.run(call_frames)
     }
 
     pub fn eval_str(&mut self, source: &str) -> Result<Val, VmError> {
@@ -169,6 +180,7 @@ impl Vm {
         &mut self,
         call_frames: &'a mut Vec<CallFrame>,
         bytecode: &BytecodeFunction,
+        upvalues: Shared<[SharedMut<Upvalue>]>,
         kind: FrameKind,
         return_address: ReturnAddress,
         stack_start: usize,
@@ -182,6 +194,8 @@ impl Vm {
             instructions: bytecode.instructions().clone(),
             instruction_idx: 0,
             stack_start,
+            upvalues,
+            open_upvalues: OpenUpvalues::default(),
         });
         call_frames.last_mut().expect("just pushed a call frame")
     }
@@ -198,15 +212,19 @@ impl Vm {
         self.push_call_frame(
             &mut call_frames,
             &bytecode,
+            Shared::default(), // no upvalues
             FrameKind::Normal,
             ReturnAddress::Exit,
             0,
         );
-        self.run(&mut call_frames)
+        self.run(call_frames)
     }
 
-    fn run(&mut self, call_frames: &mut Vec<CallFrame>) -> Result<Val, VmError> {
-        let res = self.run_loop(call_frames);
+    fn run(&mut self, mut call_frames: Vec<CallFrame>) -> Result<Val, VmError> {
+        let res = self.run_loop(&mut call_frames);
+        for call_frame in call_frames.iter_mut() {
+            std::mem::take(&mut call_frame.open_upvalues).close(&self.stack);
+        }
         if let Err(mut err) = res {
             for frame in call_frames.drain(..).rev() {
                 if frame.kind == FrameKind::ModuleImport {
@@ -275,6 +293,20 @@ impl Vm {
                         .ok_or(VmError::StackUnderflow)?;
                     self.stack.push(val.clone());
                 }
+                Instruction::LookupUpvalue(idx) => {
+                    let upvalue = &*call_frame
+                        .upvalues
+                        .get(*idx)
+                        .ok_or(VmError::StackUnderflow)?
+                        .borrow();
+                    let val = match upvalue {
+                        Upvalue::Open(idx) => {
+                            self.stack.get(*idx).ok_or(VmError::StackUnderflow)?.clone()
+                        }
+                        Upvalue::Closed(val) => val.clone(),
+                    };
+                    self.stack.push(val);
+                }
                 Instruction::Eval(n) => {
                     let n = *n;
                     call_frame = self.execute_eval(n, call_frames)?;
@@ -305,6 +337,14 @@ impl Vm {
                     } else {
                         self.stack.pop();
                     }
+                }
+                Instruction::MakeClosure(bytecode_function) => {
+                    let closure = ClosureFunction::new(
+                        bytecode_function.clone(),
+                        call_frame,
+                        self.stack.len(),
+                    )?;
+                    self.stack.push(Val::ClosureFunction(Shared::new(closure)));
                 }
                 Instruction::MarkLoaded(module) => {
                     self.modules
@@ -342,14 +382,16 @@ impl Vm {
                     call_frame = self.push_call_frame(
                         call_frames,
                         &bytecode,
+                        Shared::default(), // no upvalues
                         FrameKind::ModuleImport,
                         ReturnAddress::Discard,
                         stack_start,
                     );
                 }
                 Instruction::Return => {
-                    let return_val = self.stack.pop().ok_or(VmError::StackUnderflow)?;
                     let returning_frame = call_frames.pop().ok_or(VmError::StackUnderflow)?;
+                    returning_frame.open_upvalues.close(&self.stack);
+                    let return_val = self.stack.pop().ok_or(VmError::StackUnderflow)?;
                     match returning_frame.return_address {
                         ReturnAddress::Stack(idx) => self.stack[idx] = return_val,
                         ReturnAddress::Discard => {}
@@ -389,6 +431,19 @@ impl Vm {
                 Ok(self.push_call_frame(
                     call_frames,
                     &bytecode_function,
+                    Shared::default(), // no upvalues
+                    FrameKind::Normal,
+                    ReturnAddress::Stack(func_idx),
+                    stack_start,
+                ))
+            }
+            Val::ClosureFunction(closure_function) => {
+                closure_function.bytecode.validate_arity(func_val, n)?;
+                let bytecode_function = closure_function.bytecode.clone();
+                Ok(self.push_call_frame(
+                    call_frames,
+                    &bytecode_function,
+                    closure_function.upvalues.clone(),
                     FrameKind::Normal,
                     ReturnAddress::Stack(func_idx),
                     stack_start,
@@ -659,15 +714,263 @@ mod tests {
     }
 
     #[test]
-    fn closure_returns_not_implemented_error() {
+    fn closure_invoked_within_enclosing_frame_reads_open_upvalues() {
         let mut vm = Vm::new();
         assert_eq!(
-            vm.eval_str("(lambda (x) (lambda (y) (+ x y)))"),
-            Err(VmError::NotImplemented("closures"))
+            vm.eval_str("((lambda (x) ((lambda (y) (+ x y)) 10)) 5)"),
+            Ok(Val::Int(15))
         );
+        assert_eq!(
+            vm.eval_str("((lambda (x y z) ((lambda () (+ z x z)))) 1 2 3)"),
+            Ok(Val::Int(7))
+        );
+        assert_eq!(
+            vm.eval_str("(let ((x 10)) ((lambda (y) (+ x y)) 5))"),
+            Ok(Val::Int(15))
+        );
+    }
+
+    #[test]
+    fn escaping_closure_retains_closed_upvalues_after_enclosing_frame_returns() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define (make-adder x)
+                  (lambda (y) (+ x y)))
+                (define add10 (make-adder 10))
+                (define add100 (make-adder 100))
+                (+ (add10 5) (add100 5) (add10 1))
+                "
+            ),
+            Ok(Val::Int(131))
+        );
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define get-x (let ((x 42)) (lambda () x)))
+                (define (churn a b c) (+ a b c))
+                (churn 1 2 3)
+                (get-x)
+                "
+            ),
+            Ok(Val::Int(42))
+        );
+    }
+
+    #[test]
+    fn nested_closures_capture_values_across_multiple_scopes() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define f (lambda (a) (lambda (b) (lambda (c) (+ a b c)))))
+                (((f 1) 20) 300)
+                "
+            ),
+            Ok(Val::Int(321))
+        );
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define deep (lambda (a) (lambda () (lambda () (lambda () a)))))
+                ((((deep 99))))
+                "
+            ),
+            Ok(Val::Int(99))
+        );
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define f (lambda (a) (lambda (b) (+ a ((lambda (c) (+ a b c)) 1)))))
+                ((f 10) 5)
+                "
+            ),
+            Ok(Val::Int(26))
+        );
+    }
+
+    #[test]
+    fn sibling_closures_sharing_mutable_capture_observe_mutations() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define (make-counter start)
+                  (let ((state (vec start)))
+                    (list
+                      (lambda ()
+                        (vec-set! state 0 (+ (nth state 0) 1))
+                        (nth state 0))
+                      (lambda ()
+                        (nth state 0)))))
+                (define c1 (make-counter 0))
+                (define inc1 (first c1))
+                (define get1 (nth c1 1))
+                (define c2 (make-counter 10))
+                (define inc2 (first c2))
+                (define get2 (nth c2 1))
+                (inc1)
+                (inc1)
+                (inc2)
+                (list (get1) (get2))
+                "
+            ),
+            Ok(Val::list([Val::Int(2), Val::Int(11)]))
+        );
+    }
+
+    #[test]
+    fn closure_lexical_shadowing_resolves_innermost_binding() {
+        let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("((lambda (x) ((lambda (x) (+ x 1)) 10)) 5)"),
             Ok(Val::Int(11))
+        );
+        assert_eq!(
+            vm.eval_str("((((lambda (x) (lambda (x) (lambda () x))) 1) 2))"),
+            Ok(Val::Int(2))
+        );
+        assert_eq!(
+            vm.eval_str("(((lambda (x) (let ((y x) (x 20)) (lambda () (+ x y)))) 5))"),
+            Ok(Val::Int(25))
+        );
+        assert_eq!(
+            vm.eval_str("(((lambda (x) (let ((x 20) (y x)) (lambda () (+ x y)))) 5))"),
+            Ok(Val::Int(40))
+        );
+        assert_eq!(
+            vm.eval_str("(define x 100) (((lambda (x) (lambda () x)) 7))"),
+            Ok(Val::Int(7))
+        );
+        assert_eq!(
+            vm.eval_str("(((lambda (x x) (lambda () x)) 1 2))"),
+            Ok(Val::Int(2))
+        );
+    }
+
+    #[test]
+    fn closure_called_via_vm_eval_executes_and_validates_arity() {
+        let mut vm = Vm::new();
+        let add5 = vm
+            .eval_str("((lambda (x) (lambda (y) (+ x y))) 5)")
+            .unwrap();
+
+        assert_eq!(vm.eval(add5.clone(), [Val::Int(7)]), Ok(Val::Int(12)));
+        assert_eq!(
+            vm.eval(add5.clone(), []),
+            Err(VmError::ArityMismatch {
+                func: add5,
+                expected: 1,
+                actual: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn escaping_closure_preserves_upvalues_after_enclosing_frame_errors() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define saved (begin))
+                ((lambda (x)
+                   (define saved (lambda () x))
+                   (/ 1 0))
+                 42)
+                "
+            ),
+            Err(VmError::DivisionByZero)
+        );
+        assert_eq!(vm.eval_str("(saved)"), Ok(Val::Int(42)));
+    }
+
+    #[test]
+    fn invalid_make_closure_and_lookup_upvalue_return_stack_underflow() {
+        use crate::upvalue::UpvalueSource;
+
+        let mut vm = Vm::new();
+
+        // Out-of-bounds local capture in MakeClosure
+        let bad_local_inner = Shared::new(
+            BytecodeFunctionBuilder {
+                captures: vec![UpvalueSource::Local(10)].into(),
+                instructions: vec![Instruction::LookupUpvalue(0), Instruction::Return],
+                ..Default::default()
+            }
+            .build(),
+        );
+        let bad_local_outer = Val::BytecodeFunction(
+            BytecodeFunctionBuilder {
+                instructions: vec![
+                    Instruction::MakeClosure(bad_local_inner),
+                    Instruction::Return,
+                ],
+                ..Default::default()
+            }
+            .build()
+            .into(),
+        );
+        assert_eq!(vm.eval(bad_local_outer, []), Err(VmError::StackUnderflow));
+
+        // Out-of-bounds parent capture in MakeClosure
+        let bad_capture_inner = Shared::new(
+            BytecodeFunctionBuilder {
+                captures: vec![UpvalueSource::Capture(0)].into(),
+                instructions: vec![Instruction::LookupUpvalue(0), Instruction::Return],
+                ..Default::default()
+            }
+            .build(),
+        );
+        let bad_capture_outer = Val::BytecodeFunction(
+            BytecodeFunctionBuilder {
+                instructions: vec![
+                    Instruction::MakeClosure(bad_capture_inner),
+                    Instruction::Return,
+                ],
+                ..Default::default()
+            }
+            .build()
+            .into(),
+        );
+        assert_eq!(vm.eval(bad_capture_outer, []), Err(VmError::StackUnderflow));
+
+        // Out-of-bounds LookupUpvalue
+        let bad_lookup = Val::BytecodeFunction(
+            BytecodeFunctionBuilder {
+                instructions: vec![Instruction::LookupUpvalue(0), Instruction::Return],
+                ..Default::default()
+            }
+            .build()
+            .into(),
+        );
+        assert_eq!(vm.eval(bad_lookup, []), Err(VmError::StackUnderflow));
+
+        // Popping below an open upvalue before Return closes safely without panicking
+        let inner = Shared::new(
+            BytecodeFunctionBuilder {
+                captures: vec![UpvalueSource::Local(0)].into(),
+                instructions: vec![Instruction::LookupUpvalue(0), Instruction::Return],
+                ..Default::default()
+            }
+            .build(),
+        );
+        let pop_below_upvalue = Val::BytecodeFunction(
+            BytecodeFunctionBuilder {
+                parameters: vec!["x".into()],
+                instructions: vec![
+                    Instruction::MakeClosure(inner),
+                    Instruction::Pop(10),
+                    Instruction::Return,
+                ],
+                ..Default::default()
+            }
+            .build()
+            .into(),
+        );
+        assert_eq!(
+            vm.eval(pop_below_upvalue, [Val::Int(1)]),
+            Err(VmError::StackUnderflow)
         );
     }
 
