@@ -710,16 +710,175 @@ mod tests {
     }
 
     #[test]
-    fn closure_evaluates_to_closure_function() {
+    fn closure_invoked_within_enclosing_frame_reads_open_upvalues() {
         let mut vm = Vm::new();
-        assert!(matches!(
-            vm.eval_str("((lambda (x) (lambda (y) (+ x y))) 5)"),
-            Ok(Val::ClosureFunction(_))
-        ));
+        assert_eq!(
+            vm.eval_str("((lambda (x) ((lambda (y) (+ x y)) 10)) 5)"),
+            Ok(Val::Int(15))
+        );
+        assert_eq!(
+            vm.eval_str("((lambda (x y z) ((lambda () (+ z x z)))) 1 2 3)"),
+            Ok(Val::Int(7))
+        );
+        assert_eq!(
+            vm.eval_str("(let ((x 10)) ((lambda (y) (+ x y)) 5))"),
+            Ok(Val::Int(15))
+        );
+    }
+
+    #[test]
+    fn escaping_closure_retains_closed_upvalues_after_enclosing_frame_returns() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define (make-adder x)
+                  (lambda (y) (+ x y)))
+                (define add10 (make-adder 10))
+                (define add100 (make-adder 100))
+                (+ (add10 5) (add100 5) (add10 1))
+                "
+            ),
+            Ok(Val::Int(131))
+        );
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define get-x (let ((x 42)) (lambda () x)))
+                (define (churn a b c) (+ a b c))
+                (churn 1 2 3)
+                (get-x)
+                "
+            ),
+            Ok(Val::Int(42))
+        );
+    }
+
+    #[test]
+    fn nested_closures_capture_values_across_multiple_scopes() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define f (lambda (a) (lambda (b) (lambda (c) (+ a b c)))))
+                (((f 1) 20) 300)
+                "
+            ),
+            Ok(Val::Int(321))
+        );
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define deep (lambda (a) (lambda () (lambda () (lambda () a)))))
+                ((((deep 99))))
+                "
+            ),
+            Ok(Val::Int(99))
+        );
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define f (lambda (a) (lambda (b) (+ a ((lambda (c) (+ a b c)) 1)))))
+                ((f 10) 5)
+                "
+            ),
+            Ok(Val::Int(26))
+        );
+    }
+
+    #[test]
+    fn sibling_closures_sharing_mutable_capture_observe_mutations() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define (make-counter start)
+                  (let ((state (vec start)))
+                    (list
+                      (lambda ()
+                        (vec-set! state 0 (+ (nth state 0) 1))
+                        (nth state 0))
+                      (lambda ()
+                        (nth state 0)))))
+                (define c1 (make-counter 0))
+                (define inc1 (first c1))
+                (define get1 (nth c1 1))
+                (define c2 (make-counter 10))
+                (define inc2 (first c2))
+                (define get2 (nth c2 1))
+                (inc1)
+                (inc1)
+                (inc2)
+                (list (get1) (get2))
+                "
+            ),
+            Ok(Val::list([Val::Int(2), Val::Int(11)]))
+        );
+    }
+
+    #[test]
+    fn closure_lexical_shadowing_resolves_innermost_binding() {
+        let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("((lambda (x) ((lambda (x) (+ x 1)) 10)) 5)"),
             Ok(Val::Int(11))
         );
+        assert_eq!(
+            vm.eval_str("((((lambda (x) (lambda (x) (lambda () x))) 1) 2))"),
+            Ok(Val::Int(2))
+        );
+        assert_eq!(
+            vm.eval_str("(((lambda (x) (let ((y x) (x 20)) (lambda () (+ x y)))) 5))"),
+            Ok(Val::Int(25))
+        );
+        assert_eq!(
+            vm.eval_str("(((lambda (x) (let ((x 20) (y x)) (lambda () (+ x y)))) 5))"),
+            Ok(Val::Int(40))
+        );
+        assert_eq!(
+            vm.eval_str("(define x 100) (((lambda (x) (lambda () x)) 7))"),
+            Ok(Val::Int(7))
+        );
+        assert_eq!(
+            vm.eval_str("(((lambda (x x) (lambda () x)) 1 2))"),
+            Ok(Val::Int(2))
+        );
+    }
+
+    #[test]
+    fn closure_called_via_vm_eval_executes_and_validates_arity() {
+        let mut vm = Vm::new();
+        let add5 = vm
+            .eval_str("((lambda (x) (lambda (y) (+ x y))) 5)")
+            .unwrap();
+
+        assert_eq!(vm.eval(add5.clone(), [Val::Int(7)]), Ok(Val::Int(12)));
+        assert_eq!(
+            vm.eval(add5.clone(), []),
+            Err(VmError::ArityMismatch {
+                func: add5,
+                expected: 1,
+                actual: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn escaping_closure_preserves_upvalues_after_enclosing_frame_errors() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define saved (begin))
+                ((lambda (x)
+                   (define saved (lambda () x))
+                   (/ 1 0))
+                 42)
+                "
+            ),
+            Err(VmError::DivisionByZero)
+        );
+        assert_eq!(vm.eval_str("(saved)"), Ok(Val::Int(42)));
     }
 
     #[test]

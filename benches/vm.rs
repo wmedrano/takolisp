@@ -132,6 +132,44 @@ fn bench_short_circuit(c: &mut Criterion) {
     });
 }
 
+/// Stress tests closure creation (`MakeClosure`), open-upvalue deduplication
+/// and lookups, upvalue closing on frame return, multi-level capture chaining,
+/// and repeated closed-closure calls (`LookupUpvalue`).
+fn bench_closure_churn(c: &mut Criterion) {
+    let mut vm = Vm::new();
+    vm.eval_str(
+        "
+        (define (make-stepper a b)
+          (let ((c ((lambda () (+ a b)))))
+            (lambda (x)
+              (lambda (y)
+                (+ a b c x y)))))
+        (define (run n acc)
+          (if (<= n 0)
+            acc
+            (let ((step ((make-stepper n 1) 2)))
+              (run (- n 1) (+ acc (step 1) (step 2) (step 3))))))
+        ",
+    )
+    .unwrap();
+    let run = vm.eval_str("run").unwrap();
+    // Each iteration adds (2n + 5) + (2n + 6) + (2n + 7) = 6n + 18;
+    // sum_{n=1}^{500} (6n + 18) = 3 * 500 * 501 + 9000 = 760_500.
+    assert_eq!(
+        vm.eval(run.clone(), [Val::Int(500), Val::Int(0)]),
+        Ok(Val::Int(760_500))
+    );
+
+    c.bench_function("closure_churn_500", |b| {
+        b.iter(|| {
+            black_box(
+                vm.eval(run.clone(), [Val::Int(black_box(500)), Val::Int(0)])
+                    .unwrap(),
+            )
+        });
+    });
+}
+
 /// Stress tests the full end-to-end pipeline on a fresh `Vm`: initialization,
 /// tokenizing, AST parsing, bytecode compilation, and evaluation.
 fn bench_parse_compile_eval(c: &mut Criterion) {
@@ -156,6 +194,7 @@ criterion_group!(
     bench_list_churn,
     bench_vec_churn,
     bench_short_circuit,
+    bench_closure_churn,
     bench_parse_compile_eval
 );
 criterion_main!(benches);

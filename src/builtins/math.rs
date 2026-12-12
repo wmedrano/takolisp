@@ -548,6 +548,38 @@ mod tests {
     }
 
     #[test]
+    fn closures_compare_equal_only_by_identity() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str(
+                "
+                (define (make x) (lambda () x))
+                (define f (make 1))
+                (define g (make 1))
+                (list (eq? f f) (eq? f g) (= f f) (= f g))
+                "
+            ),
+            Ok(Val::list([
+                Val::Bool(true),
+                Val::Bool(false),
+                Val::Bool(true),
+                Val::Bool(false),
+            ]))
+        );
+        assert_eq!(
+            vm.eval_str(
+                "
+                (let ((v (vec)))
+                  (define self-ref (lambda () v))
+                  (vec-push! v self-ref)
+                  (list (= self-ref self-ref) (eq? self-ref self-ref)))
+                "
+            ),
+            Ok(Val::list([Val::Bool(true), Val::Bool(true)]))
+        );
+    }
+
+    #[test]
     fn self_referential_vec_compares_equal_without_recursing_infinitely() {
         let mut vm = Vm::new();
         assert_eq!(

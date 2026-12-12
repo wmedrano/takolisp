@@ -395,6 +395,17 @@ mod tests {
         }
         .build();
         assert_eq!(Val::BytecodeFunction(anon_fn.into()).to_string(), "#<fn>");
+
+        let mut vm = crate::Vm::new();
+        let named_closure = vm
+            .eval_str("(define (make x) (define (add y) (+ x y)) add) (make 1)")
+            .unwrap();
+        assert_eq!(named_closure.to_string(), "#<fn* add>");
+
+        let anon_closure = vm
+            .eval_str("((lambda (x) (lambda (y) (+ x y))) 1)")
+            .unwrap();
+        assert_eq!(anon_closure.to_string(), "#<fn*>");
     }
 
     #[test]

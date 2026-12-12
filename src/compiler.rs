@@ -931,6 +931,48 @@ mod tests {
     }
 
     #[test]
+    fn capturing_lambda_emits_make_closure_and_lookup_upvalue() {
+        let expr =
+            Ast::parse_in(ModuleId::USER, "(lambda (x y) (lambda (z) (+ y x y z)))").unwrap();
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            .compile(&expr)
+            .unwrap();
+        let [
+            Instruction::PushConst(Val::BytecodeFunction(outer)),
+            Instruction::Return,
+        ] = bytecode.instructions().as_ref()
+        else {
+            panic!(
+                "expected outer bytecode function: {:?}",
+                bytecode.instructions()
+            );
+        };
+        let [Instruction::MakeClosure(inner), Instruction::Return] = outer.instructions().as_ref()
+        else {
+            panic!(
+                "expected MakeClosure in outer body: {:?}",
+                outer.instructions()
+            );
+        };
+        assert_eq!(
+            inner.captures(),
+            &[UpvalueSource::Local(1), UpvalueSource::Local(0)]
+        );
+        assert_eq!(
+            inner.instructions().as_ref(),
+            &[
+                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::LookupUpvalue(0),
+                Instruction::LookupUpvalue(1),
+                Instruction::LookupUpvalue(0),
+                Instruction::LookupLocal(0),
+                Instruction::Eval(4),
+                Instruction::Return,
+            ]
+        );
+    }
+
+    #[test]
     fn lambda_capturing_outer_parameter_identifies_local_capture() {
         let expr = Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (y) (+ x y)))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
@@ -1127,7 +1169,7 @@ mod tests {
     }
 
     #[test]
-    fn compile_module_for_file_emits_make_closure() {
+    fn file_module_with_closure_emits_make_closure() {
         let file_mod = ModuleId::file("lib/closure.tl");
         let expr =
             Ast::parse_in(file_mod.clone(), "(define (adder x) (lambda (y) (+ x y)))").unwrap();

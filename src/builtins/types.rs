@@ -212,6 +212,10 @@ mod tests {
         assert_eq!(vm.eval_str("(vec? 1)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(fn? +)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(fn? (lambda (x) x))"), Ok(Val::Bool(true)));
+        assert_eq!(
+            vm.eval_str("(fn? ((lambda (x) (lambda () x)) 1))"),
+            Ok(Val::Bool(true))
+        );
         assert_eq!(vm.eval_str("(fn? 1)"), Ok(Val::Bool(false)));
 
         assert_eq!(
@@ -254,6 +258,10 @@ mod tests {
         assert_eq!(vm.eval_str("(type-of +)"), Ok(Val::Symbol("fn".into())));
         assert_eq!(
             vm.eval_str("(type-of (lambda () 1))"),
+            Ok(Val::Symbol("fn".into()))
+        );
+        assert_eq!(
+            vm.eval_str("(type-of ((lambda (x) (lambda () x)) 1))"),
             Ok(Val::Symbol("fn".into()))
         );
         assert_eq!(
