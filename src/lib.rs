@@ -7,7 +7,7 @@ use crate::{
     ast::Ast,
     compiler::{Compiler, CompilerError},
     module::LoadState,
-    upvalue::Upvalue,
+    upvalue::{OpenUpvalues, Upvalue},
     val::{
         IoError, Shared, SharedMut, Val, VmError,
         function::{BytecodeFunction, Instruction},
@@ -91,8 +91,7 @@ struct CallFrame {
     instructions: Shared<[Instruction]>,
     instruction_idx: usize,
     stack_start: usize,
-    /// The open upvalues that reference values within the current stack frame. Sorted by index.
-    open_upvalues: SmallVec<[SharedMut<Upvalue>; 2]>,
+    open_upvalues: OpenUpvalues,
 }
 
 impl Vm {
@@ -127,7 +126,7 @@ impl Vm {
             instructions: [Instruction::Eval(arg_count)].into(),
             instruction_idx: 0,
             stack_start: 0,
-            open_upvalues: SmallVec::new(),
+            open_upvalues: OpenUpvalues::default(),
         });
         self.run(&mut call_frames)
     }
@@ -189,7 +188,7 @@ impl Vm {
             instructions: bytecode.instructions().clone(),
             instruction_idx: 0,
             stack_start,
-            open_upvalues: SmallVec::new(),
+            open_upvalues: OpenUpvalues::default(),
         });
         call_frames.last_mut().expect("just pushed a call frame")
     }
@@ -215,6 +214,9 @@ impl Vm {
 
     fn run(&mut self, call_frames: &mut Vec<CallFrame>) -> Result<Val, VmError> {
         let res = self.run_loop(call_frames);
+        for call_frame in call_frames.iter() {
+            call_frame.open_upvalues.close(&self.stack);
+        }
         if let Err(mut err) = res {
             for frame in call_frames.drain(..).rev() {
                 if frame.kind == FrameKind::ModuleImport {
@@ -356,8 +358,9 @@ impl Vm {
                     );
                 }
                 Instruction::Return => {
-                    let return_val = self.stack.pop().ok_or(VmError::StackUnderflow)?;
                     let returning_frame = call_frames.pop().ok_or(VmError::StackUnderflow)?;
+                    returning_frame.open_upvalues.close(&self.stack);
+                    let return_val = self.stack.pop().ok_or(VmError::StackUnderflow)?;
                     match returning_frame.return_address {
                         ReturnAddress::Stack(idx) => self.stack[idx] = return_val,
                         ReturnAddress::Discard => {}
