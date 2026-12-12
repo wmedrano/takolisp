@@ -6,6 +6,25 @@ use crate::{
     val::{BorrowError, BorrowMutError, Symbol, Val},
 };
 
+#[derive(Debug, PartialEq)]
+pub struct VmError {
+    pub kind: VmErrorKind,
+}
+
+impl From<VmErrorKind> for VmError {
+    fn from(kind: VmErrorKind) -> VmError {
+        VmError { kind }
+    }
+}
+
+impl std::fmt::Display for VmError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.kind.fmt(f)
+    }
+}
+
+impl std::error::Error for VmError {}
+
 #[non_exhaustive]
 #[derive(Debug, PartialEq)]
 pub enum VmErrorKind {
@@ -203,6 +222,28 @@ fn format_source_span(
         .element(Snippet::source(source).annotation(AnnotationKind::Primary.span(start..end)))];
     f.write_str(&Renderer::plain().render(report))
 }
+
+#[cfg(test)]
+macro_rules! assert_vm_err {
+    ($expr:expr, matches $pat:pat $(if $guard:expr)? $(,)?) => {
+        match $expr {
+            Err(err) => std::assert_matches!(err.kind, $pat $(if $guard)?),
+            Ok(val) => panic!(
+                "expected Err matching `{}`, got Ok({val:?})",
+                stringify!($pat $(if $guard)?)
+            ),
+        }
+    };
+    ($expr:expr, $expected:expr $(,)?) => {
+        match $expr {
+            Err(err) => assert_eq!(&err.kind, &$expected),
+            Ok(val) => panic!("expected Err({:?}), got Ok({val:?})", $expected),
+        }
+    };
+}
+
+#[cfg(test)]
+pub(crate) use assert_vm_err;
 
 #[cfg(test)]
 mod tests {

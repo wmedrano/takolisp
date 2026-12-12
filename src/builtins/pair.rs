@@ -103,7 +103,7 @@ fn list_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Vm, builtins::IS_LIST_FN};
+    use crate::{Vm, builtins::IS_LIST_FN, error::assert_vm_err};
 
     #[test]
     fn pair_accessors_read_car_and_cdr() {
@@ -139,30 +139,27 @@ mod tests {
     #[test]
     fn pair_accessors_on_non_pairs_return_type_error() {
         let mut vm = Vm::new();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(car (list))"),
-            Err(VmErrorKind::InvalidType {
+            VmErrorKind::InvalidType {
                 expected: "pair",
                 actual: Val::Nil,
-            })
+            }
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(cdr (vec 1 2))"),
-            Err(VmErrorKind::InvalidType {
+            VmErrorKind::InvalidType {
                 expected: "pair",
                 actual: Val::Vec(vec![Val::Int(1), Val::Int(2)].into()),
-            })
+            }
         );
     }
 
     #[test]
     fn cons_with_wrong_arity_returns_argument_error() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(cons 1)"), Err(VmErrorKind::MissingArgument));
-        assert_eq!(
-            vm.eval_str("(cons 1 2 3)"),
-            Err(VmErrorKind::TooManyArguments)
-        );
+        assert_vm_err!(vm.eval_str("(cons 1)"), VmErrorKind::MissingArgument);
+        assert_vm_err!(vm.eval_str("(cons 1 2 3)"), VmErrorKind::TooManyArguments);
     }
 
     #[test]
@@ -187,19 +184,19 @@ mod tests {
     #[test]
     fn pair_mutators_on_non_pairs_return_type_error() {
         let mut vm = Vm::new();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(set-car! (list) 1)"),
-            Err(VmErrorKind::InvalidType {
+            VmErrorKind::InvalidType {
                 expected: "pair",
                 actual: Val::Nil,
-            })
+            }
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(set-cdr! 42 1)"),
-            Err(VmErrorKind::InvalidType {
+            VmErrorKind::InvalidType {
                 expected: "pair",
                 actual: Val::Int(42),
-            })
+            }
         );
     }
 
@@ -210,25 +207,25 @@ mod tests {
         let val = Val::Pair(pair.clone());
         let _guard = pair.borrow_mut();
 
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(Val::NativeFunction(&CAR_FN), [val.clone()]),
-            Err(VmErrorKind::BorrowConflict)
+            VmErrorKind::BorrowConflict
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(Val::NativeFunction(&CDR_FN), [val.clone()]),
-            Err(VmErrorKind::BorrowConflict)
+            VmErrorKind::BorrowConflict
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(Val::NativeFunction(&SET_CAR_FN), [val.clone(), Val::Int(9)]),
-            Err(VmErrorKind::BorrowConflict)
+            VmErrorKind::BorrowConflict
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(Val::NativeFunction(&SET_CDR_FN), [val.clone(), Val::Int(9)]),
-            Err(VmErrorKind::BorrowConflict)
+            VmErrorKind::BorrowConflict
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(Val::NativeFunction(&IS_LIST_FN), [val]),
-            Err(VmErrorKind::BorrowConflict)
+            VmErrorKind::BorrowConflict
         );
     }
 }

@@ -90,7 +90,7 @@ fn str_trim_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Vm;
+    use crate::{Vm, error::assert_vm_err};
 
     #[test]
     fn str_slice_uses_char_indices_and_validates_bounds() {
@@ -111,28 +111,28 @@ mod tests {
             vm.eval_str(r#"(str-slice "héllo 🐙" 1 7)"#),
             Ok(Val::String("éllo 🐙".into()))
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(r#"(str-slice "hello" -1)"#),
-            Err(VmErrorKind::IndexOutOfBounds { index: -1, len: 5 })
+            VmErrorKind::IndexOutOfBounds { index: -1, len: 5 }
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(r#"(str-slice "hello" 0 6)"#),
-            Err(VmErrorKind::IndexOutOfBounds { index: 6, len: 5 })
+            VmErrorKind::IndexOutOfBounds { index: 6, len: 5 }
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(r#"(str-slice "hello" 4 2)"#),
-            Err(VmErrorKind::InvalidValue {
+            VmErrorKind::InvalidValue {
                 expected: "start <= end",
                 actual: Val::Int(4),
-            })
+            }
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(r#"(str-slice "hello")"#),
-            Err(VmErrorKind::MissingArgument)
+            VmErrorKind::MissingArgument
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(r#"(str-slice "hello" 0 1 2)"#),
-            Err(VmErrorKind::TooManyArguments)
+            VmErrorKind::TooManyArguments
         );
     }
 
@@ -175,12 +175,12 @@ mod tests {
             vm.eval_str(r#"(str-trim "  hello \n\t ")"#),
             Ok(Val::String("hello".into()))
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(str-trim 42)"),
-            Err(VmErrorKind::InvalidType {
+            VmErrorKind::InvalidType {
                 expected: "string",
                 actual: Val::Int(42),
-            })
+            }
         );
     }
 }

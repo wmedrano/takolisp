@@ -405,7 +405,7 @@ fn not_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Vm;
+    use crate::{Vm, error::assert_vm_err};
 
     #[test]
     fn multiply_handles_ints_floats_and_overflow() {
@@ -418,12 +418,12 @@ mod tests {
             multiply_fn(&[Val::Int(i64::MAX), Val::Int(2)]),
             Err(VmErrorKind::IntegerOverflow)
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(r#"(* 1 "a")"#),
-            Err(VmErrorKind::InvalidType {
+            VmErrorKind::InvalidType {
                 expected: "number",
                 actual: Val::String("a".into()),
-            })
+            }
         );
     }
 
@@ -435,16 +435,16 @@ mod tests {
         assert_eq!(vm.eval_str("(/ 20 2 5)"), Ok(Val::Float(2.0)));
         assert_eq!(vm.eval_str("(/ 2)"), Ok(Val::Float(0.5)));
         assert_eq!(vm.eval_str("(/ 4.0 2)"), Ok(Val::Float(2.0)));
-        assert_eq!(vm.eval_str("(/ 1 0)"), Err(VmErrorKind::DivisionByZero));
-        assert_eq!(vm.eval_str("(/ 1 0.0)"), Err(VmErrorKind::DivisionByZero));
-        assert_eq!(vm.eval_str("(/ 0)"), Err(VmErrorKind::DivisionByZero));
-        assert_eq!(vm.eval_str("(/)"), Err(VmErrorKind::MissingArgument));
-        assert_eq!(
+        assert_vm_err!(vm.eval_str("(/ 1 0)"), VmErrorKind::DivisionByZero);
+        assert_vm_err!(vm.eval_str("(/ 1 0.0)"), VmErrorKind::DivisionByZero);
+        assert_vm_err!(vm.eval_str("(/ 0)"), VmErrorKind::DivisionByZero);
+        assert_vm_err!(vm.eval_str("(/)"), VmErrorKind::MissingArgument);
+        assert_vm_err!(
             vm.eval_str(r#"(/ 1 "a")"#),
-            Err(VmErrorKind::InvalidType {
+            VmErrorKind::InvalidType {
                 expected: "number",
                 actual: Val::String("a".into()),
-            })
+            }
         );
     }
 
@@ -457,20 +457,14 @@ mod tests {
         assert_eq!(vm.eval_str("(mod -1 -3)"), Ok(Val::Int(-1)));
         assert_eq!(vm.eval_str("(mod 5.5 2)"), Ok(Val::Float(1.5)));
         assert_eq!(vm.eval_str("(mod -0.5 2)"), Ok(Val::Float(1.5)));
-        assert_eq!(vm.eval_str("(mod 10 0)"), Err(VmErrorKind::DivisionByZero));
-        assert_eq!(
-            vm.eval_str("(mod 10.0 0.0)"),
-            Err(VmErrorKind::DivisionByZero)
-        );
+        assert_vm_err!(vm.eval_str("(mod 10 0)"), VmErrorKind::DivisionByZero);
+        assert_vm_err!(vm.eval_str("(mod 10.0 0.0)"), VmErrorKind::DivisionByZero);
         assert_eq!(
             mod_fn(&[Val::Int(i64::MIN), Val::Int(-1)]),
             Err(VmErrorKind::IntegerOverflow)
         );
-        assert_eq!(vm.eval_str("(mod 1)"), Err(VmErrorKind::MissingArgument));
-        assert_eq!(
-            vm.eval_str("(mod 1 2 3)"),
-            Err(VmErrorKind::TooManyArguments)
-        );
+        assert_vm_err!(vm.eval_str("(mod 1)"), VmErrorKind::MissingArgument);
+        assert_vm_err!(vm.eval_str("(mod 1 2 3)"), VmErrorKind::TooManyArguments);
     }
 
     #[test]
@@ -483,18 +477,18 @@ mod tests {
             abs_fn(&[Val::Int(i64::MIN)]),
             Err(VmErrorKind::IntegerOverflow)
         );
-        assert_eq!(vm.eval_str("(abs)"), Err(VmErrorKind::MissingArgument));
-        assert_eq!(vm.eval_str("(abs 1 2)"), Err(VmErrorKind::TooManyArguments));
+        assert_vm_err!(vm.eval_str("(abs)"), VmErrorKind::MissingArgument);
+        assert_vm_err!(vm.eval_str("(abs 1 2)"), VmErrorKind::TooManyArguments);
 
         assert_eq!(vm.eval_str("(min 3 1 2)"), Ok(Val::Int(1)));
         assert_eq!(vm.eval_str("(min 3 1.5 2)"), Ok(Val::Float(1.5)));
         assert_eq!(vm.eval_str("(min 5)"), Ok(Val::Int(5)));
-        assert_eq!(vm.eval_str("(min)"), Err(VmErrorKind::MissingArgument));
+        assert_vm_err!(vm.eval_str("(min)"), VmErrorKind::MissingArgument);
 
         assert_eq!(vm.eval_str("(max 3 1 2)"), Ok(Val::Int(3)));
         assert_eq!(vm.eval_str("(max 1 3.5 2)"), Ok(Val::Float(3.5)));
         assert_eq!(vm.eval_str("(max 5)"), Ok(Val::Int(5)));
-        assert_eq!(vm.eval_str("(max)"), Err(VmErrorKind::MissingArgument));
+        assert_vm_err!(vm.eval_str("(max)"), VmErrorKind::MissingArgument);
     }
 
     #[test]
@@ -507,7 +501,7 @@ mod tests {
         assert_eq!(vm.eval_str("(<= 1 3 2)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(>= 3 2 2 1.5)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(>= 3 1 2)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(>)"), Err(VmErrorKind::MissingArgument));
+        assert_vm_err!(vm.eval_str("(>)"), VmErrorKind::MissingArgument);
     }
 
     #[test]
@@ -519,14 +513,14 @@ mod tests {
         assert_eq!(vm.eval_str(r#"(= "a" "a")"#), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(= #true #false)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(= (vec 1 2) (vec 1 2))"), Ok(Val::Bool(true)));
-        assert_eq!(vm.eval_str("(=)"), Err(VmErrorKind::MissingArgument));
+        assert_vm_err!(vm.eval_str("(=)"), VmErrorKind::MissingArgument);
 
         assert_eq!(vm.eval_str("(!= 1 2)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(!= 1 1)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(!= 1 1.0)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(!= 1 1 2)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(!= 1)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(!=)"), Err(VmErrorKind::MissingArgument));
+        assert_vm_err!(vm.eval_str("(!=)"), VmErrorKind::MissingArgument);
     }
 
     #[test]
@@ -553,11 +547,8 @@ mod tests {
             vm.eval_str("(define f (lambda (x) x)) (eq? f f)"),
             Ok(Val::Bool(true))
         );
-        assert_eq!(vm.eval_str("(eq? 1)"), Err(VmErrorKind::MissingArgument));
-        assert_eq!(
-            vm.eval_str("(eq? 1 2 3)"),
-            Err(VmErrorKind::TooManyArguments)
-        );
+        assert_vm_err!(vm.eval_str("(eq? 1)"), VmErrorKind::MissingArgument);
+        assert_vm_err!(vm.eval_str("(eq? 1 2 3)"), VmErrorKind::TooManyArguments);
     }
 
     #[test]
@@ -683,10 +674,10 @@ mod tests {
         assert_eq!(vm.eval_str("(not #false)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(not #true)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(not 0)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(not)"), Err(VmErrorKind::MissingArgument));
-        assert_eq!(
+        assert_vm_err!(vm.eval_str("(not)"), VmErrorKind::MissingArgument);
+        assert_vm_err!(
             vm.eval_str("(not #true #false)"),
-            Err(VmErrorKind::TooManyArguments)
+            VmErrorKind::TooManyArguments
         );
     }
 }

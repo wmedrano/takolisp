@@ -191,7 +191,7 @@ fn float_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Vm;
+    use crate::{Vm, error::assert_vm_err};
 
     #[test]
     fn type_predicates_and_type_of_classify_all_values() {
@@ -316,12 +316,12 @@ mod tests {
         assert_eq!(vm.eval_str("(int 3.9)"), Ok(Val::Int(3)));
         assert_eq!(vm.eval_str("(int -3.9)"), Ok(Val::Int(-3)));
         assert_eq!(vm.eval_str(r#"(int " -12 ")"#), Ok(Val::Int(-12)));
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(r#"(int "nope")"#),
-            Err(VmErrorKind::InvalidValue {
+            VmErrorKind::InvalidValue {
                 expected: "integer string",
                 actual: Val::String("nope".into()),
-            })
+            }
         );
         assert!(matches!(
             int_fn(&[Val::Float(f64::NAN)]),
@@ -341,23 +341,23 @@ mod tests {
             int_fn(&[Val::Float(1e30)]),
             Err(VmErrorKind::IntegerOverflow)
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(int #true)"),
-            Err(VmErrorKind::InvalidType {
+            VmErrorKind::InvalidType {
                 expected: "number or string",
                 actual: Val::Bool(true),
-            })
+            }
         );
 
         assert_eq!(vm.eval_str("(float 42)"), Ok(Val::Float(42.0)));
         assert_eq!(vm.eval_str("(float 3.5)"), Ok(Val::Float(3.5)));
         assert_eq!(vm.eval_str(r#"(float " 2.25 ")"#), Ok(Val::Float(2.25)));
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(r#"(float "nope")"#),
-            Err(VmErrorKind::InvalidValue {
+            VmErrorKind::InvalidValue {
                 expected: "float string",
                 actual: Val::String("nope".into()),
-            })
+            }
         );
     }
 }

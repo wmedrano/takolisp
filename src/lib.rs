@@ -5,7 +5,7 @@ use smol_str::SmolStr;
 use crate::{
     ast::Ast,
     compiler::Compiler,
-    error::{IoError, VmErrorKind},
+    error::{IoError, VmError, VmErrorKind},
     module::LoadState,
     upvalue::{OpenUpvalues, Upvalue},
     val::{
@@ -33,15 +33,6 @@ pub mod upvalue;
 pub mod val;
 
 pub use module::{Module, ModuleId};
-
-fn read_file_to_string(path: &std::path::Path) -> Result<SmolStr, IoError> {
-    std::fs::read_to_string(path)
-        .map(SmolStr::from)
-        .map_err(|err| IoError::ReadFile {
-            path: path.to_path_buf(),
-            kind: err.kind(),
-        })
-}
 
 #[derive(Default)]
 pub struct Vm {
@@ -94,11 +85,7 @@ impl Vm {
             .or_insert_with(|| Module::new(id.clone()))
     }
 
-    pub fn eval(
-        &mut self,
-        func: Val,
-        args: impl IntoIterator<Item = Val>,
-    ) -> Result<Val, VmErrorKind> {
+    pub fn eval(&mut self, func: Val, args: impl IntoIterator<Item = Val>) -> Result<Val, VmError> {
         // 1. Set up stack
         self.stack.clear();
         self.stack.extend(std::iter::once(func).chain(args));
@@ -121,18 +108,18 @@ impl Vm {
         self.run(call_frames)
     }
 
-    pub fn eval_str(&mut self, source: &str) -> Result<Val, VmErrorKind> {
+    pub fn eval_str(&mut self, source: &str) -> Result<Val, VmError> {
         self.eval_str_in(ModuleId::USER, source)
     }
 
-    pub fn eval_str_in(&mut self, module: ModuleId, source: &str) -> Result<Val, VmErrorKind> {
+    pub fn eval_str_in(&mut self, module: ModuleId, source: &str) -> Result<Val, VmError> {
         self.eval_source_in(module, SmolStr::from(source), false)
     }
 
-    pub fn load_file(&mut self, path: impl AsRef<std::path::Path>) -> Result<Val, VmErrorKind> {
+    pub fn load_file(&mut self, path: impl AsRef<std::path::Path>) -> Result<Val, VmError> {
         let path = path.as_ref();
         let module_id = ModuleId::file(path);
-        let source = read_file_to_string(path)?;
+        let source = read_file_to_string(path).map_err(VmErrorKind::from)?;
         self.module_or_init(&module_id)
             .set_load_state(LoadState::Loading);
         let eval_res = self.eval_source_in(module_id.clone(), source, true);
@@ -190,7 +177,7 @@ impl Vm {
         module_id: ModuleId,
         source: SmolStr,
         as_module: bool,
-    ) -> Result<Val, VmErrorKind> {
+    ) -> Result<Val, VmError> {
         let bytecode = self.compile_source_in(module_id, source, as_module)?;
         self.stack.clear();
         let mut call_frames = Vec::with_capacity(64);
@@ -205,7 +192,7 @@ impl Vm {
         self.run(call_frames)
     }
 
-    fn run(&mut self, mut call_frames: Vec<CallFrame>) -> Result<Val, VmErrorKind> {
+    fn run(&mut self, mut call_frames: Vec<CallFrame>) -> Result<Val, VmError> {
         let res = self.run_loop(&mut call_frames);
         for call_frame in call_frames.iter_mut() {
             std::mem::take(&mut call_frame.open_upvalues).close(&self.stack);
@@ -223,9 +210,9 @@ impl Vm {
                     }
                 }
             }
-            return Err(err);
+            return Err(err.into());
         }
-        res
+        res.map_err(Into::into)
     }
 
     fn run_loop(&mut self, call_frames: &mut Vec<CallFrame>) -> Result<Val, VmErrorKind> {
@@ -444,10 +431,22 @@ impl Vm {
     }
 }
 
+fn read_file_to_string(path: &std::path::Path) -> Result<SmolStr, IoError> {
+    std::fs::read_to_string(path)
+        .map(SmolStr::from)
+        .map_err(|err| IoError::ReadFile {
+            path: path.to_path_buf(),
+            kind: err.kind(),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::val::{Symbol, function::BytecodeFunctionBuilder};
+    use crate::{
+        error::assert_vm_err,
+        val::{Symbol, function::BytecodeFunctionBuilder},
+    };
 
     #[test]
     fn function_is_called() {
@@ -496,12 +495,12 @@ mod tests {
             Ok(Val::Bool(true))
         );
         assert_eq!(vm.eval_str("(and #true (define x 5) x)"), Ok(Val::Int(5)));
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(and #false (define y 5)) y"),
-            Err(VmErrorKind::SymbolNotFound {
+            VmErrorKind::SymbolNotFound {
                 module: ModuleId::USER,
                 name: Symbol::from("y"),
-            })
+            }
         );
     }
 
@@ -526,12 +525,12 @@ mod tests {
         assert_eq!(vm.eval_str("(+ (or #false 5 (1)) 10)"), Ok(Val::Int(15)));
         assert_eq!(vm.eval_str("(or #false (define x 5) (1))"), Ok(Val::Nil));
         assert_eq!(vm.eval_str("x"), Ok(Val::Int(5)));
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(or #true (define y 5)) y"),
-            Err(VmErrorKind::SymbolNotFound {
+            VmErrorKind::SymbolNotFound {
                 module: ModuleId::USER,
                 name: Symbol::from("y"),
-            })
+            }
         );
     }
 
@@ -571,61 +570,61 @@ mod tests {
     fn bytecode_function_checks_arity_on_eval() {
         let mut vm = Vm::new();
         let zero_arg_fn = vm.eval_str("(lambda () 1)").unwrap();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("((lambda () 1) 2)"),
-            Err(VmErrorKind::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: zero_arg_fn,
                 expected: 0,
                 actual: 1,
-            })
+            }
         );
         let two_arg_fn = vm.eval_str("(lambda (a b) a)").unwrap();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("((lambda (a b) a) 1)"),
-            Err(VmErrorKind::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: two_arg_fn,
                 expected: 2,
                 actual: 1,
-            })
+            }
         );
         let add_lambda = vm.eval_str("(lambda (a b) (+ a b))").unwrap();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("((lambda (a b) (+ a b)) 1 2 3)"),
-            Err(VmErrorKind::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: add_lambda,
                 expected: 2,
                 actual: 3,
-            })
+            }
         );
 
         vm.eval_str("(define (add a b) (+ a b))").unwrap();
         let add_fn = vm.eval_str("add").unwrap();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(add 1)"),
-            Err(VmErrorKind::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: add_fn,
                 expected: 2,
                 actual: 1,
-            })
+            }
         );
         assert_eq!(vm.eval_str("(add 1 2)"), Ok(Val::Int(3)));
 
         let func = vm.eval_str("(lambda (x) x)").unwrap();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(func.clone(), []),
-            Err(VmErrorKind::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: func.clone(),
                 expected: 1,
                 actual: 0,
-            })
+            }
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(func.clone(), [Val::Int(1), Val::Int(2)]),
-            Err(VmErrorKind::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: func.clone(),
                 expected: 1,
                 actual: 2,
-            })
+            }
         );
         assert_eq!(vm.eval(func, [Val::Int(42)]), Ok(Val::Int(42)));
     }
@@ -641,20 +640,17 @@ mod tests {
             .build()
             .into(),
         );
-        assert_eq!(vm.eval(func, []), Err(VmErrorKind::StackUnderflow));
+        assert_vm_err!(vm.eval(func, []), VmErrorKind::StackUnderflow);
     }
 
     #[test]
     fn evaluating_non_callable_value_returns_not_callable_error() {
         let mut vm = Vm::new();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(Val::Int(42), []),
-            Err(VmErrorKind::NotCallable(Val::Int(42)))
+            VmErrorKind::NotCallable(Val::Int(42))
         );
-        assert_eq!(
-            vm.eval_str("(1 2)"),
-            Err(VmErrorKind::NotCallable(Val::Int(1)))
-        );
+        assert_vm_err!(vm.eval_str("(1 2)"), VmErrorKind::NotCallable(Val::Int(1)));
     }
 
     #[test]
@@ -850,20 +846,20 @@ mod tests {
             .unwrap();
 
         assert_eq!(vm.eval(add5.clone(), [Val::Int(7)]), Ok(Val::Int(12)));
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(add5.clone(), []),
-            Err(VmErrorKind::ArityMismatch {
+            VmErrorKind::ArityMismatch {
                 func: add5,
                 expected: 1,
                 actual: 0,
-            })
+            }
         );
     }
 
     #[test]
     fn escaping_closure_preserves_upvalues_after_enclosing_frame_errors() {
         let mut vm = Vm::new();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(
                 "
                 (define saved (begin))
@@ -873,7 +869,7 @@ mod tests {
                  42)
                 "
             ),
-            Err(VmErrorKind::DivisionByZero)
+            VmErrorKind::DivisionByZero
         );
         assert_eq!(vm.eval_str("(saved)"), Ok(Val::Int(42)));
     }
@@ -904,10 +900,7 @@ mod tests {
             .build()
             .into(),
         );
-        assert_eq!(
-            vm.eval(bad_local_outer, []),
-            Err(VmErrorKind::StackUnderflow)
-        );
+        assert_vm_err!(vm.eval(bad_local_outer, []), VmErrorKind::StackUnderflow);
 
         // Out-of-bounds parent capture in MakeClosure
         let bad_capture_inner = Shared::new(
@@ -929,10 +922,7 @@ mod tests {
             .build()
             .into(),
         );
-        assert_eq!(
-            vm.eval(bad_capture_outer, []),
-            Err(VmErrorKind::StackUnderflow)
-        );
+        assert_vm_err!(vm.eval(bad_capture_outer, []), VmErrorKind::StackUnderflow);
 
         // Out-of-bounds LookupUpvalue
         let bad_lookup = Val::BytecodeFunction(
@@ -943,7 +933,7 @@ mod tests {
             .build()
             .into(),
         );
-        assert_eq!(vm.eval(bad_lookup, []), Err(VmErrorKind::StackUnderflow));
+        assert_vm_err!(vm.eval(bad_lookup, []), VmErrorKind::StackUnderflow);
 
         // Popping below an open upvalue before Return closes safely without panicking
         let inner = Shared::new(
@@ -967,9 +957,9 @@ mod tests {
             .build()
             .into(),
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(pop_below_upvalue, [Val::Int(1)]),
-            Err(VmErrorKind::StackUnderflow)
+            VmErrorKind::StackUnderflow
         );
     }
 
@@ -1181,10 +1171,7 @@ mod tests {
             .into(),
         );
 
-        assert_eq!(
-            vm.eval(func, []),
-            Err(VmErrorKind::ModuleNotFound(missing_mod))
-        );
+        assert_vm_err!(vm.eval(func, []), VmErrorKind::ModuleNotFound(missing_mod));
     }
 
     #[test]
@@ -1234,13 +1221,13 @@ mod tests {
     fn importing_different_module_under_existing_alias_is_error() {
         let mut vm = vm_with_loaded_modules(&["lib/math.tl", "lib/other.tl"]);
         vm.eval_str(r#"(import "lib/math.tl" as m)"#).unwrap();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str(r#"(import "lib/other.tl" as m)"#),
-            Err(VmErrorKind::ImportAliasConflict {
+            VmErrorKind::ImportAliasConflict {
                 alias: "m".into(),
                 existing: ModuleId::file("lib/math.tl"),
                 new: ModuleId::file("lib/other.tl"),
-            })
+            }
         );
         assert_eq!(
             vm.eval_str("(m.inc 1)"),
@@ -1252,25 +1239,22 @@ mod tests {
     #[test]
     fn eval_str_returns_parse_error_instead_of_panicking() {
         let mut vm = Vm::new();
-        assert!(matches!(
-            vm.eval_str(".foo"),
-            Err(VmErrorKind::ParseError { .. })
-        ));
-        assert!(matches!(
+        assert_vm_err!(vm.eval_str(".foo"), matches VmErrorKind::ParseError { .. });
+        assert_vm_err!(
             vm.eval_str("(import)"),
-            Err(VmErrorKind::ParseError { .. })
-        ));
+            matches VmErrorKind::ParseError { .. }
+        );
     }
 
     #[test]
     fn lookup_of_uninitialized_define_returns_symbol_not_found() {
         let mut vm = Vm::new();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(define (f) g) (f) (define g 42)"),
-            Err(VmErrorKind::SymbolNotFound {
+            VmErrorKind::SymbolNotFound {
                 module: ModuleId::USER,
                 name: Symbol::from("g"),
-            })
+            }
         );
     }
 
@@ -1315,10 +1299,7 @@ mod tests {
             .into(),
         );
 
-        assert_eq!(
-            vm.eval(func, []),
-            Err(VmErrorKind::ModuleNotFound(missing_mod))
-        );
+        assert_vm_err!(vm.eval(func, []), VmErrorKind::ModuleNotFound(missing_mod));
     }
 
     #[test]
@@ -1362,12 +1343,12 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         let mut vm = Vm::new();
-        assert_eq!(
+        assert_vm_err!(
             vm.load_file(&path),
-            Err(VmErrorKind::IoError(IoError::ReadFile {
+            VmErrorKind::IoError(IoError::ReadFile {
                 path,
                 kind: std::io::ErrorKind::NotFound,
-            }))
+            })
         );
     }
 
@@ -1390,15 +1371,15 @@ mod tests {
             .build()
             .into(),
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(func, []),
-            Err(VmErrorKind::ModuleLoadError {
+            VmErrorKind::ModuleLoadError {
                 path: path.clone(),
                 error: Box::new(VmErrorKind::IoError(IoError::ReadFile {
                     path,
                     kind: std::io::ErrorKind::NotFound,
                 })),
-            })
+            }
         );
     }
 
@@ -1458,12 +1439,12 @@ mod tests {
         let result = vm.load_file(&path);
 
         let _ = std::fs::remove_file(&path);
-        assert_eq!(
+        assert_vm_err!(
             result,
-            Err(VmErrorKind::ModuleLoadError {
+            VmErrorKind::ModuleLoadError {
                 path: path.clone(),
                 error: Box::new(VmErrorKind::CircularImport(path.clone())),
-            })
+            }
         );
         assert_eq!(
             vm.module(&ModuleId::file(&path)).unwrap().load_state(),
@@ -1489,9 +1470,9 @@ mod tests {
 
         let _ = std::fs::remove_file(&path_a);
         let _ = std::fs::remove_file(&path_b);
-        assert_eq!(
+        assert_vm_err!(
             result,
-            Err(VmErrorKind::ModuleLoadError {
+            VmErrorKind::ModuleLoadError {
                 path: path_a.clone(),
                 error: Box::new(VmErrorKind::ModuleLoadError {
                     path: path_b.clone(),
@@ -1500,7 +1481,7 @@ mod tests {
                         error: Box::new(VmErrorKind::CircularImport(path_a.clone())),
                     }),
                 }),
-            })
+            }
         );
         assert_eq!(
             vm.module(&ModuleId::file(&path_a)).unwrap().load_state(),
@@ -1526,7 +1507,7 @@ mod tests {
         let result = vm.eval_str(&format!(r#"(import "{escaped_path}" as bad)"#));
 
         let _ = std::fs::remove_file(&path);
-        assert!(matches!(result, Err(VmErrorKind::ModuleLoadError { .. })));
+        assert_vm_err!(result, matches VmErrorKind::ModuleLoadError { .. });
         assert_eq!(
             vm.module(&ModuleId::file(&path)).unwrap().load_state(),
             LoadState::Unloaded

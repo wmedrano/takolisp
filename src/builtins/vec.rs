@@ -83,7 +83,7 @@ fn vec_clear_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Vm;
+    use crate::{Vm, error::assert_vm_err};
 
     #[test]
     fn empty_and_populated_vecs_preserve_elements() {
@@ -129,17 +129,17 @@ mod tests {
     #[test]
     fn vec_mutators_with_invalid_args_or_bounds_return_errors() {
         let mut vm = Vm::new();
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(vec-push! (vec 1))"),
-            Err(VmErrorKind::MissingArgument)
+            VmErrorKind::MissingArgument
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(vec-set! (vec 1) 1 99)"),
-            Err(VmErrorKind::IndexOutOfBounds { index: 1, len: 1 })
+            VmErrorKind::IndexOutOfBounds { index: 1, len: 1 }
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval_str("(vec-set! (vec 1) -1 99)"),
-            Err(VmErrorKind::IndexOutOfBounds { index: -1, len: 1 })
+            VmErrorKind::IndexOutOfBounds { index: -1, len: 1 }
         );
     }
 
@@ -150,27 +150,27 @@ mod tests {
         let val = Val::Vec(vec.clone());
         let _guard = vec.borrow_mut();
 
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(
                 Val::NativeFunction(&VEC_PUSH_FN),
                 [val.clone(), Val::Int(2)]
             ),
-            Err(VmErrorKind::BorrowConflict)
+            VmErrorKind::BorrowConflict
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(
                 Val::NativeFunction(&VEC_SET_FN),
                 [val.clone(), Val::Int(0), Val::Int(9)]
             ),
-            Err(VmErrorKind::BorrowConflict)
+            VmErrorKind::BorrowConflict
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(Val::NativeFunction(&VEC_POP_FN), [val.clone()]),
-            Err(VmErrorKind::BorrowConflict)
+            VmErrorKind::BorrowConflict
         );
-        assert_eq!(
+        assert_vm_err!(
             vm.eval(Val::NativeFunction(&VEC_CLEAR_FN), [val]),
-            Err(VmErrorKind::BorrowConflict)
+            VmErrorKind::BorrowConflict
         );
     }
 }
