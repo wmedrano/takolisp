@@ -10,7 +10,7 @@ use function::BytecodeFunctionBuilder;
 use function::{BytecodeFunction, NativeFunction};
 pub use shared::{BorrowError, BorrowMutError, Shared, SharedMut, SharedRef, SharedRefMut};
 
-use crate::val::function::ClosureFunction;
+use crate::{Vm, val::function::ClosureFunction};
 
 /// Contains a value from the Vm.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -84,14 +84,14 @@ impl Val {
         matches!(self, Val::Bool(false))
     }
 
-    pub fn formatted<'a>(&'a self, vm: &'a crate::Vm) -> FormattedVal<'a> {
+    pub fn formatted<'a>(&'a self, vm: &'a Vm) -> FormattedVal<'a> {
         FormattedVal { val: self, vm }
     }
 
-    pub(crate) fn fmt_display(
+    pub fn fmt_display(
         &self,
         f: &mut std::fmt::Formatter<'_>,
-        vm: Option<&crate::Vm>,
+        vm: Option<&Vm>,
     ) -> std::fmt::Result {
         const MAX_DEPTH: usize = 10;
         self.display(f, vm, MAX_DEPTH)
@@ -100,7 +100,7 @@ impl Val {
     fn display(
         &self,
         f: &mut std::fmt::Formatter<'_>,
-        _vm: Option<&crate::Vm>,
+        _vm: Option<&Vm>,
         max_depth: usize,
     ) -> std::fmt::Result {
         match self {
@@ -185,12 +185,12 @@ impl Val {
     fn fmt_debug(
         &self,
         f: &mut std::fmt::Formatter<'_>,
-        vm: &crate::Vm,
+        vm: &Vm,
         max_depth: usize,
     ) -> std::fmt::Result {
         struct DepthDebug<'a> {
             val: &'a Val,
-            vm: &'a crate::Vm,
+            vm: &'a Vm,
             max_depth: usize,
         }
         impl std::fmt::Debug for DepthDebug<'_> {
@@ -253,11 +253,11 @@ impl Val {
     }
 }
 
-/// Formats a [`Val`] using context from a [`Vm`](crate::Vm).
+/// Formats a [`Val`] using context from a [`Vm`].
 #[derive(Clone, Copy)]
 pub struct FormattedVal<'a> {
     val: &'a Val,
-    vm: &'a crate::Vm,
+    vm: &'a Vm,
 }
 
 impl std::fmt::Display for FormattedVal<'_> {
@@ -275,7 +275,7 @@ impl std::fmt::Debug for FormattedVal<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::error::VmErrorKind;
+    use crate::{Vm, error::VmErrorKind};
 
     use super::*;
 
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn primitives_display_as_lisp_literals() {
-        let vm = crate::Vm::new();
+        let vm = Vm::new();
         assert_eq!(Val::Nil.formatted(&vm).to_string(), "nil");
         assert_eq!(Val::Undefined.formatted(&vm).to_string(), "#<undefined>");
         assert_eq!(Val::Bool(true).formatted(&vm).to_string(), "#true");
@@ -326,8 +326,8 @@ mod tests {
 
     #[test]
     fn functions_display_with_tag_and_optional_name() {
-        let mut vm = crate::Vm::new();
-        fn noop(_: &crate::Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
+        let mut vm = Vm::new();
+        fn noop(_: &Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static NATIVE: NativeFunction = NativeFunction::new("", noop, "");
@@ -381,7 +381,7 @@ mod tests {
 
     #[test]
     fn proper_and_dotted_pairs_display_as_lisp_lists() {
-        let vm = crate::Vm::new();
+        let vm = Vm::new();
         assert_eq!(Val::list([]).formatted(&vm).to_string(), "nil");
         assert_eq!(Val::list([Val::Int(1)]).formatted(&vm).to_string(), "(1)");
         assert_eq!(
@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn shared_non_cyclic_pairs_display_without_truncation() {
-        let vm = crate::Vm::new();
+        let vm = Vm::new();
         let shared = Val::list([Val::Int(1)]);
         assert_eq!(
             Val::list([shared.clone(), shared])
@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn deeply_nested_and_cyclic_pairs_truncate_with_ellipsis() {
-        let vm = crate::Vm::new();
+        let vm = Vm::new();
         let mut deep = Val::Int(1);
         for _ in 0..100 {
             deep = Val::pair(deep, Val::Nil);
@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn mutably_borrowed_pair_displays_without_panicking() {
-        let vm = crate::Vm::new();
+        let vm = Vm::new();
         let pair = SharedMut::new(Pair::new(Val::Int(1), Val::Nil));
         let val = Val::Pair(pair.clone());
         let _guard = pair.borrow_mut();
@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn vecs_display_with_vec_constructor() {
-        let vm = crate::Vm::new();
+        let vm = Vm::new();
         let empty = Val::Vec(vec![].into());
         let nested = Val::Vec(
             vec![
@@ -475,7 +475,7 @@ mod tests {
 
     #[test]
     fn nested_vecs_beyond_max_depth_truncate_with_ellipsis() {
-        let vm = crate::Vm::new();
+        let vm = Vm::new();
         let mut deep = Val::Int(1);
         for _ in 0..100 {
             deep = Val::Vec(vec![deep].into());
@@ -486,7 +486,7 @@ mod tests {
 
     #[test]
     fn mutably_borrowed_vec_displays_without_panicking() {
-        let vm = crate::Vm::new();
+        let vm = Vm::new();
         let items = SharedMut::new(vec![Val::Int(1)]);
         let val = Val::Vec(items.clone());
         let _guard = items.borrow_mut();

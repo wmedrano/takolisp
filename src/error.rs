@@ -2,6 +2,7 @@ use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use smol_str::SmolStr;
 
 use crate::{
+    Vm,
     compiler::CompilerError,
     val::{BorrowError, BorrowMutError, Symbol, Val},
 };
@@ -13,15 +14,11 @@ pub struct VmError {
 }
 
 impl VmError {
-    pub fn formatted<'a>(&'a self, vm: &'a crate::Vm) -> FormattedVmError<'a> {
+    pub fn formatted<'a>(&'a self, vm: &'a Vm) -> FormattedVmError<'a> {
         FormattedVmError { err: self, vm }
     }
 
-    fn fmt_with(
-        &self,
-        f: &mut std::fmt::Formatter<'_>,
-        vm: Option<&crate::Vm>,
-    ) -> std::fmt::Result {
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, vm: Option<&Vm>) -> std::fmt::Result {
         self.kind.fmt_with(f, vm)?;
         if !self.stack_trace.is_empty() {
             f.write_str("\n")?;
@@ -31,11 +28,11 @@ impl VmError {
     }
 }
 
-/// Formats a [`VmError`] using context from a [`Vm`](crate::Vm).
+/// Formats a [`VmError`] using context from a [`Vm`].
 #[derive(Clone, Copy)]
 pub struct FormattedVmError<'a> {
     err: &'a VmError,
-    vm: &'a crate::Vm,
+    vm: &'a Vm,
 }
 
 impl std::fmt::Display for FormattedVmError<'_> {
@@ -68,11 +65,7 @@ impl StackTrace {
         self.frames.is_empty()
     }
 
-    fn fmt_with(
-        &self,
-        f: &mut std::fmt::Formatter<'_>,
-        vm: Option<&crate::Vm>,
-    ) -> std::fmt::Result {
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, vm: Option<&Vm>) -> std::fmt::Result {
         if self.frames.is_empty() {
             return Ok(());
         }
@@ -105,11 +98,7 @@ impl StackFrame {
         }
     }
 
-    fn fmt_with(
-        &self,
-        f: &mut std::fmt::Formatter<'_>,
-        vm: Option<&crate::Vm>,
-    ) -> std::fmt::Result {
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, vm: Option<&Vm>) -> std::fmt::Result {
         self.func.fmt_display(f, vm)?;
         if let Some(module) = self.module() {
             write!(f, " ({module})")?;
@@ -198,11 +187,7 @@ pub enum VmErrorKind {
 }
 
 impl VmErrorKind {
-    fn fmt_with(
-        &self,
-        f: &mut std::fmt::Formatter<'_>,
-        vm: Option<&crate::Vm>,
-    ) -> std::fmt::Result {
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, vm: Option<&Vm>) -> std::fmt::Result {
         match self {
             VmErrorKind::StackUnderflow => f.write_str("stack underflow"),
             VmErrorKind::StackOverflow => f.write_str("stack overflow"),
@@ -381,7 +366,7 @@ pub(crate) use assert_vm_err;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::val::function::BytecodeFunctionBuilder;
+    use crate::{Vm, val::function::BytecodeFunctionBuilder};
 
     #[test]
     fn arity_mismatch_is_readable() {
@@ -450,7 +435,7 @@ mod tests {
 
     #[test]
     fn parse_error_displays_source_line_and_caret() {
-        let mut vm = crate::Vm::new();
+        let mut vm = Vm::new();
 
         let err = vm.eval_str("(define m.x 1)").unwrap_err();
         assert_eq!(
@@ -510,7 +495,7 @@ mod tests {
 
     #[test]
     fn vm_error_displays_rust_style_stack_trace() {
-        let mut vm = crate::Vm::new();
+        let mut vm = Vm::new();
         let math_mod = crate::ModuleId::file("lib/math.tl");
         vm.eval_str_in(math_mod.clone(), "(define (boom) (/ 1 0))")
             .unwrap();
@@ -551,7 +536,7 @@ mod tests {
 
     #[test]
     fn stack_trace_display_handles_empty_and_moduleless_frames() {
-        fn noop(_: &crate::Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static NATIVE: crate::val::function::NativeFunction =
