@@ -59,12 +59,12 @@ struct CallFrame {
     kind: FrameKind,
     return_address: ReturnAddress,
     module_id: ModuleId,
-    func: Val,
     instructions: Shared<[Instruction]>,
     instruction_idx: usize,
     stack_start: usize,
     upvalues: Shared<[SharedMut<Upvalue>]>,
     open_upvalues: OpenUpvalues,
+    func_val: Val,
 }
 
 impl Vm {
@@ -87,10 +87,15 @@ impl Vm {
             .or_insert_with(|| Module::new(id.clone()))
     }
 
-    pub fn eval(&mut self, func: Val, args: impl IntoIterator<Item = Val>) -> Result<Val, VmError> {
+    pub fn eval(
+        &mut self,
+        func_val: Val,
+        args: impl IntoIterator<Item = Val>,
+    ) -> Result<Val, VmError> {
         // 1. Set up stack
         self.stack.clear();
-        self.stack.extend(std::iter::once(func.clone()).chain(args));
+        self.stack
+            .extend(std::iter::once(func_val.clone()).chain(args));
 
         // 2. Set up call frame with synthesized instruction that evaluates function.
         let instructions = [Instruction::Eval(self.stack.len() - 1)].into();
@@ -99,12 +104,12 @@ impl Vm {
             kind: FrameKind::EvalTrampoline,
             return_address: ReturnAddress::Exit,
             module_id: ModuleId::USER,
-            func,
             instructions,
             instruction_idx: 0,
             stack_start: 0,
             upvalues: Shared::default(),
             open_upvalues: OpenUpvalues::default(),
+            func_val,
         });
 
         // 3. Run VM to completion.
@@ -151,32 +156,6 @@ impl Vm {
         Ok(bytecode)
     }
 
-    fn push_call_frame<'a>(
-        &mut self,
-        call_frames: &'a mut Vec<CallFrame>,
-        func: Val,
-        bytecode: &BytecodeFunction,
-        upvalues: Shared<[SharedMut<Upvalue>]>,
-        kind: FrameKind,
-        return_address: ReturnAddress,
-        stack_start: usize,
-    ) -> &'a mut CallFrame {
-        self.stack
-            .extend(std::iter::repeat_n(Val::Undefined, bytecode.locals_count()));
-        call_frames.push(CallFrame {
-            kind,
-            return_address,
-            module_id: bytecode.module().clone(),
-            func,
-            instructions: bytecode.instructions().clone(),
-            instruction_idx: 0,
-            stack_start,
-            upvalues,
-            open_upvalues: OpenUpvalues::default(),
-        });
-        call_frames.last_mut().expect("just pushed a call frame")
-    }
-
     fn eval_source_in(
         &mut self,
         module_id: ModuleId,
@@ -184,18 +163,21 @@ impl Vm {
         as_module: bool,
     ) -> Result<Val, VmError> {
         let bytecode = Shared::new(self.compile_source_in(module_id, source, as_module)?);
-        let func = Val::BytecodeFunction(bytecode.clone());
         self.stack.clear();
         let mut call_frames = Vec::with_capacity(64);
-        self.push_call_frame(
-            &mut call_frames,
-            func,
-            &bytecode,
-            Shared::default(), // no upvalues
-            FrameKind::Normal,
-            ReturnAddress::Exit,
-            0,
-        );
+        self.stack
+            .extend(std::iter::repeat_n(Val::Undefined, bytecode.locals_count()));
+        call_frames.push(CallFrame {
+            kind: FrameKind::Normal,
+            return_address: ReturnAddress::Exit,
+            module_id: bytecode.module().clone(),
+            instructions: bytecode.instructions().clone(),
+            instruction_idx: 0,
+            stack_start: 0,
+            upvalues: Shared::default(),
+            open_upvalues: OpenUpvalues::default(),
+            func_val: Val::BytecodeFunction(bytecode),
+        });
         self.run(call_frames)
     }
 
@@ -209,7 +191,7 @@ impl Vm {
             for frame in call_frames.drain(..).rev() {
                 if frame.kind != FrameKind::EvalTrampoline {
                     frames.push(StackFrame {
-                        func: frame.func.clone(),
+                        func: frame.func_val,
                     });
                 }
                 if frame.kind == FrameKind::ModuleImport {
@@ -371,19 +353,25 @@ impl Vm {
                                 error: Box::new(err),
                             })?,
                     );
-                    let func = Val::BytecodeFunction(bytecode.clone());
+                    let func_val = Val::BytecodeFunction(bytecode.clone());
                     self.module_or_init(&module_id)
                         .set_load_state(LoadState::Loading);
                     let stack_start = self.stack.len();
-                    call_frame = self.push_call_frame(
-                        call_frames,
-                        func,
-                        &bytecode,
-                        Shared::default(), // no upvalues
-                        FrameKind::ModuleImport,
-                        ReturnAddress::Discard,
+                    self.stack
+                        .extend(std::iter::repeat_n(Val::Undefined, bytecode.locals_count()));
+                    let new_call_frame = CallFrame {
+                        kind: FrameKind::ModuleImport,
+                        return_address: ReturnAddress::Discard,
+                        module_id: bytecode.module().clone(),
+                        instructions: bytecode.instructions().clone(),
+                        instruction_idx: 0,
                         stack_start,
-                    );
+                        upvalues: Shared::default(),
+                        open_upvalues: OpenUpvalues::default(),
+                        func_val,
+                    };
+                    call_frames.push(new_call_frame);
+                    call_frame = call_frames.last_mut().expect("just pushed a call frame");
                 }
                 Instruction::Return => {
                     let returning_frame = call_frames.pop().ok_or(VmErrorKind::StackUnderflow)?;
@@ -414,58 +402,58 @@ impl Vm {
         let func_idx = stack_start
             .checked_sub(1)
             .ok_or(VmErrorKind::StackUnderflow)?;
-        let func_val = &self.stack[func_idx];
-        match func_val {
+        let func_val = self.stack[func_idx].clone();
+        let (bytecode_function, upvalues) = match &func_val {
             Val::NativeFunction(native_function) => {
                 let args = &self.stack[stack_start..];
                 let ret = native_function.eval(args).inspect_err(|_| {
-                    let func = func_val.clone();
                     let kind = FrameKind::Normal;
                     let return_address = ReturnAddress::Stack(func_idx);
                     call_frames.push(CallFrame {
                         kind,
                         return_address,
                         module_id: ModuleId::GLOBAL,
-                        func,
                         instructions: Shared::default(),
                         instruction_idx: 0,
                         stack_start,
                         upvalues: Shared::default(),
                         open_upvalues: OpenUpvalues::default(),
+                        func_val,
                     });
                 })?;
                 self.stack[func_idx] = ret;
                 self.stack.truncate(stack_start);
-                call_frames.last_mut().ok_or(VmErrorKind::StackUnderflow)
+                return call_frames.last_mut().ok_or(VmErrorKind::StackUnderflow);
             }
             Val::BytecodeFunction(bytecode_function) => {
-                bytecode_function.validate_arity(func_val, n)?;
-                let bytecode_function = bytecode_function.clone();
-                Ok(self.push_call_frame(
-                    call_frames,
-                    func_val.clone(),
-                    &bytecode_function,
-                    Shared::default(), // no upvalues
-                    FrameKind::Normal,
-                    ReturnAddress::Stack(func_idx),
-                    stack_start,
-                ))
+                let upvalues = Shared::default();
+                (bytecode_function, upvalues)
             }
             Val::ClosureFunction(closure_function) => {
-                closure_function.bytecode.validate_arity(&func_val, n)?;
-                let bytecode_function = closure_function.bytecode.clone();
-                Ok(self.push_call_frame(
-                    call_frames,
-                    func_val.clone(),
-                    &bytecode_function,
-                    closure_function.upvalues.clone(),
-                    FrameKind::Normal,
-                    ReturnAddress::Stack(func_idx),
-                    stack_start,
-                ))
+                let bytecode_function = &closure_function.bytecode;
+                let upvalues = closure_function.upvalues.clone();
+                (bytecode_function, upvalues)
             }
-            other => Err(VmErrorKind::NotCallable(other.clone())),
-        }
+            other => return Err(VmErrorKind::NotCallable(other.clone())),
+        };
+        bytecode_function.validate_arity(&func_val, n)?;
+        self.stack.extend(std::iter::repeat_n(
+            Val::Undefined,
+            bytecode_function.locals_count(),
+        ));
+        let new_call_frame = CallFrame {
+            kind: FrameKind::Normal,
+            return_address: ReturnAddress::Stack(func_idx),
+            module_id: bytecode_function.module().clone(),
+            instructions: bytecode_function.instructions().clone(),
+            instruction_idx: 0,
+            stack_start,
+            upvalues,
+            open_upvalues: OpenUpvalues::default(),
+            func_val,
+        };
+        call_frames.push(new_call_frame);
+        Ok(call_frames.last_mut().expect("just pushed a call frame"))
     }
 }
 
