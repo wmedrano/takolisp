@@ -312,12 +312,13 @@ mod tests {
 
     #[test]
     fn boolean_like_identifiers_return_symbols() {
+        let mut symbols = SymbolTable::new();
         for source in ["true", "false", "#trueish", "#falsehood", "#True", "#FALSE"] {
-            assert_eq!(
-                read_one(source),
-                Some(Ok(Val::Symbol(Symbol::new_inline(source)))),
-                "{source}"
-            );
+            let expected = symbols.intern(source);
+            let mut reader = ValReader::new(&mut symbols).iter(source);
+            let val = reader.next();
+            assert!(reader.next().is_none());
+            assert_eq!(val, Some(Ok(Val::Symbol(expected))), "{source}");
         }
     }
 

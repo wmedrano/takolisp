@@ -2,7 +2,21 @@ use std::collections::HashMap;
 
 use crate::val::Shared;
 
-const MAX_INLINE_LEN: usize = 15;
+const MAX_INLINE_LEN: usize = 7;
+
+const STATIC_SYMBOLS: &[&str] = &[
+    "undefined",
+    "set-car!",
+    "set-cdr!",
+    "str-slice",
+    "str-split",
+    "str-contains?",
+    "str-trim",
+    "vec-push!",
+    "vec-pop!",
+    "vec-set!",
+    "vec-clear!",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -15,15 +29,8 @@ enum SymbolTag {
     Inline5 = 5,
     Inline6 = 6,
     Inline7 = 7,
-    Inline8 = 8,
-    Inline9 = 9,
-    Inline10 = 10,
-    Inline11 = 11,
-    Inline12 = 12,
-    Inline13 = 13,
-    Inline14 = 14,
-    Inline15 = 15,
-    Interned = 16,
+    Static = 8,
+    Interned = 9,
 }
 
 impl SymbolTag {
@@ -37,31 +44,25 @@ impl SymbolTag {
             5 => Some(Self::Inline5),
             6 => Some(Self::Inline6),
             7 => Some(Self::Inline7),
-            8 => Some(Self::Inline8),
-            9 => Some(Self::Inline9),
-            10 => Some(Self::Inline10),
-            11 => Some(Self::Inline11),
-            12 => Some(Self::Inline12),
-            13 => Some(Self::Inline13),
-            14 => Some(Self::Inline14),
-            15 => Some(Self::Inline15),
             _ => None,
         }
     }
 
     const fn inline_len(self) -> Option<usize> {
         match self {
-            Self::Interned => None,
+            Self::Static | Self::Interned => None,
             tag => Some(tag as usize),
         }
     }
 }
 
-/// Compact, [`Copy`] symbol representation (16 bytes with a tag niche so
-/// [`Val`](crate::val::Val) also remains 16 bytes).
+/// Compact, 8-byte [`Copy`] symbol representation.
 ///
-/// Symbols up to 15 UTF-8 bytes are stored inline; longer symbols are interned
-/// in a [`SymbolTable`] and stored as a `u32` ID.
+/// - Symbols up to 7 UTF-8 bytes are stored inline.
+/// - Preallocated common names (such as `"undefined"` and longer builtin names)
+///   are referenced by a static `u32` ID with zero heap allocation.
+/// - All other longer symbols are deduplicated in [`SymbolTable`] and stored
+///   as an interned `u32` ID.
 #[derive(Clone, Copy, Eq)]
 #[repr(C, align(8))]
 pub struct Symbol {
@@ -71,8 +72,8 @@ pub struct Symbol {
 
 impl Symbol {
     #[inline]
-    fn as_words(self) -> (u64, u64) {
-        let lo = u64::from_ne_bytes([
+    fn as_u64(self) -> u64 {
+        u64::from_ne_bytes([
             self.tag as u8,
             self.data[0],
             self.data[1],
@@ -81,19 +82,9 @@ impl Symbol {
             self.data[4],
             self.data[5],
             self.data[6],
-        ]);
-        let hi = u64::from_ne_bytes([
-            self.data[7],
-            self.data[8],
-            self.data[9],
-            self.data[10],
-            self.data[11],
-            self.data[12],
-            self.data[13],
-            self.data[14],
-        ]);
-        (lo, hi)
+        ])
     }
+
     pub const fn try_inline(s: &str) -> Option<Self> {
         let bytes = s.as_bytes();
         let Some(tag) = SymbolTag::from_inline_len(bytes.len()) else {
@@ -111,7 +102,42 @@ impl Symbol {
     pub const fn new_inline(s: &str) -> Self {
         match Self::try_inline(s) {
             Some(sym) => sym,
-            None => panic!("inline symbol exceeds 15 bytes"),
+            None => panic!("inline symbol exceeds 7 bytes"),
+        }
+    }
+
+    pub const fn try_static(s: &str) -> Option<Self> {
+        const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+            if a.len() != b.len() {
+                return false;
+            }
+            let mut i = 0;
+            while i < a.len() {
+                if a[i] != b[i] {
+                    return false;
+                }
+                i += 1;
+            }
+            true
+        }
+
+        if let Some(inline) = Self::try_inline(s) {
+            return Some(inline);
+        }
+        let mut i = 0;
+        while i < STATIC_SYMBOLS.len() {
+            if bytes_eq(s.as_bytes(), STATIC_SYMBOLS[i].as_bytes()) {
+                return Some(Self::from_static_id(i as u32));
+            }
+            i += 1;
+        }
+        None
+    }
+
+    pub const fn new_static(s: &str) -> Self {
+        match Self::try_static(s) {
+            Some(sym) => sym,
+            None => panic!("symbol is neither inline (<= 7 bytes) nor preallocated"),
         }
     }
 
@@ -120,7 +146,31 @@ impl Symbol {
         Some(std::str::from_utf8(&self.data[..len]).expect("inline symbol is valid UTF-8"))
     }
 
-    fn from_interned_id(id: u32) -> Self {
+    pub fn as_static_str(&self) -> Option<&str> {
+        if let Some(s) = self.as_inline_str() {
+            return Some(s);
+        }
+        if self.tag == SymbolTag::Static {
+            let id = self.id_bytes();
+            return STATIC_SYMBOLS.get(id as usize).copied();
+        }
+        None
+    }
+
+    const fn from_static_id(id: u32) -> Self {
+        let mut data = [0u8; MAX_INLINE_LEN];
+        let bytes = id.to_ne_bytes();
+        data[0] = bytes[0];
+        data[1] = bytes[1];
+        data[2] = bytes[2];
+        data[3] = bytes[3];
+        Self {
+            tag: SymbolTag::Static,
+            data,
+        }
+    }
+
+    const fn from_interned_id(id: u32) -> Self {
         let mut data = [0u8; MAX_INLINE_LEN];
         let bytes = id.to_ne_bytes();
         data[0] = bytes[0];
@@ -133,14 +183,14 @@ impl Symbol {
         }
     }
 
-    pub(crate) fn interned_id(self) -> Option<u32> {
-        if self.tag == SymbolTag::Interned {
-            Some(u32::from_ne_bytes([
-                self.data[0],
-                self.data[1],
-                self.data[2],
-                self.data[3],
-            ]))
+    #[inline]
+    const fn id_bytes(self) -> u32 {
+        u32::from_ne_bytes([self.data[0], self.data[1], self.data[2], self.data[3]])
+    }
+
+    pub(crate) const fn interned_id(self) -> Option<u32> {
+        if matches!(self.tag, SymbolTag::Interned) {
+            Some(self.id_bytes())
         } else {
             None
         }
@@ -155,12 +205,12 @@ impl Symbol {
         f: &mut std::fmt::Formatter<'_>,
         symbols: Option<&SymbolTable>,
     ) -> std::fmt::Result {
-        if let Some(s) = self.as_inline_str() {
+        if let Some(s) = self.as_static_str() {
             return f.write_str(s);
         }
         let id = self
             .interned_id()
-            .expect("non-inline symbol must be interned");
+            .expect("non-static symbol must be interned");
         if let Some(s) = symbols.and_then(|table| table.resolve(self)) {
             f.write_str(s)
         } else {
@@ -172,7 +222,7 @@ impl Symbol {
 impl PartialEq for Symbol {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.as_words() == other.as_words()
+        self.as_u64() == other.as_u64()
     }
 }
 
@@ -181,23 +231,26 @@ impl std::hash::Hash for Symbol {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         match self.tag.inline_len() {
             Some(len) => state.write(&self.data[..len]),
-            None => {
-                state.write_u8(SymbolTag::Interned as u8);
-                state.write(&self.data[..4]);
-            }
+            None => state.write(&[
+                self.tag as u8,
+                self.data[0],
+                self.data[1],
+                self.data[2],
+                self.data[3],
+            ]),
         }
     }
 }
 
 impl std::fmt::Debug for Symbol {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.as_inline_str() {
+        match self.as_static_str() {
             Some(s) => write!(f, "Symbol({s:?})"),
             None => write!(
                 f,
                 "Symbol(#{})",
                 self.interned_id()
-                    .expect("non-inline symbol must be interned")
+                    .expect("non-static symbol must be interned")
             ),
         }
     }
@@ -227,9 +280,9 @@ impl std::fmt::Debug for FormattedSymbol<'_> {
 
 /// Interning table for [`Symbol`] values owned by a [`Vm`](crate::Vm).
 ///
-/// Short symbols (up to 15 UTF-8 bytes) are stored inline directly inside
-/// [`Symbol`] without inserting into the table; longer symbols are deduplicated
-/// and assigned a `u32` ID.
+/// Short symbols (up to 7 UTF-8 bytes) are stored inline directly inside
+/// [`Symbol`], preallocated common names use static IDs without allocating,
+/// and all other longer symbols are deduplicated and assigned a `u32` ID.
 #[derive(Clone, Debug, Default)]
 pub struct SymbolTable {
     strings: Vec<Shared<str>>,
@@ -242,8 +295,8 @@ impl SymbolTable {
     }
 
     pub fn intern(&mut self, s: &str) -> Symbol {
-        if let Some(inline) = Symbol::try_inline(s) {
-            return inline;
+        if let Some(sym) = Symbol::try_static(s) {
+            return sym;
         }
         if let Some(&id) = self.ids.get(s) {
             return Symbol::from_interned_id(id);
@@ -256,7 +309,7 @@ impl SymbolTable {
     }
 
     pub fn resolve<'a>(&'a self, sym: &'a Symbol) -> Option<&'a str> {
-        if let Some(s) = sym.as_inline_str() {
+        if let Some(s) = sym.as_static_str() {
             return Some(s);
         }
         let id = sym.interned_id()?;
@@ -273,19 +326,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn symbol_is_16_bytes_and_copy_with_niche() {
+    fn symbol_is_8_bytes_and_copy_with_niche() {
         fn assert_copy<T: Copy>() {}
         assert_copy::<Symbol>();
-        assert_eq!(std::mem::size_of::<Symbol>(), 16);
-        assert_eq!(std::mem::size_of::<Option<Symbol>>(), 16);
+        assert_eq!(std::mem::size_of::<Symbol>(), 8);
+        assert_eq!(std::mem::size_of::<Option<Symbol>>(), 8);
     }
 
     #[test]
     fn short_symbols_fit_inline_without_interning() {
         let mut table = SymbolTable::new();
-        for name in ["", "x", "add-and-inc", "123456789012345", "🐙é"] {
+        for name in ["", "x", "global", "1234567", "🐙é"] {
             let sym = table.intern(name);
             assert_eq!(sym.as_inline_str(), Some(name));
+            assert_eq!(sym.as_static_str(), Some(name));
             assert_eq!(table.resolve(&sym), Some(name));
             assert_eq!(sym, Symbol::new_inline(name));
         }
@@ -293,10 +347,24 @@ mod tests {
     }
 
     #[test]
+    fn preallocated_static_symbols_do_not_intern() {
+        let mut table = SymbolTable::new();
+        for &name in STATIC_SYMBOLS {
+            assert!(name.len() > MAX_INLINE_LEN);
+            let sym = table.intern(name);
+            assert_eq!(sym.as_inline_str(), None);
+            assert_eq!(sym.as_static_str(), Some(name));
+            assert_eq!(table.resolve(&sym), Some(name));
+            assert_eq!(sym, Symbol::new_static(name));
+        }
+        assert_eq!(table.interned_count(), 0);
+    }
+
+    #[test]
     fn long_symbols_are_interned_and_deduplicated() {
         let mut table = SymbolTable::new();
-        let a = "sixteen-byte-sym";
-        assert_eq!(a.len(), 16);
+        let a = "eight-by";
+        assert_eq!(a.len(), 8);
         let b = "a-much-longer-lisp-identifier-name";
 
         let sym_a1 = table.intern(a);
@@ -304,10 +372,17 @@ mod tests {
         let sym_b = table.intern(b);
 
         assert_eq!(sym_a1.as_inline_str(), None);
+        assert_eq!(sym_a1.as_static_str(), None);
         assert_eq!(sym_a1, sym_a2);
         assert_ne!(sym_a1, sym_b);
         assert_eq!(table.interned_count(), 2);
         assert_eq!(table.resolve(&sym_a1), Some(a));
         assert_eq!(table.resolve(&sym_b), Some(b));
+    }
+
+    #[test]
+    fn fresh_vm_has_no_dynamically_interned_symbols() {
+        let vm = crate::Vm::new();
+        assert_eq!(vm.symbols().interned_count(), 0);
     }
 }

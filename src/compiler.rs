@@ -1217,6 +1217,8 @@ mod tests {
 
     #[test]
     fn compiler_creates_module_if_missing() {
+        let mut symbols = crate::val::SymbolTable::new();
+        let existing = symbols.intern("existing");
         let mut modules = HashMap::new();
         let module_id = ModuleId::file("examples/new_mod.tl");
         assert!(!modules.contains_key(&module_id));
@@ -1227,13 +1229,10 @@ mod tests {
         modules
             .get_mut(&module_id)
             .unwrap()
-            .insert(Symbol::new_inline("existing"), Val::Int(7));
+            .insert(existing, Val::Int(7));
         Compiler::for_module(module_id.clone(), &mut modules);
         assert_eq!(
-            modules
-                .get(&module_id)
-                .unwrap()
-                .get(&Symbol::new_inline("existing")),
+            modules.get(&module_id).unwrap().get(&existing),
             Some(&Val::Int(7))
         );
     }
@@ -1280,15 +1279,18 @@ mod tests {
 
     #[test]
     fn initial_pass_sets_undefined_defines_without_overwriting_existing() {
+        let mut symbols = crate::val::SymbolTable::new();
+        let existing = symbols.intern("existing");
         let mut modules = HashMap::new();
         let current = ModuleId::USER;
         let mut user_mod = Module::new(current.clone());
-        user_mod.insert(Symbol::new_inline("existing"), Val::Int(99));
+        user_mod.insert(existing, Val::Int(99));
         modules.insert(current.clone(), user_mod);
 
-        let expr = parse_in(
+        let expr = Ast::parse_in(
             current.clone(),
             "(define existing 1) (define fresh 2) (lambda () (define nested 3))",
+            &mut symbols,
         )
         .unwrap();
         Compiler::for_module(current.clone(), &mut modules)
@@ -1296,10 +1298,7 @@ mod tests {
             .unwrap();
 
         let user_mod = modules.get(&current).unwrap();
-        assert_eq!(
-            user_mod.get(&Symbol::new_inline("existing")),
-            Some(&Val::Int(99))
-        );
+        assert_eq!(user_mod.get(&existing), Some(&Val::Int(99)));
         assert_eq!(
             user_mod.get(&Symbol::new_inline("fresh")),
             Some(&Val::Undefined)

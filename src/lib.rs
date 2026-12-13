@@ -1092,7 +1092,8 @@ mod tests {
         let Val::BytecodeFunction(named_fn) = vm.eval_str("add-and-inc").unwrap() else {
             panic!("expected bytecode function");
         };
-        assert_eq!(named_fn.name(), Some(&Symbol::new_inline("add-and-inc")));
+        let add_and_inc = vm.symbols_mut().intern("add-and-inc");
+        assert_eq!(named_fn.name(), Some(&add_and_inc));
 
         let Val::BytecodeFunction(anon_fn) = vm.eval_str("(lambda () 1)").unwrap() else {
             panic!("expected bytecode function");
@@ -1185,8 +1186,9 @@ mod tests {
         );
 
         // Also verify calling from another module preserves both modules' scopes.
+        let run_math = vm.symbols_mut().intern("run-math");
         vm.module_or_init(&ModuleId::internal(Symbol::new_inline("user")))
-            .insert(Symbol::new_inline("run-math"), setter_and_adder);
+            .insert(run_math, setter_and_adder);
         assert_eq!(
             vm.eval_str("(define base 1) (define after (run-math 5)) (+ base after)"),
             Ok(Val::Int(106))

@@ -150,7 +150,7 @@ fn type_of_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Vec(_) => "vec",
         Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_) => "fn",
     };
-    Ok(Val::Symbol(Symbol::new_inline(name)))
+    Ok(Val::Symbol(Symbol::new_static(name)))
 }
 
 fn str_fn(vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -300,7 +300,7 @@ mod tests {
         );
         assert_eq!(
             vm.eval(Val::NativeFunction(&TYPE_OF_FN), [Val::Undefined]),
-            Ok(Val::Symbol(Symbol::new_inline("undefined")))
+            Ok(Val::Symbol(Symbol::new_static("undefined")))
         );
     }
 

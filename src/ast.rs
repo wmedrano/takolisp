@@ -722,12 +722,14 @@ mod tests {
 
     #[test]
     fn identifier_is_lookup() {
+        let mut symbols = SymbolTable::new();
+        let expected = symbols.intern("identifier");
         assert_eq!(
-            parse_in(ModuleId::USER, "identifier"),
+            Ast::parse_in(ModuleId::USER, "identifier", &mut symbols),
             Ok(Ast {
                 kind: AstKind::Lookup {
                     module_alias: None,
-                    name: Symbol::new_inline("identifier"),
+                    name: expected,
                 },
                 span: (0..10).into()
             })
