@@ -1,4 +1,5 @@
 use crate::{
+    Vm,
     builtins::{exact_args, expect_int},
     error::VmErrorKind,
     val::{SharedMut, Val, function::NativeFunction},
@@ -50,11 +51,11 @@ pub(crate) fn checked_index(index: i64, len: usize) -> Result<usize, VmErrorKind
         })
 }
 
-fn vec_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Vec(args.to_vec().into()))
 }
 
-fn vec_push_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_push_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let (vec_val, items) = args.split_first().ok_or_else(|| {
         std::hint::cold_path();
         VmErrorKind::MissingArgument
@@ -67,13 +68,13 @@ fn vec_push_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(vec_val.clone())
 }
 
-fn vec_pop_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_pop_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
     let vec = expect_vec(vec_val)?;
     Ok(vec.try_borrow_mut()?.pop().unwrap_or(Val::Nil))
 }
 
-fn vec_set_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_set_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val, index_val, value] = exact_args::<3>(args)?;
     let vec = expect_vec(vec_val)?;
     let index = expect_int(index_val)?;
@@ -84,7 +85,7 @@ fn vec_set_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(vec_val.clone())
 }
 
-fn vec_clear_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_clear_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
     let vec = expect_vec(vec_val)?;
     vec.try_borrow_mut()?.clear();

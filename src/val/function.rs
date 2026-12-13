@@ -1,5 +1,5 @@
 use crate::{
-    CallFrame, ModuleId,
+    CallFrame, ModuleId, Vm,
     error::VmErrorKind,
     upvalue::{Upvalue, UpvalueSource},
     val::{Shared, SharedMut, Symbol, Val},
@@ -7,14 +7,14 @@ use crate::{
 
 pub struct NativeFunction {
     name: &'static str,
-    func: fn(&[Val]) -> Result<Val, VmErrorKind>,
+    func: fn(&Vm, &[Val]) -> Result<Val, VmErrorKind>,
     docstring: &'static str,
 }
 
 impl NativeFunction {
     pub const fn new(
         name: &'static str,
-        func: fn(&[Val]) -> Result<Val, VmErrorKind>,
+        func: fn(&Vm, &[Val]) -> Result<Val, VmErrorKind>,
         docstring: &'static str,
     ) -> NativeFunction {
         NativeFunction {
@@ -32,8 +32,8 @@ impl NativeFunction {
         self.docstring
     }
 
-    pub fn eval(&self, args: &[Val]) -> Result<Val, VmErrorKind> {
-        (self.func)(args)
+    pub fn eval(&self, vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+        (self.func)(vm, args)
     }
 }
 
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn native_functions_compare_equal_only_by_identity() {
-        fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static FN_A: NativeFunction = NativeFunction::new("noop", noop, "noop doc");
@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn native_function_stores_docstring() {
-        fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static DOC: &str = "(noop)\nDoes nothing and returns nil.";

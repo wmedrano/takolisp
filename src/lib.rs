@@ -435,7 +435,7 @@ impl Vm {
         let (bytecode_function, upvalues) = match &func_val {
             Val::NativeFunction(native_function) => {
                 let args = &self.stack[stack_start..];
-                let ret = native_function.eval(args).inspect_err(|_| {
+                let ret = native_function.eval(self, args).inspect_err(|_| {
                     let kind = FrameKind::Normal;
                     let return_address = ReturnAddress::Stack(func_idx);
                     call_frames.push(CallFrame {

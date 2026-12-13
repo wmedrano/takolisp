@@ -1,6 +1,7 @@
 use std::io::Write;
 
 use crate::{
+    Vm,
     builtins::write_val_unquoted,
     error::{IoError, VmErrorKind},
     val::{Val, function::NativeFunction},
@@ -36,14 +37,14 @@ pub(crate) fn write_vals(
     writer.flush()
 }
 
-fn print_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn print_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, args, false)
         .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
     Ok(Val::Nil)
 }
 
-fn println_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn println_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, args, true)
         .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
@@ -53,7 +54,6 @@ fn println_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Vm;
 
     #[test]
     fn write_vals_formats_space_separated_unquoted_strings() {

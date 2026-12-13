@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn functions_display_with_tag_and_optional_name() {
-        fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &crate::Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static NATIVE: NativeFunction = NativeFunction::new("", noop, "");

@@ -1,4 +1,5 @@
 use crate::{
+    Vm,
     builtins::{
         exact_args, expect_int,
         vec::{checked_index, expect_vec},
@@ -84,7 +85,7 @@ fn for_each_list_elem(
     }
 }
 
-fn len_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn len_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     let len = match val {
         Val::Nil => 0,
@@ -106,7 +107,7 @@ fn len_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Int(len))
 }
 
-fn empty_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn empty_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     let is_empty = match val {
         Val::Nil => true,
@@ -123,7 +124,7 @@ fn empty_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Bool(is_empty))
 }
 
-fn first_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn first_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Nil => Ok(Val::Nil),
@@ -136,7 +137,7 @@ fn first_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     }
 }
 
-fn last_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn last_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Nil => Ok(Val::Nil),
@@ -153,7 +154,7 @@ fn last_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     }
 }
 
-fn rest_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn rest_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Nil => Ok(Val::Nil),
@@ -219,7 +220,7 @@ fn nth_list(collection: &Val, index: i64) -> Result<Val, VmErrorKind> {
     }
 }
 
-fn nth_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn nth_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [collection, index_val] = exact_args::<2>(args)?;
     let index = expect_int(index_val)?;
     match collection {
@@ -248,7 +249,7 @@ fn nth_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
     }
 }
 
-fn concat_fn(args: &[Val]) -> Result<Val, VmErrorKind> {
+fn concat_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let Some((first, rest)) = args.split_first() else {
         return Ok(Val::Nil);
     };

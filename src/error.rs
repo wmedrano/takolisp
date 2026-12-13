@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn stack_trace_display_handles_empty_and_moduleless_frames() {
-        fn noop(_: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &crate::Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static NATIVE: crate::val::function::NativeFunction =
