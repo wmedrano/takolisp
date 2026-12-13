@@ -91,24 +91,20 @@ impl Ast {
         symbols: &mut SymbolTable,
     ) -> Result<Ast, AstBuilderError> {
         let kind = match &expr.kind {
-            SExprKind::Ident(ident) => match ident.as_str().split_once(QUALIFIER) {
-                None => AstKind::Lookup {
-                    module_alias: None,
-                    name: symbols.intern(ident.as_str()),
-                },
-                Some((alias, name)) => {
-                    if alias.is_empty() || name.is_empty() || name.contains(QUALIFIER) {
-                        return Err(AstBuilderError {
-                            kind: AstBuilderErrorKind::InvalidLookup,
-                            span: expr.span,
-                        });
-                    }
-                    AstKind::Lookup {
-                        module_alias: Some(symbols.intern(alias)),
-                        name: symbols.intern(name),
-                    }
-                }
+            SExprKind::Ident(name) => AstKind::Lookup {
+                module_alias: None,
+                name: *name,
             },
+            SExprKind::QualifiedIdent(Some((alias, name))) => AstKind::Lookup {
+                module_alias: Some(*alias),
+                name: *name,
+            },
+            SExprKind::QualifiedIdent(None) => {
+                return Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidLookup,
+                    span: expr.span,
+                });
+            }
             SExprKind::Const(val) => AstKind::Const(val.clone()),
             SExprKind::List(items) => AstKind::from_list(items, expr.span, module, symbols)?,
         };
@@ -132,16 +128,32 @@ impl AstKind {
                 span,
             }),
             [first, rest @ ..] => {
-                if let SExprKind::Ident(ident) = &first.kind {
-                    match ident.as_str() {
-                        "define" => return Self::parse_define(rest, span, module, symbols),
-                        "if" => return Self::parse_if(rest, span, module, symbols),
-                        "lambda" => return Self::parse_lambda(rest, span, module, symbols),
-                        "let" => return Self::parse_let(rest, span, module, symbols),
-                        "import" => return Self::parse_import(rest, span, module, symbols),
-                        "begin" => return Self::parse_begin(rest, module, symbols),
-                        "and" => return Self::parse_and(rest, module, symbols),
-                        "or" => return Self::parse_or(rest, module, symbols),
+                if let SExprKind::Ident(ident) = first.kind {
+                    match ident {
+                        s if s == Symbol::DEFINE => {
+                            return Self::parse_define(rest, span, module, symbols);
+                        }
+                        s if s == Symbol::IF => {
+                            return Self::parse_if(rest, span, module, symbols);
+                        }
+                        s if s == Symbol::LAMBDA => {
+                            return Self::parse_lambda(rest, span, module, symbols);
+                        }
+                        s if s == Symbol::LET => {
+                            return Self::parse_let(rest, span, module, symbols);
+                        }
+                        s if s == Symbol::IMPORT => {
+                            return Self::parse_import(rest, span, module, symbols);
+                        }
+                        s if s == Symbol::BEGIN => {
+                            return Self::parse_begin(rest, module, symbols);
+                        }
+                        s if s == Symbol::AND => {
+                            return Self::parse_and(rest, module, symbols);
+                        }
+                        s if s == Symbol::OR => {
+                            return Self::parse_or(rest, module, symbols);
+                        }
                         _ => {}
                     }
                 }
@@ -171,12 +183,7 @@ impl AstKind {
             });
         };
         match &target.kind {
-            SExprKind::Ident(ident) => {
-                reject_qualified_name(
-                    ident,
-                    target.span,
-                    AstBuilderErrorKind::InvalidDefineTarget,
-                )?;
+            SExprKind::Ident(name) => {
                 let [value] = rest else {
                     return Err(AstBuilderError {
                         kind: AstBuilderErrorKind::InvalidArgCount {
@@ -187,7 +194,7 @@ impl AstKind {
                     });
                 };
                 Ok(AstKind::Define {
-                    name: symbols.intern(ident.as_str()),
+                    name: *name,
                     value: Box::new(Ast::from_sexpr(value, module, symbols)?),
                 })
             }
@@ -198,20 +205,14 @@ impl AstKind {
                         span: target.span,
                     });
                 };
-                let SExprKind::Ident(ident) = &fn_name.kind else {
+                let SExprKind::Ident(name) = fn_name.kind else {
                     return Err(AstBuilderError {
                         kind: AstBuilderErrorKind::InvalidDefineTarget,
                         span: fn_name.span,
                     });
                 };
-                reject_qualified_name(
-                    ident,
-                    fn_name.span,
-                    AstBuilderErrorKind::InvalidDefineTarget,
-                )?;
                 let lambda_end = rest.last().map_or(target.span.end, |last| last.span.end);
                 let lambda_span = (target.span.start..lambda_end).into();
-                let name = symbols.intern(ident.as_str());
                 Ok(AstKind::Define {
                     name,
                     value: Box::new(Ast {
@@ -220,7 +221,7 @@ impl AstKind {
                     }),
                 })
             }
-            SExprKind::Const(_) => Err(AstBuilderError {
+            SExprKind::QualifiedIdent(_) | SExprKind::Const(_) => Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidDefineTarget,
                 span: target.span,
             }),
@@ -287,18 +288,13 @@ impl AstKind {
     ) -> Result<AstKind, AstBuilderError> {
         let mut parameters = Vec::with_capacity(params.len());
         for param in params {
-            let SExprKind::Ident(name) = &param.kind else {
+            let SExprKind::Ident(name) = param.kind else {
                 return Err(AstBuilderError {
                     kind: AstBuilderErrorKind::InvalidLambdaParameters,
                     span: param.span,
                 });
             };
-            reject_qualified_name(
-                name,
-                param.span,
-                AstBuilderErrorKind::InvalidLambdaParameters,
-            )?;
-            parameters.push(symbols.intern(name.as_str()));
+            parameters.push(name);
         }
         let body = body
             .iter()
@@ -346,21 +342,13 @@ impl AstKind {
                     span: binding.span,
                 });
             };
-            let SExprKind::Ident(name) = &name_expr.kind else {
+            let SExprKind::Ident(name) = name_expr.kind else {
                 return Err(AstBuilderError {
                     kind: AstBuilderErrorKind::InvalidLetBindings,
                     span: name_expr.span,
                 });
             };
-            reject_qualified_name(
-                name,
-                name_expr.span,
-                AstBuilderErrorKind::InvalidLetBindings,
-            )?;
-            parsed_bindings.push((
-                symbols.intern(name.as_str()),
-                Ast::from_sexpr(value_expr, module, symbols)?,
-            ));
+            parsed_bindings.push((name, Ast::from_sexpr(value_expr, module, symbols)?));
         }
         let body = body
             .iter()
@@ -417,7 +405,7 @@ impl AstKind {
         let (path_expr, alias_expr) = match args {
             [path] => (path, None),
             [path, as_kw, alias] => {
-                if !matches!(&as_kw.kind, SExprKind::Ident(kw) if kw == "as") {
+                if !matches!(as_kw.kind, SExprKind::Ident(kw) if kw == Symbol::AS) {
                     return Err(AstBuilderError {
                         kind: AstBuilderErrorKind::InvalidImport,
                         span: as_kw.span,
@@ -445,13 +433,13 @@ impl AstKind {
 
         let alias = match alias_expr {
             Some(expr) => {
-                let SExprKind::Ident(ident) = &expr.kind else {
+                let SExprKind::Ident(alias) = expr.kind else {
                     return Err(AstBuilderError {
                         kind: AstBuilderErrorKind::InvalidImport,
                         span: expr.span,
                     });
                 };
-                symbols.intern(ident.as_str())
+                alias
             }
             None => {
                 let Some(stem) = std::path::Path::new(path.as_ref())
@@ -492,7 +480,8 @@ struct SExpr {
 }
 
 enum SExprKind {
-    Ident(String),
+    Ident(Symbol),
+    QualifiedIdent(Option<(Symbol, Symbol)>),
     Const(Val),
     List(Vec<SExpr>),
 }
@@ -511,19 +500,6 @@ pub struct AstBuilder<'a> {
 
 /// Separates a module alias from a name in a qualified identifier, e.g. `alias.name`.
 const QUALIFIER: char = '.';
-
-/// Returns an error of `kind` at `span` if `name` is a qualified identifier.
-fn reject_qualified_name(
-    name: &str,
-    span: Span,
-    kind: AstBuilderErrorKind,
-) -> Result<(), AstBuilderError> {
-    if name.contains(QUALIFIER) {
-        Err(AstBuilderError { kind, span })
-    } else {
-        Ok(())
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AstBuilderError {
@@ -646,7 +622,18 @@ impl Reader for AstBuilder<'_> {
 
     fn visit_atom(&mut self, atom: Atom, token: Token) -> Result<(), AstBuilderError> {
         let kind = match atom {
-            Atom::Identifier(ident) => SExprKind::Ident(ident.to_string()),
+            Atom::Identifier(ident) => match ident.split_once(QUALIFIER) {
+                None => SExprKind::Ident(self.symbols.intern(ident)),
+                Some((alias, name)) => {
+                    if alias.is_empty() || name.is_empty() || name.contains(QUALIFIER) {
+                        SExprKind::QualifiedIdent(None)
+                    } else {
+                        let alias = self.symbols.intern(alias);
+                        let name = self.symbols.intern(name);
+                        SExprKind::QualifiedIdent(Some((alias, name)))
+                    }
+                }
+            },
             other => SExprKind::Const(other.to_val(self.symbols)),
         };
         self.push_expr(SExpr {

@@ -71,6 +71,33 @@ pub struct Symbol {
 }
 
 impl Symbol {
+    // Special form keywords
+    pub const DEFINE: Symbol = Symbol::new_inline("define");
+    pub const IF: Symbol = Symbol::new_inline("if");
+    pub const LAMBDA: Symbol = Symbol::new_inline("lambda");
+    pub const LET: Symbol = Symbol::new_inline("let");
+    pub const IMPORT: Symbol = Symbol::new_inline("import");
+    pub const AS: Symbol = Symbol::new_inline("as");
+    pub const BEGIN: Symbol = Symbol::new_inline("begin");
+    pub const AND: Symbol = Symbol::new_inline("and");
+    pub const OR: Symbol = Symbol::new_inline("or");
+
+    // Built-in module names
+    pub const GLOBAL: Symbol = Symbol::new_inline("global");
+    pub const USER: Symbol = Symbol::new_inline("user");
+
+    // Type names returned by `type-of`
+    pub const NIL: Symbol = Symbol::new_inline("nil");
+    pub const UNDEFINED: Symbol = Symbol::new_static("undefined");
+    pub const BOOL: Symbol = Symbol::new_inline("bool");
+    pub const INT: Symbol = Symbol::new_inline("int");
+    pub const FLOAT: Symbol = Symbol::new_inline("float");
+    pub const STRING: Symbol = Symbol::new_inline("string");
+    pub const SYMBOL: Symbol = Symbol::new_inline("symbol");
+    pub const PAIR: Symbol = Symbol::new_inline("pair");
+    pub const VEC: Symbol = Symbol::new_inline("vec");
+    pub const FN: Symbol = Symbol::new_inline("fn");
+
     #[inline]
     fn as_u64(self) -> u64 {
         u64::from_ne_bytes([

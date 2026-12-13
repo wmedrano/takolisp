@@ -31,8 +31,8 @@ impl std::fmt::Display for ModuleId {
 }
 
 impl ModuleId {
-    pub const GLOBAL: Self = Self::Internal(Symbol::new_inline("global"));
-    pub const USER: Self = Self::Internal(Symbol::new_inline("user"));
+    pub const GLOBAL: Self = Self::Internal(Symbol::GLOBAL);
+    pub const USER: Self = Self::Internal(Symbol::USER);
 
     pub fn internal(name: impl Into<Symbol>) -> Self {
         Self::Internal(name.into())

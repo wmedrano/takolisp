@@ -138,19 +138,19 @@ fn is_fn_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 fn type_of_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
-    let name = match val {
-        Val::Nil => "nil",
-        Val::Undefined => "undefined",
-        Val::Bool(_) => "bool",
-        Val::Int(_) => "int",
-        Val::Float(_) => "float",
-        Val::String(_) => "string",
-        Val::Symbol(_) => "symbol",
-        Val::Pair(_) => "pair",
-        Val::Vec(_) => "vec",
-        Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_) => "fn",
+    let sym = match val {
+        Val::Nil => Symbol::NIL,
+        Val::Undefined => Symbol::UNDEFINED,
+        Val::Bool(_) => Symbol::BOOL,
+        Val::Int(_) => Symbol::INT,
+        Val::Float(_) => Symbol::FLOAT,
+        Val::String(_) => Symbol::STRING,
+        Val::Symbol(_) => Symbol::SYMBOL,
+        Val::Pair(_) => Symbol::PAIR,
+        Val::Vec(_) => Symbol::VEC,
+        Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_) => Symbol::FN,
     };
-    Ok(Val::Symbol(Symbol::new_static(name)))
+    Ok(Val::Symbol(sym))
 }
 
 fn str_fn(vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -248,59 +248,47 @@ mod tests {
 
         assert_eq!(
             vm.eval_str("(type-of (begin))"),
-            Ok(Val::Symbol(Symbol::new_inline("nil")))
+            Ok(Val::Symbol(Symbol::NIL))
         );
         assert_eq!(
             vm.eval_str("(type-of #true)"),
-            Ok(Val::Symbol(Symbol::new_inline("bool")))
+            Ok(Val::Symbol(Symbol::BOOL))
         );
-        assert_eq!(
-            vm.eval_str("(type-of 1)"),
-            Ok(Val::Symbol(Symbol::new_inline("int")))
-        );
-        assert_eq!(
-            vm.eval_str("(type-of 1.5)"),
-            Ok(Val::Symbol(Symbol::new_inline("float")))
-        );
+        assert_eq!(vm.eval_str("(type-of 1)"), Ok(Val::Symbol(Symbol::INT)));
+        assert_eq!(vm.eval_str("(type-of 1.5)"), Ok(Val::Symbol(Symbol::FLOAT)));
         assert_eq!(
             vm.eval_str(r#"(type-of "a")"#),
-            Ok(Val::Symbol(Symbol::new_inline("string")))
+            Ok(Val::Symbol(Symbol::STRING))
         );
         assert_eq!(
             vm.eval_str("(type-of (type-of 1))"),
-            Ok(Val::Symbol(Symbol::new_inline("symbol")))
+            Ok(Val::Symbol(Symbol::SYMBOL))
         );
         assert_eq!(
             vm.eval_str("(type-of (cons 1 2))"),
-            Ok(Val::Symbol(Symbol::new_inline("pair")))
+            Ok(Val::Symbol(Symbol::PAIR))
         );
         assert_eq!(
             vm.eval_str("(type-of (list 1 2))"),
-            Ok(Val::Symbol(Symbol::new_inline("pair")))
+            Ok(Val::Symbol(Symbol::PAIR))
         );
         assert_eq!(
             vm.eval_str("(type-of (list))"),
-            Ok(Val::Symbol(Symbol::new_inline("nil")))
+            Ok(Val::Symbol(Symbol::NIL))
         );
-        assert_eq!(
-            vm.eval_str("(type-of (vec))"),
-            Ok(Val::Symbol(Symbol::new_inline("vec")))
-        );
-        assert_eq!(
-            vm.eval_str("(type-of +)"),
-            Ok(Val::Symbol(Symbol::new_inline("fn")))
-        );
+        assert_eq!(vm.eval_str("(type-of (vec))"), Ok(Val::Symbol(Symbol::VEC)));
+        assert_eq!(vm.eval_str("(type-of +)"), Ok(Val::Symbol(Symbol::FN)));
         assert_eq!(
             vm.eval_str("(type-of (lambda () 1))"),
-            Ok(Val::Symbol(Symbol::new_inline("fn")))
+            Ok(Val::Symbol(Symbol::FN))
         );
         assert_eq!(
             vm.eval_str("(type-of ((lambda (x) (lambda () x)) 1))"),
-            Ok(Val::Symbol(Symbol::new_inline("fn")))
+            Ok(Val::Symbol(Symbol::FN))
         );
         assert_eq!(
             vm.eval(Val::NativeFunction(&TYPE_OF_FN), [Val::Undefined]),
-            Ok(Val::Symbol(Symbol::new_static("undefined")))
+            Ok(Val::Symbol(Symbol::UNDEFINED))
         );
     }
 
