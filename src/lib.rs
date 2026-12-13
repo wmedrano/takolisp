@@ -512,10 +512,7 @@ mod tests {
     use std::assert_matches;
 
     use super::*;
-    use crate::{
-        error::assert_vm_err,
-        val::{Symbol, function::BytecodeFunctionBuilder},
-    };
+    use crate::{error::assert_vm_err, val::function::BytecodeFunctionBuilder};
 
     #[test]
     fn function_is_called() {
@@ -568,7 +565,7 @@ mod tests {
             vm.eval_str("(and #false (define y 5)) y"),
             VmErrorKind::SymbolNotFound {
                 module: ModuleId::USER,
-                name: Symbol::new_inline("y"),
+                name: symbol!("y"),
             }
         );
     }
@@ -598,7 +595,7 @@ mod tests {
             vm.eval_str("(or #true (define y 5)) y"),
             VmErrorKind::SymbolNotFound {
                 module: ModuleId::USER,
-                name: Symbol::new_inline("y"),
+                name: symbol!("y"),
             }
         );
     }
@@ -1015,7 +1012,7 @@ mod tests {
         );
         let pop_below_upvalue = Val::BytecodeFunction(
             BytecodeFunctionBuilder {
-                parameters: vec![Symbol::new_inline("x")],
+                parameters: vec![symbol!("x")],
                 instructions: vec![
                     Instruction::MakeClosure(inner),
                     Instruction::Pop(10),
@@ -1105,19 +1102,14 @@ mod tests {
     fn eval_str_defaults_to_user_internal_module() {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(define x 42)"), Ok(Val::Nil));
-        let user_module = vm
-            .module(&ModuleId::internal(Symbol::new_inline("user")))
-            .unwrap();
-        assert_eq!(
-            user_module.get(&Symbol::new_inline("x")),
-            Some(&Val::Int(42))
-        );
+        let user_module = vm.module(&ModuleId::internal(symbol!("user"))).unwrap();
+        assert_eq!(user_module.get(&symbol!("x")), Some(&Val::Int(42)));
     }
 
     #[test]
     fn eval_str_in_isolates_definitions_per_module() {
         let mut vm = Vm::new();
-        let mod_a = ModuleId::internal(Symbol::new_inline("mod_a"));
+        let mod_a = ModuleId::internal(symbol!("mod_a"));
         let mod_b = ModuleId::file("examples/mod_b.tl");
 
         assert_eq!(vm.eval_str_in(mod_a.clone(), "(define x 10)"), Ok(Val::Nil));
@@ -1126,9 +1118,9 @@ mod tests {
         assert_eq!(vm.eval_str_in(mod_a.clone(), "(+ x 1)"), Ok(Val::Int(11)));
         assert_eq!(vm.eval_str_in(mod_b.clone(), "(+ x 1)"), Ok(Val::Int(21)));
         assert_eq!(
-            vm.module(&ModuleId::internal(Symbol::new_inline("user")))
+            vm.module(&ModuleId::internal(symbol!("user")))
                 .unwrap()
-                .get(&Symbol::new_inline("x")),
+                .get(&symbol!("x")),
             None
         );
     }
@@ -1139,10 +1131,7 @@ mod tests {
         let Val::BytecodeFunction(user_fn) = vm.eval_str("(lambda (x) x)").unwrap() else {
             panic!("expected bytecode function");
         };
-        assert_eq!(
-            user_fn.module(),
-            &ModuleId::internal(Symbol::new_inline("user"))
-        );
+        assert_eq!(user_fn.module(), &ModuleId::internal(symbol!("user")));
 
         let custom_mod = ModuleId::file("lib/math.tl");
         let Val::BytecodeFunction(custom_fn) = vm
@@ -1157,7 +1146,7 @@ mod tests {
     #[test]
     fn bytecode_function_defines_and_looks_up_in_its_own_module() {
         let mut vm = Vm::new();
-        let math_mod = ModuleId::internal(Symbol::new_inline("math"));
+        let math_mod = ModuleId::internal(symbol!("math"));
 
         vm.eval_str_in(math_mod.clone(), "(define base 100)")
             .unwrap();
@@ -1173,36 +1162,32 @@ mod tests {
             Ok(Val::Int(123))
         );
         assert_eq!(
-            vm.module(&math_mod)
-                .unwrap()
-                .get(&Symbol::new_inline("saved")),
+            vm.module(&math_mod).unwrap().get(&symbol!("saved")),
             Some(&Val::Int(123))
         );
         assert_eq!(
-            vm.module(&ModuleId::internal(Symbol::new_inline("user")))
+            vm.module(&ModuleId::internal(symbol!("user")))
                 .unwrap()
-                .get(&Symbol::new_inline("saved")),
+                .get(&symbol!("saved")),
             None
         );
 
         // Also verify calling from another module preserves both modules' scopes.
         let run_math = vm.symbols_mut().intern("run-math");
-        vm.module_or_init(&ModuleId::internal(Symbol::new_inline("user")))
+        vm.module_or_init(&ModuleId::internal(symbol!("user")))
             .insert(run_math, setter_and_adder);
         assert_eq!(
             vm.eval_str("(define base 1) (define after (run-math 5)) (+ base after)"),
             Ok(Val::Int(106))
         );
         assert_eq!(
-            vm.module(&math_mod)
-                .unwrap()
-                .get(&Symbol::new_inline("saved")),
+            vm.module(&math_mod).unwrap().get(&symbol!("saved")),
             Some(&Val::Int(105))
         );
         assert_eq!(
-            vm.module(&ModuleId::internal(Symbol::new_inline("user")))
+            vm.module(&ModuleId::internal(symbol!("user")))
                 .unwrap()
-                .get(&Symbol::new_inline("after")),
+                .get(&symbol!("after")),
             Some(&Val::Int(105))
         );
     }
@@ -1211,15 +1196,13 @@ mod tests {
     fn lookup_falls_back_to_global_module_and_allows_module_shadowing() {
         let mut vm = Vm::new();
         assert!(matches!(
-            vm.module(&ModuleId::GLOBAL)
-                .unwrap()
-                .get(&Symbol::new_inline("+")),
+            vm.module(&ModuleId::GLOBAL).unwrap().get(&symbol!("+")),
             Some(Val::NativeFunction(_))
         ));
         assert_eq!(
-            vm.module(&ModuleId::internal(Symbol::new_inline("user")))
+            vm.module(&ModuleId::internal(symbol!("user")))
                 .unwrap()
-                .get(&Symbol::new_inline("+")),
+                .get(&symbol!("+")),
             None
         );
 
@@ -1227,7 +1210,7 @@ mod tests {
             .unwrap();
         assert_eq!(vm.eval_str("(+ shared 3)"), Ok(Val::Int(10)));
 
-        let custom_mod = ModuleId::internal(Symbol::new_inline("custom"));
+        let custom_mod = ModuleId::internal(symbol!("custom"));
         assert_eq!(
             vm.eval_str_in(custom_mod.clone(), "(define shared 100) (+ shared 3)"),
             Ok(Val::Int(103))
@@ -1238,13 +1221,13 @@ mod tests {
     #[test]
     fn define_in_missing_module_returns_module_not_found_error() {
         let mut vm = Vm::new();
-        let missing_mod = ModuleId::internal(Symbol::new_inline("missing"));
+        let missing_mod = ModuleId::internal(symbol!("missing"));
         let func = Val::BytecodeFunction(
             BytecodeFunctionBuilder {
                 module: missing_mod.clone(),
                 instructions: vec![
                     Instruction::PushConst(Val::Int(42)),
-                    Instruction::Define(Symbol::new_inline("x")),
+                    Instruction::Define(symbol!("x")),
                     Instruction::PushConst(Val::Nil),
                     Instruction::Return,
                 ],
@@ -1307,7 +1290,7 @@ mod tests {
         assert_vm_err!(
             vm.eval_str(r#"(import "lib/other.tl" as m)"#),
             VmErrorKind::ImportAliasConflict {
-                alias: Symbol::new_inline("m"),
+                alias: symbol!("m"),
                 existing: ModuleId::file("lib/math.tl"),
                 new: ModuleId::file("lib/other.tl"),
             }
@@ -1336,7 +1319,7 @@ mod tests {
             vm.eval_str("(define (f) g) (f) (define g 42)"),
             VmErrorKind::SymbolNotFound {
                 module: ModuleId::USER,
-                name: Symbol::new_inline("g"),
+                name: symbol!("g"),
             }
         );
     }
@@ -1413,10 +1396,7 @@ mod tests {
         assert_eq!(res, Ok(Val::Int(42)));
         let module = vm.module(&file_mod).unwrap();
         assert!(module.is_loaded());
-        assert_eq!(
-            module.get(&Symbol::new_inline("answer")),
-            Some(&Val::Int(42))
-        );
+        assert_eq!(module.get(&symbol!("answer")), Some(&Val::Int(42)));
     }
 
     #[test]
@@ -1603,17 +1583,17 @@ mod tests {
     #[test]
     fn nested_calls_error_captures_stack_trace_innermost_first() {
         let mut vm = Vm::new();
-        let other_mod = ModuleId::internal(Symbol::new_inline("other"));
+        let other_mod = ModuleId::internal(symbol!("other"));
         vm.eval_str_in(other_mod.clone(), "(define (boom) (/ 1 0))")
             .unwrap();
         let boom = vm
             .module(&other_mod)
             .unwrap()
-            .get(&Symbol::new_inline("boom"))
+            .get(&symbol!("boom"))
             .unwrap()
             .clone();
         vm.module_or_init(&ModuleId::USER)
-            .insert(Symbol::new_inline("boom"), boom);
+            .insert(symbol!("boom"), boom);
 
         let err = vm
             .eval_str(

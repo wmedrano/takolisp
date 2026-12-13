@@ -274,7 +274,7 @@ impl<'a, R: Reader> ReaderIter<'a, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::val::Symbol;
+    use crate::symbol;
 
     fn read_one(source: &str) -> Option<Result<Val, ValReadError>> {
         let mut symbols = SymbolTable::new();
@@ -291,10 +291,7 @@ mod tests {
 
     #[test]
     fn symbol_returns_symbol() {
-        assert_eq!(
-            read_one("hello"),
-            Some(Ok(Val::Symbol(Symbol::new_inline("hello"))))
-        );
+        assert_eq!(read_one("hello"), Some(Ok(Val::Symbol(symbol!("hello")))));
     }
 
     #[test]
@@ -342,7 +339,7 @@ mod tests {
         for source in ["-", "+", "...", "inf", "nan", "-inf", "1abc", "1.2.3"] {
             assert_eq!(
                 read_one(source),
-                Some(Ok(Val::Symbol(Symbol::new_inline(source)))),
+                Some(Ok(Val::Symbol(symbol!(source)))),
                 "{source}"
             );
         }
@@ -439,12 +436,9 @@ mod tests {
         assert_eq!(
             read_one(r#"(first "hello" ("" last) "world")"#),
             Some(Ok(Val::list([
-                Val::Symbol(Symbol::new_inline("first")),
+                Val::Symbol(symbol!("first")),
                 Val::String("hello".into()),
-                Val::list([
-                    Val::String("".into()),
-                    Val::Symbol(Symbol::new_inline("last"))
-                ]),
+                Val::list([Val::String("".into()), Val::Symbol(symbol!("last"))]),
                 Val::String("world".into()),
             ])))
         );
@@ -511,9 +505,9 @@ mod tests {
         assert_eq!(
             read_one("(a b (c))"),
             Some(Ok(Val::list([
-                Val::Symbol(Symbol::new_inline("a")),
-                Val::Symbol(Symbol::new_inline("b")),
-                Val::list([Val::Symbol(Symbol::new_inline("c"))]),
+                Val::Symbol(symbol!("a")),
+                Val::Symbol(symbol!("b")),
+                Val::list([Val::Symbol(symbol!("c"))]),
             ])))
         );
     }
@@ -569,7 +563,7 @@ mod tests {
         assert_eq!(
             read_one("; leading\n(+ 1 ; inline\n 2) ; trailing"),
             Some(Ok(Val::list([
-                Val::Symbol(Symbol::new_inline("+")),
+                Val::Symbol(symbol!("+")),
                 Val::Int(1),
                 Val::Int(2),
             ])))
@@ -583,8 +577,8 @@ mod tests {
             vec![
                 Ok(Val::Int(1)),
                 Ok(Val::list([
-                    Val::Symbol(Symbol::new_inline("a")),
-                    Val::Symbol(Symbol::new_inline("b")),
+                    Val::Symbol(symbol!("a")),
+                    Val::Symbol(symbol!("b")),
                 ])),
             ]
         );

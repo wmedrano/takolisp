@@ -667,15 +667,12 @@ impl Reader for AstBuilder<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn parse_in(module: ModuleId, source: &str) -> Result<Ast, AstBuilderError> {
-        Ast::parse_in(module, source, &mut SymbolTable::new())
-    }
+    use crate::symbol;
 
     #[test]
     fn empty_source_is_empty() {
         assert_eq!(
-            parse_in(ModuleId::USER, "\n"),
+            Ast::parse_in(ModuleId::USER, "\n", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Const(Val::Nil),
                 span: (0..0).into(),
@@ -686,7 +683,7 @@ mod tests {
     #[test]
     fn literal_is_constant() {
         assert_eq!(
-            parse_in(ModuleId::USER, "1 2.0 \"hello\""),
+            Ast::parse_in(ModuleId::USER, "1 2.0 \"hello\"", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::TopLevel(vec![
                     Ast {
@@ -726,25 +723,25 @@ mod tests {
     #[test]
     fn qualified_identifier_parses_alias_and_name() {
         assert_eq!(
-            parse_in(ModuleId::USER, "math.add"),
+            Ast::parse_in(ModuleId::USER, "math.add", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Lookup {
-                    module_alias: Some(Symbol::new_inline("math")),
-                    name: Symbol::new_inline("add"),
+                    module_alias: Some(symbol!("math")),
+                    name: symbol!("add"),
                 },
                 span: (0..8).into(),
             })
         );
 
         assert_eq!(
-            parse_in(ModuleId::USER, ".foo"),
+            Ast::parse_in(ModuleId::USER, ".foo", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidLookup,
                 span: (0..4).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "foo."),
+            Ast::parse_in(ModuleId::USER, "foo.", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidLookup,
                 span: (0..4).into(),
@@ -756,7 +753,7 @@ mod tests {
     fn nested_qualified_identifier_is_error() {
         for source in ["a.m.c", "a.b.c.d", "a..b"] {
             assert_eq!(
-                parse_in(ModuleId::USER, source),
+                Ast::parse_in(ModuleId::USER, source, &mut SymbolTable::new()),
                 Err(AstBuilderError {
                     kind: AstBuilderErrorKind::InvalidLookup,
                     span: (0..source.len()).into(),
@@ -769,13 +766,13 @@ mod tests {
     #[test]
     fn nested_expr_is_parsed() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(a (b c))"),
+            Ast::parse_in(ModuleId::USER, "(a (b c))", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Eval {
                     func: Box::new(Ast {
                         kind: AstKind::Lookup {
                             module_alias: None,
-                            name: Symbol::new_inline("a"),
+                            name: symbol!("a"),
                         },
                         span: (1..2).into()
                     }),
@@ -784,14 +781,14 @@ mod tests {
                             func: Box::new(Ast {
                                 kind: AstKind::Lookup {
                                     module_alias: None,
-                                    name: Symbol::new_inline("b"),
+                                    name: symbol!("b"),
                                 },
                                 span: (4..5).into()
                             }),
                             args: vec![Ast {
                                 kind: AstKind::Lookup {
                                     module_alias: None,
-                                    name: Symbol::new_inline("c"),
+                                    name: symbol!("c"),
                                 },
                                 span: (6..7).into(),
                             }],
@@ -807,7 +804,7 @@ mod tests {
     #[test]
     fn empty_expr_is_error() {
         assert_eq!(
-            parse_in(ModuleId::USER, "()"),
+            Ast::parse_in(ModuleId::USER, "()", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::EmptyExpression,
                 span: (0..2).into()
@@ -818,7 +815,7 @@ mod tests {
     #[test]
     fn if_parsed_as_if_expr() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(if #true 1)"),
+            Ast::parse_in(ModuleId::USER, "(if #true 1)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::If {
                     pred: Box::new(Ast {
@@ -835,7 +832,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(if #true 1 2)"),
+            Ast::parse_in(ModuleId::USER, "(if #true 1 2)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::If {
                     pred: Box::new(Ast {
@@ -860,7 +857,7 @@ mod tests {
     fn if_wrong_arg_count_is_error() {
         for (source, actual) in [("(if)", 0), ("(if #true)", 1), ("(if #true 1 2 3)", 4)] {
             assert_eq!(
-                parse_in(ModuleId::USER, source),
+                Ast::parse_in(ModuleId::USER, source, &mut SymbolTable::new()),
                 Err(AstBuilderError {
                     kind: AstBuilderErrorKind::InvalidArgCount {
                         expected: "2 or 3",
@@ -876,14 +873,18 @@ mod tests {
     #[test]
     fn lambda_with_non_symbol_param_is_error() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(lambda (1) 1)"),
+            Ast::parse_in(ModuleId::USER, "(lambda (1) 1)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidLambdaParameters,
                 span: (9..10).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(lambda (x (y)) x)"),
+            Ast::parse_in(
+                ModuleId::USER,
+                "(lambda (x (y)) x)",
+                &mut SymbolTable::new()
+            ),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidLambdaParameters,
                 span: (11..14).into(),
@@ -894,7 +895,7 @@ mod tests {
     #[test]
     fn lambda_returns_lambda_node() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(lambda ())"),
+            Ast::parse_in(ModuleId::USER, "(lambda ())", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Lambda {
                     name: None,
@@ -905,7 +906,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(lambda () 1 2)"),
+            Ast::parse_in(ModuleId::USER, "(lambda () 1 2)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Lambda {
                     name: None,
@@ -929,7 +930,7 @@ mod tests {
     #[test]
     fn lambda_bad_params_is_error() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(lambda)"),
+            Ast::parse_in(ModuleId::USER, "(lambda)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidArgCount {
                     expected: "list params with body",
@@ -939,14 +940,14 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(lambda 1 2)"),
+            Ast::parse_in(ModuleId::USER, "(lambda 1 2)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidLambdaParameters,
                 span: (0..12).into(),
             }),
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(lambda x x)"),
+            Ast::parse_in(ModuleId::USER, "(lambda x x)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidLambdaParameters,
                 span: (0..12).into(),
@@ -957,7 +958,7 @@ mod tests {
     #[test]
     fn let_returns_let_node() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(let ())"),
+            Ast::parse_in(ModuleId::USER, "(let ())", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Let {
                     bindings: vec![],
@@ -967,25 +968,29 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(let ((x 1) (y (+ x 2))) x y)"),
+            Ast::parse_in(
+                ModuleId::USER,
+                "(let ((x 1) (y (+ x 2))) x y)",
+                &mut SymbolTable::new()
+            ),
             Ok(Ast {
                 kind: AstKind::Let {
                     bindings: vec![
                         (
-                            Symbol::new_inline("x"),
+                            symbol!("x"),
                             Ast {
                                 kind: AstKind::Const(Val::Int(1)),
                                 span: (9..10).into(),
                             },
                         ),
                         (
-                            Symbol::new_inline("y"),
+                            symbol!("y"),
                             Ast {
                                 kind: AstKind::Eval {
                                     func: Box::new(Ast {
                                         kind: AstKind::Lookup {
                                             module_alias: None,
-                                            name: Symbol::new_inline("+"),
+                                            name: symbol!("+"),
                                         },
                                         span: (16..17).into(),
                                     }),
@@ -993,7 +998,7 @@ mod tests {
                                         Ast {
                                             kind: AstKind::Lookup {
                                                 module_alias: None,
-                                                name: Symbol::new_inline("x"),
+                                                name: symbol!("x"),
                                             },
                                             span: (18..19).into(),
                                         },
@@ -1011,14 +1016,14 @@ mod tests {
                         Ast {
                             kind: AstKind::Lookup {
                                 module_alias: None,
-                                name: Symbol::new_inline("x"),
+                                name: symbol!("x"),
                             },
                             span: (25..26).into(),
                         },
                         Ast {
                             kind: AstKind::Lookup {
                                 module_alias: None,
-                                name: Symbol::new_inline("y"),
+                                name: symbol!("y"),
                             },
                             span: (27..28).into(),
                         },
@@ -1032,7 +1037,7 @@ mod tests {
     #[test]
     fn let_bad_bindings_is_error() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(let)"),
+            Ast::parse_in(ModuleId::USER, "(let)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidArgCount {
                     expected: "bindings list with body",
@@ -1053,7 +1058,7 @@ mod tests {
             ("(let ((a.b 1)) 2)", 7..10),
         ] {
             assert_eq!(
-                parse_in(ModuleId::USER, source),
+                Ast::parse_in(ModuleId::USER, source, &mut SymbolTable::new()),
                 Err(AstBuilderError {
                     kind: AstBuilderErrorKind::InvalidLetBindings,
                     span: span.into(),
@@ -1066,10 +1071,10 @@ mod tests {
     #[test]
     fn define_parsed_as_define_node() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(define x 1)"),
+            Ast::parse_in(ModuleId::USER, "(define x 1)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Define {
-                    name: Symbol::new_inline("x"),
+                    name: symbol!("x"),
                     value: Box::new(Ast {
                         kind: AstKind::Const(Val::Int(1)),
                         span: (10..11).into(),
@@ -1084,7 +1089,7 @@ mod tests {
     fn define_wrong_arg_count_is_error() {
         for (source, actual) in [("(define)", 0), ("(define x)", 1), ("(define x 1 2)", 3)] {
             assert_eq!(
-                parse_in(ModuleId::USER, source),
+                Ast::parse_in(ModuleId::USER, source, &mut SymbolTable::new()),
                 Err(AstBuilderError {
                     kind: AstBuilderErrorKind::InvalidArgCount {
                         expected: "2",
@@ -1100,21 +1105,21 @@ mod tests {
     #[test]
     fn define_non_symbol_target_is_error() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(define 1 2)"),
+            Ast::parse_in(ModuleId::USER, "(define 1 2)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidDefineTarget,
                 span: (8..9).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(define () 1)"),
+            Ast::parse_in(ModuleId::USER, "(define () 1)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidDefineTarget,
                 span: (8..10).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(define (1 x) x)"),
+            Ast::parse_in(ModuleId::USER, "(define (1 x) x)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidDefineTarget,
                 span: (9..10).into(),
@@ -1125,14 +1130,18 @@ mod tests {
     #[test]
     fn define_qualified_name_is_error() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(define m.x 1)"),
+            Ast::parse_in(ModuleId::USER, "(define m.x 1)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidDefineTarget,
                 span: (8..11).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(define (m.f x) x)"),
+            Ast::parse_in(
+                ModuleId::USER,
+                "(define (m.f x) x)",
+                &mut SymbolTable::new()
+            ),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidDefineTarget,
                 span: (9..12).into(),
@@ -1144,7 +1153,7 @@ mod tests {
     fn lambda_qualified_parameter_is_error() {
         for (source, span) in [("(lambda (a.b) 1)", 9..12), ("(define (f a.b) 1)", 11..14)] {
             assert_eq!(
-                parse_in(ModuleId::USER, source),
+                Ast::parse_in(ModuleId::USER, source, &mut SymbolTable::new()),
                 Err(AstBuilderError {
                     kind: AstBuilderErrorKind::InvalidLambdaParameters,
                     span: span.into(),
@@ -1157,20 +1166,24 @@ mod tests {
     #[test]
     fn define_lambda_parsed_as_define_with_lambda() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(define (foo bar) (+ bar 1))"),
+            Ast::parse_in(
+                ModuleId::USER,
+                "(define (foo bar) (+ bar 1))",
+                &mut SymbolTable::new()
+            ),
             Ok(Ast {
                 kind: AstKind::Define {
-                    name: Symbol::new_inline("foo"),
+                    name: symbol!("foo"),
                     value: Box::new(Ast {
                         kind: AstKind::Lambda {
-                            name: Some(Symbol::new_inline("foo")),
-                            parameters: vec![Symbol::new_inline("bar")],
+                            name: Some(symbol!("foo")),
+                            parameters: vec![symbol!("bar")],
                             body: vec![Ast {
                                 kind: AstKind::Eval {
                                     func: Box::new(Ast {
                                         kind: AstKind::Lookup {
                                             module_alias: None,
-                                            name: Symbol::new_inline("+"),
+                                            name: symbol!("+"),
                                         },
                                         span: (19..20).into(),
                                     }),
@@ -1178,7 +1191,7 @@ mod tests {
                                         Ast {
                                             kind: AstKind::Lookup {
                                                 module_alias: None,
-                                                name: Symbol::new_inline("bar"),
+                                                name: symbol!("bar"),
                                             },
                                             span: (21..24).into(),
                                         },
@@ -1198,13 +1211,17 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(define (foo) 1 2)"),
+            Ast::parse_in(
+                ModuleId::USER,
+                "(define (foo) 1 2)",
+                &mut SymbolTable::new()
+            ),
             Ok(Ast {
                 kind: AstKind::Define {
-                    name: Symbol::new_inline("foo"),
+                    name: symbol!("foo"),
                     value: Box::new(Ast {
                         kind: AstKind::Lambda {
-                            name: Some(Symbol::new_inline("foo")),
+                            name: Some(symbol!("foo")),
                             parameters: vec![],
                             body: vec![
                                 Ast {
@@ -1224,13 +1241,13 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(define (foo))"),
+            Ast::parse_in(ModuleId::USER, "(define (foo))", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Define {
-                    name: Symbol::new_inline("foo"),
+                    name: symbol!("foo"),
                     value: Box::new(Ast {
                         kind: AstKind::Lambda {
-                            name: Some(Symbol::new_inline("foo")),
+                            name: Some(symbol!("foo")),
                             parameters: vec![],
                             body: vec![],
                         },
@@ -1245,14 +1262,22 @@ mod tests {
     #[test]
     fn define_lambda_with_non_symbol_param_is_error() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(define (foo 1) 1)"),
+            Ast::parse_in(
+                ModuleId::USER,
+                "(define (foo 1) 1)",
+                &mut SymbolTable::new()
+            ),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidLambdaParameters,
                 span: (13..14).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(define (foo x (y)) x)"),
+            Ast::parse_in(
+                ModuleId::USER,
+                "(define (foo x (y)) x)",
+                &mut SymbolTable::new()
+            ),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidLambdaParameters,
                 span: (15..18).into(),
@@ -1263,21 +1288,29 @@ mod tests {
     #[test]
     fn import_parses_path_with_default_or_explicit_alias() {
         assert_eq!(
-            parse_in(ModuleId::USER, r#"(import "path/to/file.tl")"#),
+            Ast::parse_in(
+                ModuleId::USER,
+                r#"(import "path/to/file.tl")"#,
+                &mut SymbolTable::new()
+            ),
             Ok(Ast {
                 kind: AstKind::Import {
                     module: ModuleId::file("path/to/file.tl"),
-                    alias: Symbol::new_inline("file"),
+                    alias: symbol!("file"),
                 },
                 span: (0..26).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, r#"(import "path/to/file.tl" as f)"#),
+            Ast::parse_in(
+                ModuleId::USER,
+                r#"(import "path/to/file.tl" as f)"#,
+                &mut SymbolTable::new()
+            ),
             Ok(Ast {
                 kind: AstKind::Import {
                     module: ModuleId::file("path/to/file.tl"),
-                    alias: Symbol::new_inline("f"),
+                    alias: symbol!("f"),
                 },
                 span: (0..31).into(),
             })
@@ -1287,27 +1320,29 @@ mod tests {
     #[test]
     fn import_resolves_relative_and_normalized_paths() {
         assert_eq!(
-            parse_in(
+            Ast::parse_in(
                 ModuleId::file("dir/sub/main.tl"),
                 r#"(import "../shared/./math.tl")"#,
+                &mut SymbolTable::new(),
             ),
             Ok(Ast {
                 kind: AstKind::Import {
                     module: ModuleId::file("dir/shared/math.tl"),
-                    alias: Symbol::new_inline("math"),
+                    alias: symbol!("math"),
                 },
                 span: (0..30).into(),
             })
         );
         assert_eq!(
-            parse_in(
+            Ast::parse_in(
                 ModuleId::file("dir/sub/main.tl"),
                 r#"(import "/abs/../lib/math.tl" as m)"#,
+                &mut SymbolTable::new(),
             ),
             Ok(Ast {
                 kind: AstKind::Import {
                     module: ModuleId::file("/lib/math.tl"),
-                    alias: Symbol::new_inline("m"),
+                    alias: symbol!("m"),
                 },
                 span: (0..35).into(),
             })
@@ -1317,7 +1352,7 @@ mod tests {
     #[test]
     fn import_invalid_forms_return_error() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(import)"),
+            Ast::parse_in(ModuleId::USER, "(import)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidArgCount {
                     expected: "1 or 3",
@@ -1327,7 +1362,11 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, r#"(import "path/to/file.tl" f)"#),
+            Ast::parse_in(
+                ModuleId::USER,
+                r#"(import "path/to/file.tl" f)"#,
+                &mut SymbolTable::new()
+            ),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidArgCount {
                     expected: "1 or 3",
@@ -1337,28 +1376,36 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(import file)"),
+            Ast::parse_in(ModuleId::USER, "(import file)", &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidImport,
                 span: (8..12).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, r#"(import "path/to/file.tl" to f)"#),
+            Ast::parse_in(
+                ModuleId::USER,
+                r#"(import "path/to/file.tl" to f)"#,
+                &mut SymbolTable::new()
+            ),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidImport,
                 span: (26..28).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, r#"(import "path/to/file.tl" as 1)"#),
+            Ast::parse_in(
+                ModuleId::USER,
+                r#"(import "path/to/file.tl" as 1)"#,
+                &mut SymbolTable::new()
+            ),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidImport,
                 span: (29..30).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, r#"(import "")"#),
+            Ast::parse_in(ModuleId::USER, r#"(import "")"#, &mut SymbolTable::new()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidImport,
                 span: (8..10).into(),
@@ -1369,14 +1416,14 @@ mod tests {
     #[test]
     fn begin_parsed_as_begin_node() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(begin)"),
+            Ast::parse_in(ModuleId::USER, "(begin)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Begin(vec![]),
                 span: (0..7).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(begin 1 2)"),
+            Ast::parse_in(ModuleId::USER, "(begin 1 2)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Begin(vec![
                     Ast {
@@ -1396,14 +1443,14 @@ mod tests {
     #[test]
     fn and_parsed_as_and_node() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(and)"),
+            Ast::parse_in(ModuleId::USER, "(and)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::And(vec![]),
                 span: (0..5).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(and #true 1)"),
+            Ast::parse_in(ModuleId::USER, "(and #true 1)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::And(vec![
                     Ast {
@@ -1423,14 +1470,14 @@ mod tests {
     #[test]
     fn or_parsed_as_or_node() {
         assert_eq!(
-            parse_in(ModuleId::USER, "(or)"),
+            Ast::parse_in(ModuleId::USER, "(or)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Or(vec![]),
                 span: (0..4).into(),
             })
         );
         assert_eq!(
-            parse_in(ModuleId::USER, "(or #false 1)"),
+            Ast::parse_in(ModuleId::USER, "(or #false 1)", &mut SymbolTable::new()),
             Ok(Ast {
                 kind: AstKind::Or(vec![
                     Ast {
@@ -1450,7 +1497,11 @@ mod tests {
     #[test]
     fn comments_only_source_parses_as_nil() {
         assert_eq!(
-            parse_in(ModuleId::USER, "; only a comment\n;; another"),
+            Ast::parse_in(
+                ModuleId::USER,
+                "; only a comment\n;; another",
+                &mut SymbolTable::new()
+            ),
             Ok(Ast {
                 kind: AstKind::Const(Val::Nil),
                 span: (0..0).into(),
@@ -1466,14 +1517,14 @@ mod tests {
         let eval_start = source.find("(+ x 2)").unwrap();
         let eval_end = eval_start + "(+ x 2)".len();
         assert_eq!(
-            parse_in(ModuleId::USER, source),
+            Ast::parse_in(ModuleId::USER, source, &mut SymbolTable::new()),
             Ok(Ast {
                 span: (define_start..eval_end).into(),
                 kind: AstKind::TopLevel(vec![
                     Ast {
                         span: (define_start..define_end).into(),
                         kind: AstKind::Define {
-                            name: Symbol::new_inline("x"),
+                            name: symbol!("x"),
                             value: Box::new(Ast {
                                 span: (define_end - 2..define_end - 1).into(),
                                 kind: AstKind::Const(Val::Int(1)),
@@ -1487,7 +1538,7 @@ mod tests {
                                 span: (eval_start + 1..eval_start + 2).into(),
                                 kind: AstKind::Lookup {
                                     module_alias: None,
-                                    name: Symbol::new_inline("+"),
+                                    name: symbol!("+"),
                                 },
                             }),
                             args: vec![
@@ -1495,7 +1546,7 @@ mod tests {
                                     span: (eval_start + 3..eval_start + 4).into(),
                                     kind: AstKind::Lookup {
                                         module_alias: None,
-                                        name: Symbol::new_inline("x"),
+                                        name: symbol!("x"),
                                     },
                                 },
                                 Ast {

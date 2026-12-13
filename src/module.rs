@@ -18,7 +18,10 @@ impl ModuleId {
         symbols: Option<&SymbolTable>,
     ) -> std::fmt::Result {
         match self {
-            Self::Internal(name) => name.fmt_with(f, symbols),
+            Self::Internal(name) => match symbols.and_then(|table| table.resolve(name)) {
+                Some(s) => f.write_str(s),
+                None => std::fmt::Display::fmt(name, f),
+            },
             Self::File(path) => write!(f, "{}", path.display()),
         }
     }
@@ -145,11 +148,12 @@ impl Module {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::symbol;
 
     #[test]
     fn module_stores_and_looks_up_globals() {
         let mut module = Module::new(ModuleId::USER);
-        let x = Symbol::new_inline("x");
+        let x = symbol!("x");
         assert_eq!(module.get(&x), None);
         assert_eq!(module.insert(x, Val::Int(42)), None);
         assert_eq!(module.get(&x), Some(&Val::Int(42)));
@@ -160,12 +164,9 @@ mod tests {
     #[test]
     fn module_tracks_internal_and_file_identity() {
         let user_mod = Module::new(ModuleId::USER);
-        assert_eq!(
-            user_mod.id(),
-            &ModuleId::internal(Symbol::new_inline("user"))
-        );
+        assert_eq!(user_mod.id(), &ModuleId::internal(symbol!("user")));
 
-        let core = Symbol::new_inline("core");
+        let core = symbol!("core");
         let core_mod = Module::internal(core);
         assert_eq!(core_mod.id(), &ModuleId::Internal(core));
 
@@ -196,7 +197,7 @@ mod tests {
     #[test]
     fn module_stores_and_looks_up_imports() {
         let mut module = Module::new(ModuleId::USER);
-        let math = Symbol::new_inline("math");
+        let math = symbol!("math");
         assert!(module.imports().is_empty());
         assert_eq!(module.get_import(&math), None);
 
@@ -216,7 +217,7 @@ mod tests {
         assert_eq!(user_mod.load_state(), LoadState::Loaded);
         assert!(user_mod.is_loaded());
 
-        let internal_mod = Module::internal(Symbol::new_inline("core"));
+        let internal_mod = Module::internal(symbol!("core"));
         assert_eq!(internal_mod.load_state(), LoadState::Loaded);
         assert!(internal_mod.is_loaded());
 

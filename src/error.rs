@@ -4,7 +4,7 @@ use smol_str::SmolStr;
 use crate::{
     Vm,
     compiler::CompilerError,
-    val::{BorrowError, BorrowMutError, Symbol, Val},
+    val::{BorrowError, BorrowMutError, Symbol, SymbolTable, Val},
 };
 
 #[derive(Debug, PartialEq)]
@@ -102,7 +102,7 @@ impl StackFrame {
         self.func.fmt_display(f, vm)?;
         if let Some(module) = self.module() {
             f.write_str(" (")?;
-            module.fmt_with(f, vm.map(crate::Vm::symbols))?;
+            module.fmt_with(f, vm.map(Vm::symbols))?;
             f.write_str(")")?;
         }
         Ok(())
@@ -228,12 +228,12 @@ impl VmErrorKind {
             }
             VmErrorKind::ModuleNotFound(id) => {
                 f.write_str("module not found: ")?;
-                id.fmt_with(f, vm.map(crate::Vm::symbols))
+                id.fmt_with(f, vm.map(Vm::symbols))
             }
             VmErrorKind::ImportNotFound { module, alias } => {
-                let symbols = vm.map(crate::Vm::symbols);
+                let symbols = vm.map(Vm::symbols);
                 f.write_str("no import named `")?;
-                alias.fmt_with(f, symbols)?;
+                fmt_symbol(f, alias, symbols)?;
                 f.write_str("` in module ")?;
                 module.fmt_with(f, symbols)
             }
@@ -243,18 +243,18 @@ impl VmErrorKind {
                 existing,
                 new,
             } => {
-                let symbols = vm.map(crate::Vm::symbols);
+                let symbols = vm.map(Vm::symbols);
                 f.write_str("import alias `")?;
-                alias.fmt_with(f, symbols)?;
+                fmt_symbol(f, alias, symbols)?;
                 f.write_str("` is already bound to ")?;
                 existing.fmt_with(f, symbols)?;
                 f.write_str(", cannot rebind to ")?;
                 new.fmt_with(f, symbols)
             }
             VmErrorKind::SymbolNotFound { module, name } => {
-                let symbols = vm.map(crate::Vm::symbols);
+                let symbols = vm.map(Vm::symbols);
                 f.write_str("symbol `")?;
-                name.fmt_with(f, symbols)?;
+                fmt_symbol(f, name, symbols)?;
                 f.write_str("` not found in module ")?;
                 module.fmt_with(f, symbols)
             }
@@ -272,6 +272,17 @@ impl VmErrorKind {
             }
             VmErrorKind::NotImplemented(what) => write!(f, "not implemented: {what}"),
         }
+    }
+}
+
+fn fmt_symbol(
+    f: &mut std::fmt::Formatter<'_>,
+    sym: &Symbol,
+    symbols: Option<&SymbolTable>,
+) -> std::fmt::Result {
+    match symbols.and_then(|table| table.resolve(sym)) {
+        Some(s) => f.write_str(s),
+        None => std::fmt::Display::fmt(sym, f),
     }
 }
 
@@ -384,13 +395,14 @@ pub(crate) use assert_vm_err;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Vm, val::function::BytecodeFunctionBuilder};
+    use crate::symbol;
+    use crate::{ModuleId, Vm, val::function::BytecodeFunctionBuilder};
 
     #[test]
     fn arity_mismatch_is_readable() {
         let anon_fn = Val::BytecodeFunction(
             BytecodeFunctionBuilder {
-                module: crate::ModuleId::internal(Symbol::new_inline("test")),
+                module: ModuleId::internal(symbol!("test")),
                 ..Default::default()
             }
             .build()
@@ -398,9 +410,9 @@ mod tests {
         );
         let named_fn = Val::BytecodeFunction(
             BytecodeFunctionBuilder {
-                module: crate::ModuleId::internal(Symbol::new_inline("test")),
-                name: Some(Symbol::new_inline("add")),
-                parameters: vec![Symbol::new_inline("a"), Symbol::new_inline("b")],
+                module: ModuleId::internal(symbol!("test")),
+                name: Some(symbol!("add")),
+                parameters: vec![symbol!("a"), symbol!("b")],
                 ..Default::default()
             }
             .build()
@@ -517,7 +529,7 @@ mod tests {
         let math_mod = crate::ModuleId::file("lib/math.tl");
         vm.eval_str_in(math_mod.clone(), "(define (boom) (/ 1 0))")
             .unwrap();
-        let boom_sym = Symbol::new_inline("boom");
+        let boom_sym = symbol!("boom");
         let boom = vm
             .module(&math_mod)
             .unwrap()
@@ -579,7 +591,7 @@ mod tests {
 
     #[test]
     fn vm_error_formatted_resolves_long_interned_symbols() {
-        let mut vm = crate::Vm::new();
+        let mut vm = Vm::new();
         let err = vm
             .eval_str("(define (very-long-caller-name) missing-very-long-symbol)\n(very-long-caller-name)")
             .unwrap_err();
