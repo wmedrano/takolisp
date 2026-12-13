@@ -14,8 +14,8 @@ fn main() -> rustyline::Result<()> {
                 }
                 rl.add_history_entry(line.as_str())?;
                 match vm.eval_str(&line) {
-                    Ok(val) => println!("{val}"),
-                    Err(err) => eprintln!("error: {err}"),
+                    Ok(val) => println!("{}", val.formatted(&vm)),
+                    Err(err) => eprintln!("error: {}", err.formatted(&vm)),
                 }
             }
             Err(ReadlineError::Interrupted) => continue,

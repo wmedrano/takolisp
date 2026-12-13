@@ -84,7 +84,25 @@ impl Val {
         matches!(self, Val::Bool(false))
     }
 
-    fn display(&self, f: &mut std::fmt::Formatter<'_>, max_depth: usize) -> std::fmt::Result {
+    pub fn formatted<'a>(&'a self, vm: &'a crate::Vm) -> FormattedVal<'a> {
+        FormattedVal { val: self, vm }
+    }
+
+    pub(crate) fn fmt_display(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        vm: Option<&crate::Vm>,
+    ) -> std::fmt::Result {
+        const MAX_DEPTH: usize = 10;
+        self.display(f, vm, MAX_DEPTH)
+    }
+
+    fn display(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        _vm: Option<&crate::Vm>,
+        max_depth: usize,
+    ) -> std::fmt::Result {
         match self {
             Val::Nil => f.write_str("nil"),
             Val::Undefined => f.write_str("#<undefined>"),
@@ -107,7 +125,7 @@ impl Val {
                         f.write_str("<borrowed>)")?;
                         return Ok(());
                     };
-                    borrowed.car.display(f, max_depth - 1)?;
+                    borrowed.car.display(f, _vm, max_depth - 1)?;
                     let next = borrowed.cdr.clone();
                     drop(borrowed);
                     match next {
@@ -122,7 +140,7 @@ impl Val {
                         }
                         other => {
                             f.write_str(" . ")?;
-                            other.display(f, max_depth - 1)?;
+                            other.display(f, _vm, max_depth - 1)?;
                             break;
                         }
                     }
@@ -142,7 +160,7 @@ impl Val {
                 f.write_str("(vec")?;
                 for item in items.iter() {
                     f.write_str(" ")?;
-                    item.display(f, max_depth - 1)?;
+                    item.display(f, _vm, max_depth - 1)?;
                 }
                 f.write_str(")")
             }
@@ -163,12 +181,95 @@ impl Val {
             },
         }
     }
+
+    fn fmt_debug(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        vm: &crate::Vm,
+        max_depth: usize,
+    ) -> std::fmt::Result {
+        struct DepthDebug<'a> {
+            val: &'a Val,
+            vm: &'a crate::Vm,
+            max_depth: usize,
+        }
+        impl std::fmt::Debug for DepthDebug<'_> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.val.fmt_debug(f, self.vm, self.max_depth)
+            }
+        }
+
+        match self {
+            Val::Nil => f.write_str("Nil"),
+            Val::Undefined => f.write_str("Undefined"),
+            Val::Bool(b) => f.debug_tuple("Bool").field(b).finish(),
+            Val::Int(n) => f.debug_tuple("Int").field(n).finish(),
+            Val::Float(n) => f.debug_tuple("Float").field(n).finish(),
+            Val::String(s) => f.debug_tuple("String").field(s).finish(),
+            Val::Symbol(sym) => f.debug_tuple("Symbol").field(&sym.0).finish(),
+            Val::Pair(pair) => {
+                if max_depth == 0 {
+                    return f.write_str("Pair(...)");
+                }
+                let Ok(borrowed) = pair.try_borrow() else {
+                    return f.write_str("Pair(<borrowed>)");
+                };
+                f.debug_tuple("Pair")
+                    .field(&DepthDebug {
+                        val: &borrowed.car,
+                        vm,
+                        max_depth: max_depth - 1,
+                    })
+                    .field(&DepthDebug {
+                        val: &borrowed.cdr,
+                        vm,
+                        max_depth: max_depth - 1,
+                    })
+                    .finish()
+            }
+            Val::Vec(items) => {
+                if max_depth == 0 {
+                    return f.write_str("Vec(...)");
+                }
+                let Ok(items) = items.try_borrow() else {
+                    return f.write_str("Vec(<borrowed>)");
+                };
+                f.write_str("Vec(")?;
+                let mut list = f.debug_list();
+                for item in items.iter() {
+                    list.entry(&DepthDebug {
+                        val: item,
+                        vm,
+                        max_depth: max_depth - 1,
+                    });
+                }
+                list.finish()?;
+                f.write_str(")")
+            }
+            Val::NativeFunction(func) => f.debug_tuple("NativeFunction").field(func).finish(),
+            Val::BytecodeFunction(func) => f.debug_tuple("BytecodeFunction").field(func).finish(),
+            Val::ClosureFunction(func) => f.debug_tuple("ClosureFunction").field(func).finish(),
+        }
+    }
 }
 
-impl std::fmt::Display for Val {
+/// Formats a [`Val`] using context from a [`Vm`](crate::Vm).
+#[derive(Clone, Copy)]
+pub struct FormattedVal<'a> {
+    val: &'a Val,
+    vm: &'a crate::Vm,
+}
+
+impl std::fmt::Display for FormattedVal<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let max_depth = 10;
-        self.display(f, max_depth)
+        self.val.fmt_display(f, Some(self.vm))
+    }
+}
+
+impl std::fmt::Debug for FormattedVal<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const MAX_DEPTH: usize = 10;
+        self.val.fmt_debug(f, self.vm, MAX_DEPTH)
     }
 }
 
@@ -202,26 +303,43 @@ mod tests {
 
     #[test]
     fn primitives_display_as_lisp_literals() {
-        assert_eq!(Val::Nil.to_string(), "nil");
-        assert_eq!(Val::Undefined.to_string(), "#<undefined>");
-        assert_eq!(Val::Bool(true).to_string(), "#true");
-        assert_eq!(Val::Bool(false).to_string(), "#false");
-        assert_eq!(Val::Int(-42).to_string(), "-42");
-        assert_eq!(Val::Float(3.5).to_string(), "3.5");
-        assert_eq!(Val::String("a\nb".into()).to_string(), r#""a\nb""#);
-        assert_eq!(Val::Symbol("foo".into()).to_string(), "foo");
+        let vm = crate::Vm::new();
+        assert_eq!(Val::Nil.formatted(&vm).to_string(), "nil");
+        assert_eq!(Val::Undefined.formatted(&vm).to_string(), "#<undefined>");
+        assert_eq!(Val::Bool(true).formatted(&vm).to_string(), "#true");
+        assert_eq!(Val::Bool(false).formatted(&vm).to_string(), "#false");
+        assert_eq!(Val::Int(-42).formatted(&vm).to_string(), "-42");
+        assert_eq!(Val::Float(3.5).formatted(&vm).to_string(), "3.5");
+        assert_eq!(
+            Val::String("a\nb".into()).formatted(&vm).to_string(),
+            r#""a\nb""#
+        );
+        assert_eq!(Val::Symbol("foo".into()).formatted(&vm).to_string(), "foo");
+
+        assert_eq!(format!("{:?}", Val::Nil.formatted(&vm)), "Nil");
+        assert_eq!(format!("{:?}", Val::Int(-42).formatted(&vm)), "Int(-42)");
+        assert_eq!(
+            format!("{:?}", Val::Symbol("foo".into()).formatted(&vm)),
+            r#"Symbol("foo")"#
+        );
     }
 
     #[test]
     fn functions_display_with_tag_and_optional_name() {
+        let mut vm = crate::Vm::new();
         fn noop(_: &crate::Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static NATIVE: NativeFunction = NativeFunction::new("", noop, "");
-        assert_eq!(Val::NativeFunction(&NATIVE).to_string(), "#<native-fn>");
+        assert_eq!(
+            Val::NativeFunction(&NATIVE).formatted(&vm).to_string(),
+            "#<native-fn>"
+        );
         static NAMED_NATIVE: NativeFunction = NativeFunction::new("add", noop, "");
         assert_eq!(
-            Val::NativeFunction(&NAMED_NATIVE).to_string(),
+            Val::NativeFunction(&NAMED_NATIVE)
+                .formatted(&vm)
+                .to_string(),
             "#<native-fn add>"
         );
 
@@ -232,7 +350,9 @@ mod tests {
         }
         .build();
         assert_eq!(
-            Val::BytecodeFunction(named_fn.into()).to_string(),
+            Val::BytecodeFunction(named_fn.into())
+                .formatted(&vm)
+                .to_string(),
             "#<fn add>"
         );
 
@@ -241,31 +361,45 @@ mod tests {
             ..Default::default()
         }
         .build();
-        assert_eq!(Val::BytecodeFunction(anon_fn.into()).to_string(), "#<fn>");
+        assert_eq!(
+            Val::BytecodeFunction(anon_fn.into())
+                .formatted(&vm)
+                .to_string(),
+            "#<fn>"
+        );
 
-        let mut vm = crate::Vm::new();
         let named_closure = vm
             .eval_str("(define (make x) (define (add y) (+ x y)) add) (make 1)")
             .unwrap();
-        assert_eq!(named_closure.to_string(), "#<fn* add>");
+        assert_eq!(named_closure.formatted(&vm).to_string(), "#<fn* add>");
 
         let anon_closure = vm
             .eval_str("((lambda (x) (lambda (y) (+ x y))) 1)")
             .unwrap();
-        assert_eq!(anon_closure.to_string(), "#<fn*>");
+        assert_eq!(anon_closure.formatted(&vm).to_string(), "#<fn*>");
     }
 
     #[test]
     fn proper_and_dotted_pairs_display_as_lisp_lists() {
-        assert_eq!(Val::list([]).to_string(), "nil");
-        assert_eq!(Val::list([Val::Int(1)]).to_string(), "(1)");
+        let vm = crate::Vm::new();
+        assert_eq!(Val::list([]).formatted(&vm).to_string(), "nil");
+        assert_eq!(Val::list([Val::Int(1)]).formatted(&vm).to_string(), "(1)");
         assert_eq!(
-            Val::list([Val::Int(1), Val::Int(2), Val::Int(3)]).to_string(),
+            Val::list([Val::Int(1), Val::Int(2), Val::Int(3)])
+                .formatted(&vm)
+                .to_string(),
             "(1 2 3)"
         );
-        assert_eq!(Val::pair(Val::Int(1), Val::Int(2)).to_string(), "(1 . 2)");
         assert_eq!(
-            Val::pair(Val::Int(1), Val::pair(Val::Int(2), Val::Int(3))).to_string(),
+            Val::pair(Val::Int(1), Val::Int(2))
+                .formatted(&vm)
+                .to_string(),
+            "(1 . 2)"
+        );
+        assert_eq!(
+            Val::pair(Val::Int(1), Val::pair(Val::Int(2), Val::Int(3)))
+                .formatted(&vm)
+                .to_string(),
             "(1 2 . 3)"
         );
         assert_eq!(
@@ -273,6 +407,7 @@ mod tests {
                 Val::list([Val::Int(1), Val::Int(2)]),
                 Val::pair(Val::Int(3), Val::Int(4)),
             ])
+            .formatted(&vm)
             .to_string(),
             "((1 2) (3 . 4))"
         );
@@ -280,39 +415,51 @@ mod tests {
 
     #[test]
     fn shared_non_cyclic_pairs_display_without_truncation() {
+        let vm = crate::Vm::new();
         let shared = Val::list([Val::Int(1)]);
-        assert_eq!(Val::list([shared.clone(), shared]).to_string(), "((1) (1))");
+        assert_eq!(
+            Val::list([shared.clone(), shared])
+                .formatted(&vm)
+                .to_string(),
+            "((1) (1))"
+        );
     }
 
     #[test]
     fn deeply_nested_and_cyclic_pairs_truncate_with_ellipsis() {
+        let vm = crate::Vm::new();
         let mut deep = Val::Int(1);
         for _ in 0..100 {
             deep = Val::pair(deep, Val::Nil);
         }
-        assert!(deep.to_string().contains("(...)"));
+        assert!(deep.formatted(&vm).to_string().contains("(...)"));
 
         let self_cdr = SharedMut::new(Pair::new(Val::Int(1), Val::Nil));
         self_cdr.borrow_mut().cdr = Val::Pair(self_cdr.clone());
-        assert_eq!(Val::Pair(self_cdr).to_string(), "(1 . (...))");
+        assert_eq!(
+            Val::Pair(self_cdr).formatted(&vm).to_string(),
+            "(1 . (...))"
+        );
 
         let second = SharedMut::new(Pair::new(Val::Int(2), Val::Nil));
         let first = SharedMut::new(Pair::new(Val::Int(1), Val::Pair(second.clone())));
         second.borrow_mut().cdr = Val::Pair(first.clone());
-        assert_eq!(Val::Pair(first).to_string(), "(1 2 . (...))");
+        assert_eq!(Val::Pair(first).formatted(&vm).to_string(), "(1 2 . (...))");
     }
 
     #[test]
     fn mutably_borrowed_pair_displays_without_panicking() {
+        let vm = crate::Vm::new();
         let pair = SharedMut::new(Pair::new(Val::Int(1), Val::Nil));
         let val = Val::Pair(pair.clone());
         let _guard = pair.borrow_mut();
 
-        assert_eq!(val.to_string(), "(<borrowed>)");
+        assert_eq!(val.formatted(&vm).to_string(), "(<borrowed>)");
     }
 
     #[test]
     fn vecs_display_with_vec_constructor() {
+        let vm = crate::Vm::new();
         let empty = Val::Vec(vec![].into());
         let nested = Val::Vec(
             vec![
@@ -322,27 +469,29 @@ mod tests {
             .into(),
         );
 
-        assert_eq!(empty.to_string(), "(vec)");
-        assert_eq!(nested.to_string(), "(vec 1 (vec 2 (vec 3)))");
+        assert_eq!(empty.formatted(&vm).to_string(), "(vec)");
+        assert_eq!(nested.formatted(&vm).to_string(), "(vec 1 (vec 2 (vec 3)))");
     }
 
     #[test]
     fn nested_vecs_beyond_max_depth_truncate_with_ellipsis() {
+        let vm = crate::Vm::new();
         let mut deep = Val::Int(1);
         for _ in 0..100 {
             deep = Val::Vec(vec![deep].into());
         }
 
-        assert!(deep.to_string().contains("(vec ...)"));
+        assert!(deep.formatted(&vm).to_string().contains("(vec ...)"));
     }
 
     #[test]
     fn mutably_borrowed_vec_displays_without_panicking() {
+        let vm = crate::Vm::new();
         let items = SharedMut::new(vec![Val::Int(1)]);
         let val = Val::Vec(items.clone());
         let _guard = items.borrow_mut();
 
-        assert_eq!(val.to_string(), "(vec <borrowed>)");
+        assert_eq!(val.formatted(&vm).to_string(), "(vec <borrowed>)");
     }
 
     #[test]

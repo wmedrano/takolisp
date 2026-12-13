@@ -153,10 +153,10 @@ fn type_of_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Symbol(name.into()))
 }
 
-fn str_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_fn(vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut out = String::new();
     for arg in args {
-        write_val_unquoted(&mut out, arg);
+        write_val_unquoted(&mut out, vm, arg);
     }
     Ok(Val::String(out.into()))
 }
