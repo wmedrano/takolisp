@@ -101,7 +101,9 @@ impl StackFrame {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, vm: Option<&Vm>) -> std::fmt::Result {
         self.func.fmt_display(f, vm)?;
         if let Some(module) = self.module() {
-            write!(f, " ({module})")?;
+            f.write_str(" (")?;
+            module.fmt_with(f, vm.map(crate::Vm::symbols))?;
+            f.write_str(")")?;
         }
         Ok(())
     }
@@ -224,21 +226,37 @@ impl VmErrorKind {
                 write!(f, "invalid type: expected {expected}, got ")?;
                 actual.fmt_display(f, vm)
             }
-            VmErrorKind::ModuleNotFound(id) => write!(f, "module not found: {id}"),
+            VmErrorKind::ModuleNotFound(id) => {
+                f.write_str("module not found: ")?;
+                id.fmt_with(f, vm.map(crate::Vm::symbols))
+            }
             VmErrorKind::ImportNotFound { module, alias } => {
-                write!(f, "no import named `{alias}` in module {module}")
+                let symbols = vm.map(crate::Vm::symbols);
+                f.write_str("no import named `")?;
+                alias.fmt_with(f, symbols)?;
+                f.write_str("` in module ")?;
+                module.fmt_with(f, symbols)
             }
             VmErrorKind::ImportNotAtTopLevel => f.write_str("import is only allowed at top level"),
             VmErrorKind::ImportAliasConflict {
                 alias,
                 existing,
                 new,
-            } => write!(
-                f,
-                "import alias `{alias}` is already bound to {existing}, cannot rebind to {new}"
-            ),
+            } => {
+                let symbols = vm.map(crate::Vm::symbols);
+                f.write_str("import alias `")?;
+                alias.fmt_with(f, symbols)?;
+                f.write_str("` is already bound to ")?;
+                existing.fmt_with(f, symbols)?;
+                f.write_str(", cannot rebind to ")?;
+                new.fmt_with(f, symbols)
+            }
             VmErrorKind::SymbolNotFound { module, name } => {
-                write!(f, "symbol `{name}` not found in module {module}")
+                let symbols = vm.map(crate::Vm::symbols);
+                f.write_str("symbol `")?;
+                name.fmt_with(f, symbols)?;
+                f.write_str("` not found in module ")?;
+                module.fmt_with(f, symbols)
             }
             VmErrorKind::ParseError { source, error } => {
                 let title = format!("parse error: {}", error.kind());
@@ -372,7 +390,7 @@ mod tests {
     fn arity_mismatch_is_readable() {
         let anon_fn = Val::BytecodeFunction(
             BytecodeFunctionBuilder {
-                module: crate::ModuleId::internal("test"),
+                module: crate::ModuleId::internal(Symbol::new_inline("test")),
                 ..Default::default()
             }
             .build()
@@ -380,9 +398,9 @@ mod tests {
         );
         let named_fn = Val::BytecodeFunction(
             BytecodeFunctionBuilder {
-                module: crate::ModuleId::internal("test"),
-                name: Some("add".into()),
-                parameters: vec!["a".into(), "b".into()],
+                module: crate::ModuleId::internal(Symbol::new_inline("test")),
+                name: Some(Symbol::new_inline("add")),
+                parameters: vec![Symbol::new_inline("a"), Symbol::new_inline("b")],
                 ..Default::default()
             }
             .build()
@@ -499,14 +517,15 @@ mod tests {
         let math_mod = crate::ModuleId::file("lib/math.tl");
         vm.eval_str_in(math_mod.clone(), "(define (boom) (/ 1 0))")
             .unwrap();
+        let boom_sym = Symbol::new_inline("boom");
         let boom = vm
             .module(&math_mod)
             .unwrap()
-            .get(&"boom".into())
+            .get(&boom_sym)
             .unwrap()
             .clone();
         vm.module_or_init(&crate::ModuleId::USER)
-            .insert("boom", boom);
+            .insert(boom_sym, boom);
 
         let err = vm
             .eval_str(
@@ -556,5 +575,24 @@ mod tests {
             native_err.to_string(),
             "missing argument\nstack trace:\n  0: #<native-fn>"
         );
+    }
+
+    #[test]
+    fn vm_error_formatted_resolves_long_interned_symbols() {
+        let mut vm = crate::Vm::new();
+        let err = vm
+            .eval_str("(define (very-long-caller-name) missing-very-long-symbol)\n(very-long-caller-name)")
+            .unwrap_err();
+
+        assert_eq!(
+            err.formatted(&vm).to_string(),
+            concat!(
+                "symbol `missing-very-long-symbol` not found in module global\n",
+                "stack trace:\n",
+                "  0: #<fn very-long-caller-name> (user)\n",
+                "  1: #<fn> (user)",
+            )
+        );
+        assert!(err.to_string().contains("#<symbol#"));
     }
 }

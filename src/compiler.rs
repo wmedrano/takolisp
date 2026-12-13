@@ -196,7 +196,7 @@ impl<'a> Compiler<'a> {
                     .get_mut(&self.module)
                     .ok_or_else(|| CompilerError::ModuleNotFound(self.module.clone()))?;
                 if current_module.get(name).is_none() {
-                    current_module.insert(name.clone(), Val::Undefined);
+                    current_module.insert(*name, Val::Undefined);
                 }
                 self.prepare_module(value, false)?;
             }
@@ -211,11 +211,11 @@ impl<'a> Compiler<'a> {
                 match current_module.get_import(alias) {
                     Some(existing) if existing == module => {}
                     None => {
-                        current_module.import(alias.clone(), module.clone());
+                        current_module.import(*alias, module.clone());
                     }
                     Some(existing) => {
                         return Err(CompilerError::ImportAliasConflict {
-                            alias: alias.clone(),
+                            alias: *alias,
                             existing: existing.clone(),
                             new: module.clone(),
                         });
@@ -283,7 +283,7 @@ impl<'a> Compiler<'a> {
             let parent_capture_idx = self.resolve_capture(parent_idx, ident)?;
             UpvalueSource::Capture(parent_capture_idx)
         };
-        Some(self.scopes[scope_idx].add_capture(ident.clone(), source))
+        Some(self.scopes[scope_idx].add_capture(*ident, source))
     }
 
     fn compile_one(&mut self, ast: &Ast, tail_call: bool) -> Result<(), CompilerError> {
@@ -321,7 +321,7 @@ impl<'a> Compiler<'a> {
             AstKind::Eval { func, args } => self.compile_eval(func, args.as_slice())?,
             AstKind::Define { name, value } => {
                 self.compile_one(value, false)?;
-                self.push(Instruction::Define(name.clone()));
+                self.push(Instruction::Define(*name));
             }
             AstKind::Lookup { module_alias, name } => {
                 self.compile_lookup(module_alias.as_ref(), name)?
@@ -330,7 +330,7 @@ impl<'a> Compiler<'a> {
                 name,
                 parameters,
                 body,
-            } => self.compile_lambda(name.clone(), parameters.clone(), body)?,
+            } => self.compile_lambda(*name, parameters.clone(), body)?,
             AstKind::Let { bindings, body } => return self.compile_let(bindings, body, tail_call),
             AstKind::Import { module, .. } => {
                 self.push(Instruction::EnsureLoaded(module.clone()));
@@ -368,9 +368,9 @@ impl<'a> Compiler<'a> {
                     .get_import(alias)
                     .ok_or_else(|| CompilerError::ImportNotFound {
                         module: self.module.clone(),
-                        alias: alias.clone(),
+                        alias: *alias,
                     })?;
-            self.push(Instruction::Lookup(target_module.clone(), ident.clone()));
+            self.push(Instruction::Lookup(target_module.clone(), *ident));
             return Ok(());
         }
 
@@ -397,7 +397,7 @@ impl<'a> Compiler<'a> {
         } else {
             ModuleId::GLOBAL
         };
-        self.push(Instruction::Lookup(target_module, ident.clone()));
+        self.push(Instruction::Lookup(target_module, *ident));
         Ok(())
     }
 
@@ -514,7 +514,7 @@ impl<'a> Compiler<'a> {
     ) -> Result<(), CompilerError> {
         for (name, expr) in bindings {
             self.compile_one(expr, false)?;
-            let idx = self.current_scope_mut().push_local(name.clone());
+            let idx = self.current_scope_mut().push_local(*name);
             self.push(Instruction::SetLocal(idx));
         }
         self.compile_begin(body, tail_call)?;
@@ -557,7 +557,7 @@ mod tests {
         let instructions = Compiler::new(
             ModuleId::USER,
             &mut HashMap::new(),
-            vec!["a".into(), "b".into()],
+            vec![Symbol::new_inline("a"), Symbol::new_inline("b")],
         )
         .compile_to_instructions(&ast)
         .unwrap();
@@ -573,14 +573,14 @@ mod tests {
         let instructions = Compiler::new(
             ModuleId::USER,
             &mut HashMap::new(),
-            vec!["a".into(), "b".into()],
+            vec![Symbol::new_inline("a"), Symbol::new_inline("b")],
         )
         .compile_to_instructions(&ast)
         .unwrap();
         assert_eq!(
             instructions,
             vec![
-                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                 Instruction::Return
             ]
         );
@@ -599,7 +599,11 @@ mod tests {
         let instructions = Compiler::new(
             ModuleId::USER,
             &mut HashMap::new(),
-            vec!["a".into(), "b".into(), "a".into()],
+            vec![
+                Symbol::new_inline("a"),
+                Symbol::new_inline("b"),
+                Symbol::new_inline("a"),
+            ],
         )
         .compile_to_instructions(&expr)
         .unwrap();
@@ -638,7 +642,7 @@ mod tests {
         let expr = ast(AstKind::Eval {
             func: Box::new(ast(AstKind::Lookup {
                 module_alias: None,
-                name: "+".into(),
+                name: Symbol::new_inline("+"),
             })),
             args: vec![ast(AstKind::Begin(vec![
                 ast(AstKind::Const(Val::Int(1))),
@@ -652,7 +656,7 @@ mod tests {
         assert_eq!(
             instructions,
             vec![
-                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                 Instruction::PushConst(Val::Int(1)),
                 Instruction::PushConst(Val::Int(2)),
                 Instruction::Pop(2),
@@ -702,7 +706,7 @@ mod tests {
                 .compile_to_instructions(&non_tail)
                 .unwrap(),
             vec![
-                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                 Instruction::PushConst(Val::Int(1)),
                 Instruction::JumpIfFalseOrPop(1),
                 Instruction::PushConst(Val::Int(2)),
@@ -754,7 +758,7 @@ mod tests {
                 .compile_to_instructions(&non_tail)
                 .unwrap(),
             vec![
-                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                 Instruction::PushConst(Val::Bool(false)),
                 Instruction::JumpIfTrueOrPop(1),
                 Instruction::PushConst(Val::Int(2)),
@@ -811,7 +815,7 @@ mod tests {
         assert_eq!(
             instructions,
             vec![
-                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                 Instruction::PushConst(Val::Bool(true)),
                 Instruction::JumpIfNot(2),
                 Instruction::PushConst(Val::Int(1)),
@@ -832,7 +836,7 @@ mod tests {
         assert_eq!(
             instructions,
             vec![
-                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                 Instruction::PushConst(Val::Int(1)),
                 Instruction::PushConst(Val::Int(2)),
                 Instruction::Eval(2),
@@ -852,9 +856,9 @@ mod tests {
             vec![
                 Instruction::PushConst(Val::BytecodeFunction(
                     BytecodeFunctionBuilder {
-                        parameters: vec!["x".into(), "y".into()],
+                        parameters: vec![Symbol::new_inline("x"), Symbol::new_inline("y")],
                         instructions: vec![
-                            Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                            Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                             Instruction::LookupLocal(0),
                             Instruction::LookupLocal(1),
                             Instruction::Eval(2),
@@ -883,15 +887,21 @@ mod tests {
                 Instruction::PushConst(Val::BytecodeFunction(
                     BytecodeFunctionBuilder {
                         module: module.clone(),
-                        parameters: vec!["x".into()],
+                        parameters: vec![Symbol::new_inline("x")],
                         instructions: vec![
                             Instruction::PushConst(Val::BytecodeFunction(
                                 BytecodeFunctionBuilder {
                                     module: module.clone(),
-                                    parameters: vec!["y".into()],
+                                    parameters: vec![Symbol::new_inline("y")],
                                     instructions: vec![
-                                        Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
-                                        Instruction::Lookup(ModuleId::GLOBAL, "z".into()),
+                                        Instruction::Lookup(
+                                            ModuleId::GLOBAL,
+                                            Symbol::new_inline("+")
+                                        ),
+                                        Instruction::Lookup(
+                                            ModuleId::GLOBAL,
+                                            Symbol::new_inline("z")
+                                        ),
                                         Instruction::LookupLocal(0),
                                         Instruction::Eval(2),
                                         Instruction::Return,
@@ -964,7 +974,7 @@ mod tests {
         assert_eq!(
             inner.instructions().as_ref(),
             &[
-                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                 Instruction::LookupUpvalue(0),
                 Instruction::LookupUpvalue(1),
                 Instruction::LookupUpvalue(0),
@@ -1140,7 +1150,10 @@ mod tests {
         assert_eq!(
             collect_closures(&bytecode),
             vec![
-                (Some("get-x".into()), vec![UpvalueSource::Local(0)]),
+                (
+                    Some(Symbol::new_inline("get-x")),
+                    vec![UpvalueSource::Local(0)]
+                ),
                 (None, vec![UpvalueSource::Local(1)]),
             ]
         );
@@ -1186,7 +1199,7 @@ mod tests {
     #[test]
     fn define_emits_define_instruction() {
         let expr = ast(AstKind::Define {
-            name: "x".into(),
+            name: Symbol::new_inline("x"),
             value: Box::new(ast(AstKind::Const(Val::Int(1)))),
         });
         let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
@@ -1196,7 +1209,7 @@ mod tests {
             instructions,
             vec![
                 Instruction::PushConst(Val::Int(1)),
-                Instruction::Define("x".into()),
+                Instruction::Define(Symbol::new_inline("x")),
                 Instruction::Return,
             ]
         );
@@ -1214,10 +1227,13 @@ mod tests {
         modules
             .get_mut(&module_id)
             .unwrap()
-            .insert("existing", Val::Int(7));
+            .insert(Symbol::new_inline("existing"), Val::Int(7));
         Compiler::for_module(module_id.clone(), &mut modules);
         assert_eq!(
-            modules.get(&module_id).unwrap().get(&"existing".into()),
+            modules
+                .get(&module_id)
+                .unwrap()
+                .get(&Symbol::new_inline("existing")),
             Some(&Val::Int(7))
         );
     }
@@ -1225,14 +1241,17 @@ mod tests {
     #[test]
     fn import_sets_alias_on_current_module_and_returns_nil() {
         let mut modules = HashMap::new();
-        let current = ModuleId::internal("user");
+        let current = ModuleId::internal(Symbol::new_inline("user"));
         let expr = parse_in(current.clone(), r#"(import "path/to/file.tl" as f)"#).unwrap();
         let instructions = Compiler::for_module(current.clone(), &mut modules)
             .compile_to_instructions(&expr)
             .unwrap();
 
         assert_eq!(
-            modules.get(&current).unwrap().get_import(&"f".into()),
+            modules
+                .get(&current)
+                .unwrap()
+                .get_import(&Symbol::new_inline("f")),
             Some(&ModuleId::file("path/to/file.tl"))
         );
         assert_eq!(
@@ -1248,7 +1267,7 @@ mod tests {
     #[test]
     fn import_returns_module_not_found_if_current_module_missing() {
         let mut modules = HashMap::new();
-        let current = ModuleId::internal("user");
+        let current = ModuleId::internal(Symbol::new_inline("user"));
         let expr = parse_in(current.clone(), r#"(import "path/to/file.tl" as f)"#).unwrap();
         let compiler = Compiler::for_module(current.clone(), &mut modules);
         compiler.modules.remove(&current);
@@ -1264,7 +1283,7 @@ mod tests {
         let mut modules = HashMap::new();
         let current = ModuleId::USER;
         let mut user_mod = Module::new(current.clone());
-        user_mod.insert("existing", Val::Int(99));
+        user_mod.insert(Symbol::new_inline("existing"), Val::Int(99));
         modules.insert(current.clone(), user_mod);
 
         let expr = parse_in(
@@ -1277,9 +1296,18 @@ mod tests {
             .unwrap();
 
         let user_mod = modules.get(&current).unwrap();
-        assert_eq!(user_mod.get(&"existing".into()), Some(&Val::Int(99)));
-        assert_eq!(user_mod.get(&"fresh".into()), Some(&Val::Undefined));
-        assert_eq!(user_mod.get(&"nested".into()), Some(&Val::Undefined));
+        assert_eq!(
+            user_mod.get(&Symbol::new_inline("existing")),
+            Some(&Val::Int(99))
+        );
+        assert_eq!(
+            user_mod.get(&Symbol::new_inline("fresh")),
+            Some(&Val::Undefined)
+        );
+        assert_eq!(
+            user_mod.get(&Symbol::new_inline("nested")),
+            Some(&Val::Undefined)
+        );
     }
 
     #[test]
@@ -1292,7 +1320,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(instructions.last(), Some(&Instruction::Return));
-        assert!(instructions.contains(&Instruction::Lookup(current.clone(), "g".into())));
+        assert!(instructions.contains(&Instruction::Lookup(
+            current.clone(),
+            Symbol::new_inline("g")
+        )));
         let Val::BytecodeFunction(f) = (match &instructions[0] {
             Instruction::PushConst(val) => val,
             other => panic!("expected PushConst, got {other:?}"),
@@ -1302,7 +1333,7 @@ mod tests {
         assert_eq!(
             f.instructions().as_ref(),
             &[
-                Instruction::Lookup(current, "g".into()),
+                Instruction::Lookup(current, Symbol::new_inline("g")),
                 Instruction::Return
             ]
         );
@@ -1322,7 +1353,7 @@ mod tests {
             vec![
                 Instruction::EnsureLoaded(ModuleId::file("lib/math.tl")),
                 Instruction::PushConst(Val::Nil),
-                Instruction::Lookup(ModuleId::file("lib/math.tl"), "add".into()),
+                Instruction::Lookup(ModuleId::file("lib/math.tl"), Symbol::new_inline("add")),
                 Instruction::Return,
             ]
         );
@@ -1340,7 +1371,7 @@ mod tests {
             res,
             Err(CompilerError::ImportNotFound {
                 module: current,
-                alias: "unknown".into(),
+                alias: Symbol::new_inline("unknown"),
             })
         );
     }
@@ -1367,7 +1398,7 @@ mod tests {
         assert_eq!(
             f.instructions().as_ref(),
             &[
-                Instruction::Lookup(ModuleId::file("lib/math.tl"), "add".into()),
+                Instruction::Lookup(ModuleId::file("lib/math.tl"), Symbol::new_inline("add")),
                 Instruction::Return,
             ]
         );
@@ -1393,7 +1424,7 @@ mod tests {
 
         let begin_import = ast(AstKind::Begin(vec![ast(AstKind::Import {
             module: ModuleId::file("lib/math.tl"),
-            alias: "math".into(),
+            alias: Symbol::new_inline("math"),
         })]));
         let mut modules = HashMap::new();
         let res = Compiler::for_module(ModuleId::USER, &mut modules)
@@ -1447,7 +1478,7 @@ mod tests {
                 Instruction::SetLocal(0),
                 Instruction::PushConst(Val::Int(2)),
                 Instruction::SetLocal(1),
-                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                 Instruction::LookupLocal(0),
                 Instruction::LookupLocal(1),
                 Instruction::Eval(2),
@@ -1463,7 +1494,7 @@ mod tests {
         assert_eq!(
             non_tail_func.instructions().as_ref(),
             &[
-                Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                 Instruction::PushConst(Val::Int(1)),
                 Instruction::PushConst(Val::Int(2)),
                 Instruction::SetLocal(0),
@@ -1504,13 +1535,13 @@ mod tests {
             vec![
                 Instruction::PushConst(Val::BytecodeFunction(
                     BytecodeFunctionBuilder {
-                        parameters: vec!["a".into()],
+                        parameters: vec![Symbol::new_inline("a")],
                         locals_count: 2,
                         instructions: vec![
-                            Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                            Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                             Instruction::PushConst(Val::Int(1)),
                             Instruction::SetLocal(1),
-                            Instruction::Lookup(ModuleId::GLOBAL, "+".into()),
+                            Instruction::Lookup(ModuleId::GLOBAL, Symbol::new_inline("+")),
                             Instruction::LookupLocal(0),
                             Instruction::LookupLocal(1),
                             Instruction::Eval(2),

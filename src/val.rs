@@ -8,7 +8,7 @@ pub mod symbol;
 use function::BytecodeFunctionBuilder;
 use function::{BytecodeFunction, NativeFunction};
 pub use shared::{BorrowError, BorrowMutError, Shared, SharedMut, SharedRef, SharedRefMut};
-pub use symbol::{Symbol, SymbolTable};
+pub use symbol::{FormattedSymbol, Symbol, SymbolTable};
 
 use crate::{Vm, val::function::ClosureFunction};
 
@@ -22,7 +22,7 @@ pub enum Val {
     Int(i64),
     Float(f64),
     String(Shared<String>),
-    Symbol(Shared<Symbol>),
+    Symbol(Symbol),
     Pair(SharedMut<Pair>),
     Vec(SharedMut<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
@@ -79,9 +79,10 @@ impl Val {
     fn display(
         &self,
         f: &mut std::fmt::Formatter<'_>,
-        _vm: Option<&Vm>,
+        vm: Option<&Vm>,
         max_depth: usize,
     ) -> std::fmt::Result {
+        let symbols = vm.map(Vm::symbols);
         match self {
             Val::Nil => f.write_str("nil"),
             Val::Undefined => f.write_str("#<undefined>"),
@@ -90,7 +91,7 @@ impl Val {
             Val::Int(n) => write!(f, "{n}"),
             Val::Float(n) => write!(f, "{n}"),
             Val::String(s) => write!(f, "{s:?}"),
-            Val::Symbol(sym) => write!(f, "{sym}"),
+            Val::Symbol(sym) => sym.fmt_with(f, symbols),
             Val::Pair(pair) => {
                 if max_depth == 0 {
                     return f.write_str("(...)");
@@ -104,7 +105,7 @@ impl Val {
                         f.write_str("<borrowed>)")?;
                         return Ok(());
                     };
-                    borrowed.car.display(f, _vm, max_depth - 1)?;
+                    borrowed.car.display(f, vm, max_depth - 1)?;
                     let next = borrowed.cdr.clone();
                     drop(borrowed);
                     match next {
@@ -119,7 +120,7 @@ impl Val {
                         }
                         other => {
                             f.write_str(" . ")?;
-                            other.display(f, _vm, max_depth - 1)?;
+                            other.display(f, vm, max_depth - 1)?;
                             break;
                         }
                     }
@@ -139,7 +140,7 @@ impl Val {
                 f.write_str("(vec")?;
                 for item in items.iter() {
                     f.write_str(" ")?;
-                    item.display(f, _vm, max_depth - 1)?;
+                    item.display(f, vm, max_depth - 1)?;
                 }
                 f.write_str(")")
             }
@@ -151,11 +152,19 @@ impl Val {
                 }
             }
             Val::BytecodeFunction(func) => match func.name() {
-                Some(name) => write!(f, "#<fn {name}>"),
+                Some(name) => {
+                    f.write_str("#<fn ")?;
+                    name.fmt_with(f, symbols)?;
+                    f.write_str(">")
+                }
                 None => f.write_str("#<fn>"),
             },
             Val::ClosureFunction(func) => match func.bytecode.name() {
-                Some(name) => write!(f, "#<fn* {name}>"),
+                Some(name) => {
+                    f.write_str("#<fn* ")?;
+                    name.fmt_with(f, symbols)?;
+                    f.write_str(">")
+                }
                 None => f.write_str("#<fn*>"),
             },
         }
@@ -185,7 +194,7 @@ impl Val {
             Val::Int(n) => f.debug_tuple("Int").field(n).finish(),
             Val::Float(n) => f.debug_tuple("Float").field(n).finish(),
             Val::String(s) => f.debug_tuple("String").field(s).finish(),
-            Val::Symbol(sym) => f.debug_tuple("Symbol").field(&sym.0).finish(),
+            Val::Symbol(sym) => std::fmt::Debug::fmt(&sym.formatted(vm), f),
             Val::Pair(pair) => {
                 if max_depth == 0 {
                     return f.write_str("Pair(...)");
@@ -275,14 +284,14 @@ mod tests {
         assert!(!Val::Int(0).is_falsey());
         assert!(!Val::Float(0.0).is_falsey());
         assert!(!Val::String(Shared::default()).is_falsey());
-        assert!(!Val::Symbol("false".into()).is_falsey());
+        assert!(!Val::Symbol(Symbol::new_inline("false")).is_falsey());
         assert!(!Val::pair(Val::Bool(false), Val::Nil).is_falsey());
         assert!(!Val::Vec(vec![].into()).is_falsey());
     }
 
     #[test]
     fn primitives_display_as_lisp_literals() {
-        let vm = Vm::new();
+        let mut vm = Vm::new();
         assert_eq!(Val::Nil.formatted(&vm).to_string(), "nil");
         assert_eq!(Val::Undefined.formatted(&vm).to_string(), "#<undefined>");
         assert_eq!(Val::Bool(true).formatted(&vm).to_string(), "#true");
@@ -293,13 +302,30 @@ mod tests {
             Val::String("a\nb".into()).formatted(&vm).to_string(),
             r#""a\nb""#
         );
-        assert_eq!(Val::Symbol("foo".into()).formatted(&vm).to_string(), "foo");
+        assert_eq!(
+            Val::Symbol(Symbol::new_inline("foo"))
+                .formatted(&vm)
+                .to_string(),
+            "foo"
+        );
+        let long_sym = vm.symbols_mut().intern("very-long-interned-symbol-name");
+        assert_eq!(
+            Val::Symbol(long_sym).formatted(&vm).to_string(),
+            "very-long-interned-symbol-name"
+        );
 
         assert_eq!(format!("{:?}", Val::Nil.formatted(&vm)), "Nil");
         assert_eq!(format!("{:?}", Val::Int(-42).formatted(&vm)), "Int(-42)");
         assert_eq!(
-            format!("{:?}", Val::Symbol("foo".into()).formatted(&vm)),
+            format!(
+                "{:?}",
+                Val::Symbol(Symbol::new_inline("foo")).formatted(&vm)
+            ),
             r#"Symbol("foo")"#
+        );
+        assert_eq!(
+            format!("{:?}", Val::Symbol(long_sym).formatted(&vm)),
+            r#"Symbol("very-long-interned-symbol-name")"#
         );
     }
 
@@ -323,8 +349,8 @@ mod tests {
         );
 
         let named_fn = BytecodeFunctionBuilder {
-            module: crate::ModuleId::internal("test"),
-            name: Some("add".into()),
+            module: crate::ModuleId::internal(Symbol::new_inline("test")),
+            name: Some(Symbol::new_inline("add")),
             ..Default::default()
         }
         .build();
@@ -335,8 +361,22 @@ mod tests {
             "#<fn add>"
         );
 
+        let long_name = vm.symbols_mut().intern("a-very-long-function-name");
+        let long_named_fn = BytecodeFunctionBuilder {
+            module: crate::ModuleId::internal(Symbol::new_inline("test")),
+            name: Some(long_name),
+            ..Default::default()
+        }
+        .build();
+        assert_eq!(
+            Val::BytecodeFunction(long_named_fn.into())
+                .formatted(&vm)
+                .to_string(),
+            "#<fn a-very-long-function-name>"
+        );
+
         let anon_fn = BytecodeFunctionBuilder {
-            module: crate::ModuleId::internal("test"),
+            module: crate::ModuleId::internal(Symbol::new_inline("test")),
             ..Default::default()
         }
         .build();
@@ -482,13 +522,6 @@ mod tests {
         };
         assert!(Shared::ptr_eq(a, b));
 
-        let sym1 = Val::Symbol("hello".into());
-        let sym2 = sym1.clone();
-        let (Val::Symbol(syma), Val::Symbol(symb)) = (&sym1, &sym2) else {
-            unreachable!();
-        };
-        assert!(Shared::ptr_eq(syma, symb));
-
         let v1 = Val::Vec(vec![Val::Int(1)].into());
         let v2 = v1.clone();
         let (Val::Vec(va), Val::Vec(vb)) = (&v1, &v2) else {
@@ -509,8 +542,8 @@ mod tests {
 
         let f1 = Val::BytecodeFunction(
             BytecodeFunctionBuilder {
-                module: crate::ModuleId::internal("test"),
-                name: Some("f".into()),
+                module: crate::ModuleId::internal(Symbol::new_inline("test")),
+                name: Some(Symbol::new_inline("f")),
                 ..Default::default()
             }
             .build()

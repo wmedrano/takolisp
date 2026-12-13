@@ -213,7 +213,7 @@ impl AstKind {
                 let lambda_span = (target.span.start..lambda_end).into();
                 let name = symbols.intern(ident.as_str());
                 Ok(AstKind::Define {
-                    name: name.clone(),
+                    name,
                     value: Box::new(Ast {
                         span: lambda_span,
                         kind: Self::build_lambda(Some(name), params, rest, module, symbols)?,
@@ -727,7 +727,7 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::Lookup {
                     module_alias: None,
-                    name: "identifier".into(),
+                    name: Symbol::new_inline("identifier"),
                 },
                 span: (0..10).into()
             })
@@ -740,8 +740,8 @@ mod tests {
             parse_in(ModuleId::USER, "math.add"),
             Ok(Ast {
                 kind: AstKind::Lookup {
-                    module_alias: Some("math".into()),
-                    name: "add".into(),
+                    module_alias: Some(Symbol::new_inline("math")),
+                    name: Symbol::new_inline("add"),
                 },
                 span: (0..8).into(),
             })
@@ -786,7 +786,7 @@ mod tests {
                     func: Box::new(Ast {
                         kind: AstKind::Lookup {
                             module_alias: None,
-                            name: "a".into(),
+                            name: Symbol::new_inline("a"),
                         },
                         span: (1..2).into()
                     }),
@@ -795,14 +795,14 @@ mod tests {
                             func: Box::new(Ast {
                                 kind: AstKind::Lookup {
                                     module_alias: None,
-                                    name: "b".into(),
+                                    name: Symbol::new_inline("b"),
                                 },
                                 span: (4..5).into()
                             }),
                             args: vec![Ast {
                                 kind: AstKind::Lookup {
                                     module_alias: None,
-                                    name: "c".into(),
+                                    name: Symbol::new_inline("c"),
                                 },
                                 span: (6..7).into(),
                             }],
@@ -983,20 +983,20 @@ mod tests {
                 kind: AstKind::Let {
                     bindings: vec![
                         (
-                            "x".into(),
+                            Symbol::new_inline("x"),
                             Ast {
                                 kind: AstKind::Const(Val::Int(1)),
                                 span: (9..10).into(),
                             },
                         ),
                         (
-                            "y".into(),
+                            Symbol::new_inline("y"),
                             Ast {
                                 kind: AstKind::Eval {
                                     func: Box::new(Ast {
                                         kind: AstKind::Lookup {
                                             module_alias: None,
-                                            name: "+".into(),
+                                            name: Symbol::new_inline("+"),
                                         },
                                         span: (16..17).into(),
                                     }),
@@ -1004,7 +1004,7 @@ mod tests {
                                         Ast {
                                             kind: AstKind::Lookup {
                                                 module_alias: None,
-                                                name: "x".into(),
+                                                name: Symbol::new_inline("x"),
                                             },
                                             span: (18..19).into(),
                                         },
@@ -1022,14 +1022,14 @@ mod tests {
                         Ast {
                             kind: AstKind::Lookup {
                                 module_alias: None,
-                                name: "x".into(),
+                                name: Symbol::new_inline("x"),
                             },
                             span: (25..26).into(),
                         },
                         Ast {
                             kind: AstKind::Lookup {
                                 module_alias: None,
-                                name: "y".into(),
+                                name: Symbol::new_inline("y"),
                             },
                             span: (27..28).into(),
                         },
@@ -1080,7 +1080,7 @@ mod tests {
             parse_in(ModuleId::USER, "(define x 1)"),
             Ok(Ast {
                 kind: AstKind::Define {
-                    name: "x".into(),
+                    name: Symbol::new_inline("x"),
                     value: Box::new(Ast {
                         kind: AstKind::Const(Val::Int(1)),
                         span: (10..11).into(),
@@ -1171,17 +1171,17 @@ mod tests {
             parse_in(ModuleId::USER, "(define (foo bar) (+ bar 1))"),
             Ok(Ast {
                 kind: AstKind::Define {
-                    name: "foo".into(),
+                    name: Symbol::new_inline("foo"),
                     value: Box::new(Ast {
                         kind: AstKind::Lambda {
-                            name: Some("foo".into()),
-                            parameters: vec!["bar".into()],
+                            name: Some(Symbol::new_inline("foo")),
+                            parameters: vec![Symbol::new_inline("bar")],
                             body: vec![Ast {
                                 kind: AstKind::Eval {
                                     func: Box::new(Ast {
                                         kind: AstKind::Lookup {
                                             module_alias: None,
-                                            name: "+".into(),
+                                            name: Symbol::new_inline("+"),
                                         },
                                         span: (19..20).into(),
                                     }),
@@ -1189,7 +1189,7 @@ mod tests {
                                         Ast {
                                             kind: AstKind::Lookup {
                                                 module_alias: None,
-                                                name: "bar".into(),
+                                                name: Symbol::new_inline("bar"),
                                             },
                                             span: (21..24).into(),
                                         },
@@ -1212,10 +1212,10 @@ mod tests {
             parse_in(ModuleId::USER, "(define (foo) 1 2)"),
             Ok(Ast {
                 kind: AstKind::Define {
-                    name: "foo".into(),
+                    name: Symbol::new_inline("foo"),
                     value: Box::new(Ast {
                         kind: AstKind::Lambda {
-                            name: Some("foo".into()),
+                            name: Some(Symbol::new_inline("foo")),
                             parameters: vec![],
                             body: vec![
                                 Ast {
@@ -1238,10 +1238,10 @@ mod tests {
             parse_in(ModuleId::USER, "(define (foo))"),
             Ok(Ast {
                 kind: AstKind::Define {
-                    name: "foo".into(),
+                    name: Symbol::new_inline("foo"),
                     value: Box::new(Ast {
                         kind: AstKind::Lambda {
-                            name: Some("foo".into()),
+                            name: Some(Symbol::new_inline("foo")),
                             parameters: vec![],
                             body: vec![],
                         },
@@ -1278,7 +1278,7 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::Import {
                     module: ModuleId::file("path/to/file.tl"),
-                    alias: "file".into(),
+                    alias: Symbol::new_inline("file"),
                 },
                 span: (0..26).into(),
             })
@@ -1288,7 +1288,7 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::Import {
                     module: ModuleId::file("path/to/file.tl"),
-                    alias: "f".into(),
+                    alias: Symbol::new_inline("f"),
                 },
                 span: (0..31).into(),
             })
@@ -1305,7 +1305,7 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::Import {
                     module: ModuleId::file("dir/shared/math.tl"),
-                    alias: "math".into(),
+                    alias: Symbol::new_inline("math"),
                 },
                 span: (0..30).into(),
             })
@@ -1318,7 +1318,7 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::Import {
                     module: ModuleId::file("/lib/math.tl"),
-                    alias: "m".into(),
+                    alias: Symbol::new_inline("m"),
                 },
                 span: (0..35).into(),
             })
@@ -1484,7 +1484,7 @@ mod tests {
                     Ast {
                         span: (define_start..define_end).into(),
                         kind: AstKind::Define {
-                            name: "x".into(),
+                            name: Symbol::new_inline("x"),
                             value: Box::new(Ast {
                                 span: (define_end - 2..define_end - 1).into(),
                                 kind: AstKind::Const(Val::Int(1)),
@@ -1498,7 +1498,7 @@ mod tests {
                                 span: (eval_start + 1..eval_start + 2).into(),
                                 kind: AstKind::Lookup {
                                     module_alias: None,
-                                    name: "+".into(),
+                                    name: Symbol::new_inline("+"),
                                 },
                             }),
                             args: vec![
@@ -1506,7 +1506,7 @@ mod tests {
                                     span: (eval_start + 3..eval_start + 4).into(),
                                     kind: AstKind::Lookup {
                                         module_alias: None,
-                                        name: "x".into(),
+                                        name: Symbol::new_inline("x"),
                                     },
                                 },
                                 Ast {

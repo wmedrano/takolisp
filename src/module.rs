@@ -3,7 +3,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::val::{Symbol, Val};
+use crate::val::{Symbol, SymbolTable, Val};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ModuleId {
@@ -11,12 +11,22 @@ pub enum ModuleId {
     File(PathBuf),
 }
 
-impl std::fmt::Display for ModuleId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl ModuleId {
+    pub(crate) fn fmt_with(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        symbols: Option<&SymbolTable>,
+    ) -> std::fmt::Result {
         match self {
-            Self::Internal(name) => write!(f, "{name}"),
+            Self::Internal(name) => name.fmt_with(f, symbols),
             Self::File(path) => write!(f, "{}", path.display()),
         }
+    }
+}
+
+impl std::fmt::Display for ModuleId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.fmt_with(f, None)
     }
 }
 
@@ -115,8 +125,8 @@ impl Module {
         self.globals.get(symbol)
     }
 
-    pub fn insert(&mut self, symbol: impl Into<Symbol>, val: Val) -> Option<Val> {
-        self.globals.insert(symbol.into(), val)
+    pub fn insert(&mut self, symbol: Symbol, val: Val) -> Option<Val> {
+        self.globals.insert(symbol, val)
     }
 
     pub fn imports(&self) -> &HashMap<Symbol, ModuleId> {
@@ -127,8 +137,8 @@ impl Module {
         self.imports.get(symbol)
     }
 
-    pub fn import(&mut self, symbol: impl Into<Symbol>, module: ModuleId) -> Option<ModuleId> {
-        self.imports.insert(symbol.into(), module)
+    pub fn import(&mut self, symbol: Symbol, module: ModuleId) -> Option<ModuleId> {
+        self.imports.insert(symbol, module)
     }
 }
 
@@ -139,20 +149,25 @@ mod tests {
     #[test]
     fn module_stores_and_looks_up_globals() {
         let mut module = Module::new(ModuleId::USER);
-        assert_eq!(module.get(&Symbol::from("x")), None);
-        assert_eq!(module.insert("x", Val::Int(42)), None);
-        assert_eq!(module.get(&Symbol::from("x")), Some(&Val::Int(42)));
-        assert_eq!(module.insert("x", Val::Int(99)), Some(Val::Int(42)));
-        assert_eq!(module.get(&Symbol::from("x")), Some(&Val::Int(99)));
+        let x = Symbol::new_inline("x");
+        assert_eq!(module.get(&x), None);
+        assert_eq!(module.insert(x, Val::Int(42)), None);
+        assert_eq!(module.get(&x), Some(&Val::Int(42)));
+        assert_eq!(module.insert(x, Val::Int(99)), Some(Val::Int(42)));
+        assert_eq!(module.get(&x), Some(&Val::Int(99)));
     }
 
     #[test]
     fn module_tracks_internal_and_file_identity() {
         let user_mod = Module::new(ModuleId::USER);
-        assert_eq!(user_mod.id(), &ModuleId::internal("user"));
+        assert_eq!(
+            user_mod.id(),
+            &ModuleId::internal(Symbol::new_inline("user"))
+        );
 
-        let core_mod = Module::internal("core");
-        assert_eq!(core_mod.id(), &ModuleId::Internal("core".into()));
+        let core = Symbol::new_inline("core");
+        let core_mod = Module::internal(core);
+        assert_eq!(core_mod.id(), &ModuleId::Internal(core));
 
         let file_mod = Module::from_file("examples/hello.tl");
         assert_eq!(
@@ -181,20 +196,18 @@ mod tests {
     #[test]
     fn module_stores_and_looks_up_imports() {
         let mut module = Module::new(ModuleId::USER);
+        let math = Symbol::new_inline("math");
         assert!(module.imports().is_empty());
-        assert_eq!(module.get_import(&Symbol::from("math")), None);
+        assert_eq!(module.get_import(&math), None);
 
-        let math_mod = ModuleId::internal("math");
-        assert_eq!(module.import("math", math_mod.clone()), None);
-        assert_eq!(module.get_import(&Symbol::from("math")), Some(&math_mod));
-        assert_eq!(module.imports().get(&Symbol::from("math")), Some(&math_mod));
+        let math_mod = ModuleId::internal(math);
+        assert_eq!(module.import(math, math_mod.clone()), None);
+        assert_eq!(module.get_import(&math), Some(&math_mod));
+        assert_eq!(module.imports().get(&math), Some(&math_mod));
 
         let file_math_mod = ModuleId::file("lib/math.tl");
-        assert_eq!(module.import("math", file_math_mod.clone()), Some(math_mod));
-        assert_eq!(
-            module.get_import(&Symbol::from("math")),
-            Some(&file_math_mod)
-        );
+        assert_eq!(module.import(math, file_math_mod.clone()), Some(math_mod));
+        assert_eq!(module.get_import(&math), Some(&file_math_mod));
     }
 
     #[test]
@@ -203,7 +216,7 @@ mod tests {
         assert_eq!(user_mod.load_state(), LoadState::Loaded);
         assert!(user_mod.is_loaded());
 
-        let internal_mod = Module::internal("core");
+        let internal_mod = Module::internal(Symbol::new_inline("core"));
         assert_eq!(internal_mod.load_state(), LoadState::Loaded);
         assert!(internal_mod.is_loaded());
 

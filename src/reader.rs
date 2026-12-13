@@ -91,7 +91,7 @@ impl<'a> Atom<'a> {
 
     pub fn to_val(self, symbols: &mut SymbolTable) -> Val {
         match self {
-            Atom::Identifier(ident) => Val::Symbol(symbols.intern(ident).into()),
+            Atom::Identifier(ident) => Val::Symbol(symbols.intern(ident)),
             Atom::Bool(b) => Val::Bool(b),
             Atom::Int(i) => Val::Int(i),
             Atom::Float(f) => Val::Float(f),
@@ -274,6 +274,7 @@ impl<'a, R: Reader> ReaderIter<'a, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::val::Symbol;
 
     fn read_one(source: &str) -> Option<Result<Val, ValReadError>> {
         let mut symbols = SymbolTable::new();
@@ -290,7 +291,10 @@ mod tests {
 
     #[test]
     fn symbol_returns_symbol() {
-        assert_eq!(read_one("hello"), Some(Ok(Val::Symbol("hello".into()))));
+        assert_eq!(
+            read_one("hello"),
+            Some(Ok(Val::Symbol(Symbol::new_inline("hello"))))
+        );
     }
 
     #[test]
@@ -311,7 +315,7 @@ mod tests {
         for source in ["true", "false", "#trueish", "#falsehood", "#True", "#FALSE"] {
             assert_eq!(
                 read_one(source),
-                Some(Ok(Val::Symbol(source.into()))),
+                Some(Ok(Val::Symbol(Symbol::new_inline(source)))),
                 "{source}"
             );
         }
@@ -337,7 +341,7 @@ mod tests {
         for source in ["-", "+", "...", "inf", "nan", "-inf", "1abc", "1.2.3"] {
             assert_eq!(
                 read_one(source),
-                Some(Ok(Val::Symbol(source.into()))),
+                Some(Ok(Val::Symbol(Symbol::new_inline(source)))),
                 "{source}"
             );
         }
@@ -434,9 +438,12 @@ mod tests {
         assert_eq!(
             read_one(r#"(first "hello" ("" last) "world")"#),
             Some(Ok(Val::list([
-                Val::Symbol("first".into()),
+                Val::Symbol(Symbol::new_inline("first")),
                 Val::String("hello".into()),
-                Val::list([Val::String("".into()), Val::Symbol("last".into())]),
+                Val::list([
+                    Val::String("".into()),
+                    Val::Symbol(Symbol::new_inline("last"))
+                ]),
                 Val::String("world".into()),
             ])))
         );
@@ -503,9 +510,9 @@ mod tests {
         assert_eq!(
             read_one("(a b (c))"),
             Some(Ok(Val::list([
-                Val::Symbol("a".into()),
-                Val::Symbol("b".into()),
-                Val::list([Val::Symbol("c".into())]),
+                Val::Symbol(Symbol::new_inline("a")),
+                Val::Symbol(Symbol::new_inline("b")),
+                Val::list([Val::Symbol(Symbol::new_inline("c"))]),
             ])))
         );
     }
@@ -561,7 +568,7 @@ mod tests {
         assert_eq!(
             read_one("; leading\n(+ 1 ; inline\n 2) ; trailing"),
             Some(Ok(Val::list([
-                Val::Symbol("+".into()),
+                Val::Symbol(Symbol::new_inline("+")),
                 Val::Int(1),
                 Val::Int(2),
             ])))
@@ -575,8 +582,8 @@ mod tests {
             vec![
                 Ok(Val::Int(1)),
                 Ok(Val::list([
-                    Val::Symbol("a".into()),
-                    Val::Symbol("b".into()),
+                    Val::Symbol(Symbol::new_inline("a")),
+                    Val::Symbol(Symbol::new_inline("b")),
                 ])),
             ]
         );
