@@ -547,9 +547,13 @@ impl<'a> Compiler<'a> {
 mod tests {
     use super::*;
 
+    fn parse_in(module: ModuleId, source: &str) -> Result<Ast, crate::ast::AstBuilderError> {
+        Ast::parse_in(module, source, &mut crate::val::SymbolTable::new())
+    }
+
     #[test]
     fn lookup_parameter_emits_lookup_local() {
-        let ast = Ast::parse_in(ModuleId::USER, "b").unwrap();
+        let ast = parse_in(ModuleId::USER, "b").unwrap();
         let instructions = Compiler::new(
             ModuleId::USER,
             &mut HashMap::new(),
@@ -565,7 +569,7 @@ mod tests {
 
     #[test]
     fn lookup_non_parameter_emits_lookup_global() {
-        let ast = Ast::parse_in(ModuleId::USER, "+").unwrap();
+        let ast = parse_in(ModuleId::USER, "+").unwrap();
         let instructions = Compiler::new(
             ModuleId::USER,
             &mut HashMap::new(),
@@ -591,7 +595,7 @@ mod tests {
 
     #[test]
     fn duplicate_parameter_lookup_binds_to_innermost_local() {
-        let expr = Ast::parse_in(ModuleId::USER, "a").unwrap();
+        let expr = parse_in(ModuleId::USER, "a").unwrap();
         let instructions = Compiler::new(
             ModuleId::USER,
             &mut HashMap::new(),
@@ -607,7 +611,7 @@ mod tests {
 
     #[test]
     fn constant_at_tail_emits_push_and_return() {
-        let expr = Ast::parse_in(ModuleId::USER, "42").unwrap();
+        let expr = parse_in(ModuleId::USER, "42").unwrap();
         let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr)
             .unwrap();
@@ -619,7 +623,7 @@ mod tests {
 
     #[test]
     fn empty_begin_emits_nil_constant() {
-        let expr = Ast::parse_in(ModuleId::USER, "(begin)").unwrap();
+        let expr = parse_in(ModuleId::USER, "(begin)").unwrap();
         let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr)
             .unwrap();
@@ -661,7 +665,7 @@ mod tests {
 
     #[test]
     fn and_compiles_short_circuit_jumps() {
-        let empty = Ast::parse_in(ModuleId::USER, "(and)").unwrap();
+        let empty = parse_in(ModuleId::USER, "(and)").unwrap();
         assert_eq!(
             Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile_to_instructions(&empty)
@@ -669,7 +673,7 @@ mod tests {
             vec![Instruction::PushConst(Val::Bool(true)), Instruction::Return]
         );
 
-        let single = Ast::parse_in(ModuleId::USER, "(and 1)").unwrap();
+        let single = parse_in(ModuleId::USER, "(and 1)").unwrap();
         assert_eq!(
             Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile_to_instructions(&single)
@@ -677,7 +681,7 @@ mod tests {
             vec![Instruction::PushConst(Val::Int(1)), Instruction::Return]
         );
 
-        let tail = Ast::parse_in(ModuleId::USER, "(and 1 2 3)").unwrap();
+        let tail = parse_in(ModuleId::USER, "(and 1 2 3)").unwrap();
         assert_eq!(
             Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile_to_instructions(&tail)
@@ -692,7 +696,7 @@ mod tests {
             ]
         );
 
-        let non_tail = Ast::parse_in(ModuleId::USER, "(+ (and 1 2))").unwrap();
+        let non_tail = parse_in(ModuleId::USER, "(+ (and 1 2))").unwrap();
         assert_eq!(
             Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile_to_instructions(&non_tail)
@@ -710,7 +714,7 @@ mod tests {
 
     #[test]
     fn or_compiles_short_circuit_jumps() {
-        let empty = Ast::parse_in(ModuleId::USER, "(or)").unwrap();
+        let empty = parse_in(ModuleId::USER, "(or)").unwrap();
         assert_eq!(
             Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile_to_instructions(&empty)
@@ -721,7 +725,7 @@ mod tests {
             ]
         );
 
-        let single = Ast::parse_in(ModuleId::USER, "(or 1)").unwrap();
+        let single = parse_in(ModuleId::USER, "(or 1)").unwrap();
         assert_eq!(
             Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile_to_instructions(&single)
@@ -729,7 +733,7 @@ mod tests {
             vec![Instruction::PushConst(Val::Int(1)), Instruction::Return]
         );
 
-        let tail = Ast::parse_in(ModuleId::USER, "(or #false 2 3)").unwrap();
+        let tail = parse_in(ModuleId::USER, "(or #false 2 3)").unwrap();
         assert_eq!(
             Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile_to_instructions(&tail)
@@ -744,7 +748,7 @@ mod tests {
             ]
         );
 
-        let non_tail = Ast::parse_in(ModuleId::USER, "(+ (or #false 2))").unwrap();
+        let non_tail = parse_in(ModuleId::USER, "(+ (or #false 2))").unwrap();
         assert_eq!(
             Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile_to_instructions(&non_tail)
@@ -762,7 +766,7 @@ mod tests {
 
     #[test]
     fn if_without_else_defaults_else_branch_to_nil() {
-        let expr = Ast::parse_in(ModuleId::USER, "(if #true 1)").unwrap();
+        let expr = parse_in(ModuleId::USER, "(if #true 1)").unwrap();
         let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr)
             .unwrap();
@@ -781,7 +785,7 @@ mod tests {
 
     #[test]
     fn tail_if_emits_return_in_both_branches_without_trailing_jump() {
-        let expr = Ast::parse_in(ModuleId::USER, "(if #true 1 2)").unwrap();
+        let expr = parse_in(ModuleId::USER, "(if #true 1 2)").unwrap();
         let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr)
             .unwrap();
@@ -800,7 +804,7 @@ mod tests {
 
     #[test]
     fn non_tail_if_jumps_over_else_branch_after_then() {
-        let expr = Ast::parse_in(ModuleId::USER, "(+ (if #true 1 2))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(+ (if #true 1 2))").unwrap();
         let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr)
             .unwrap();
@@ -821,7 +825,7 @@ mod tests {
 
     #[test]
     fn call_emits_func_then_args_then_eval() {
-        let expr = Ast::parse_in(ModuleId::USER, "(+ 1 2)").unwrap();
+        let expr = parse_in(ModuleId::USER, "(+ 1 2)").unwrap();
         let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr)
             .unwrap();
@@ -839,7 +843,7 @@ mod tests {
 
     #[test]
     fn lambda_compiles_body_with_its_own_parameters() {
-        let expr = Ast::parse_in(ModuleId::USER, "(lambda (x y) (+ x y))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(lambda (x y) (+ x y))").unwrap();
         let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_to_instructions(&expr)
             .unwrap();
@@ -868,7 +872,7 @@ mod tests {
 
     #[test]
     fn lambda_inherits_module_from_enclosing_compiler() {
-        let expr = Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (y) (+ z y)))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(lambda (x) (lambda (y) (+ z y)))").unwrap();
         let module = ModuleId::file("examples/math.tl");
         let instructions = Compiler::for_module(module.clone(), &mut HashMap::new())
             .compile_to_instructions(&expr)
@@ -932,8 +936,7 @@ mod tests {
 
     #[test]
     fn capturing_lambda_emits_make_closure_and_lookup_upvalue() {
-        let expr =
-            Ast::parse_in(ModuleId::USER, "(lambda (x y) (lambda (z) (+ y x y z)))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(lambda (x y) (lambda (z) (+ y x y z)))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&expr)
             .unwrap();
@@ -974,7 +977,7 @@ mod tests {
 
     #[test]
     fn lambda_capturing_outer_parameter_identifies_local_capture() {
-        let expr = Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (y) (+ x y)))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(lambda (x) (lambda (y) (+ x y)))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&expr)
             .unwrap();
@@ -986,7 +989,7 @@ mod tests {
 
     #[test]
     fn lambda_capturing_multiple_parameters_records_indices_and_deduplicates() {
-        let expr = Ast::parse_in(ModuleId::USER, "(lambda (x y z) (lambda () (+ z x z)))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(lambda (x y z) (lambda () (+ z x z)))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&expr)
             .unwrap();
@@ -998,7 +1001,7 @@ mod tests {
 
     #[test]
     fn nested_closures_propagate_captures_through_intermediate_lambdas() {
-        let expr = Ast::parse_in(
+        let expr = parse_in(
             ModuleId::USER,
             "(lambda (a) (lambda (b) (lambda (c) (+ a b c))))",
         )
@@ -1024,7 +1027,7 @@ mod tests {
             "(lambda (a) (lambda (b) (+ a ((lambda (c) (+ a b c)) 1))))",
             "(lambda (a) (lambda (b) (+ ((lambda (c) (+ a b c)) 1) a)))",
         ] {
-            let expr = Ast::parse_in(ModuleId::USER, source).unwrap();
+            let expr = parse_in(ModuleId::USER, source).unwrap();
             let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile(&expr)
                 .unwrap();
@@ -1044,7 +1047,7 @@ mod tests {
 
     #[test]
     fn deeply_nested_closure_propagates_through_multiple_empty_intermediate_lambdas() {
-        let expr = Ast::parse_in(
+        let expr = parse_in(
             ModuleId::USER,
             "(lambda (a) (lambda () (lambda () (lambda () a))))",
         )
@@ -1064,7 +1067,7 @@ mod tests {
 
     #[test]
     fn shadowed_parameter_is_not_captured_from_outer_lambda() {
-        let expr = Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (x) (+ x 1)))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(lambda (x) (lambda (x) (+ x 1)))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&expr)
             .unwrap();
@@ -1074,7 +1077,7 @@ mod tests {
         );
 
         let three_level =
-            Ast::parse_in(ModuleId::USER, "(lambda (x) (lambda (x) (lambda () x)))").unwrap();
+            parse_in(ModuleId::USER, "(lambda (x) (lambda (x) (lambda () x)))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&three_level)
             .unwrap();
@@ -1086,7 +1089,7 @@ mod tests {
 
     #[test]
     fn duplicate_outer_parameter_captures_innermost_slot() {
-        let expr = Ast::parse_in(ModuleId::USER, "(lambda (x x) (lambda () x))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(lambda (x x) (lambda () x))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&expr)
             .unwrap();
@@ -1098,8 +1101,7 @@ mod tests {
 
     #[test]
     fn outer_parameter_shadows_module_global_for_capture() {
-        let expr =
-            Ast::parse_in(ModuleId::USER, "(define x 10) (lambda (x) (lambda () x))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(define x 10) (lambda (x) (lambda () x))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&expr)
             .unwrap();
@@ -1111,7 +1113,7 @@ mod tests {
 
     #[test]
     fn qualified_lookup_does_not_capture_same_named_outer_parameter() {
-        let expr = Ast::parse_in(
+        let expr = parse_in(
             ModuleId::USER,
             r#"(import "lib/math.tl" as x) (lambda (x) (lambda () x.y))"#,
         )
@@ -1127,7 +1129,7 @@ mod tests {
 
     #[test]
     fn named_inner_lambda_and_sibling_closures_record_each_closure() {
-        let expr = Ast::parse_in(
+        let expr = parse_in(
             ModuleId::USER,
             "(define (outer x y) (define (get-x) x) (list get-x (lambda () y)))",
         )
@@ -1156,7 +1158,7 @@ mod tests {
             "(lambda (x) (lambda () (x 1)))",
             "(lambda (x) (lambda () (define y x)))",
         ] {
-            let expr = Ast::parse_in(ModuleId::USER, source).unwrap();
+            let expr = parse_in(ModuleId::USER, source).unwrap();
             let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
                 .compile(&expr)
                 .unwrap();
@@ -1171,8 +1173,7 @@ mod tests {
     #[test]
     fn file_module_with_closure_emits_make_closure() {
         let file_mod = ModuleId::file("lib/closure.tl");
-        let expr =
-            Ast::parse_in(file_mod.clone(), "(define (adder x) (lambda (y) (+ x y)))").unwrap();
+        let expr = parse_in(file_mod.clone(), "(define (adder x) (lambda (y) (+ x y)))").unwrap();
         let bytecode = Compiler::for_module(file_mod, &mut HashMap::new())
             .compile_module(&expr)
             .unwrap();
@@ -1225,7 +1226,7 @@ mod tests {
     fn import_sets_alias_on_current_module_and_returns_nil() {
         let mut modules = HashMap::new();
         let current = ModuleId::internal("user");
-        let expr = Ast::parse_in(current.clone(), r#"(import "path/to/file.tl" as f)"#).unwrap();
+        let expr = parse_in(current.clone(), r#"(import "path/to/file.tl" as f)"#).unwrap();
         let instructions = Compiler::for_module(current.clone(), &mut modules)
             .compile_to_instructions(&expr)
             .unwrap();
@@ -1248,7 +1249,7 @@ mod tests {
     fn import_returns_module_not_found_if_current_module_missing() {
         let mut modules = HashMap::new();
         let current = ModuleId::internal("user");
-        let expr = Ast::parse_in(current.clone(), r#"(import "path/to/file.tl" as f)"#).unwrap();
+        let expr = parse_in(current.clone(), r#"(import "path/to/file.tl" as f)"#).unwrap();
         let compiler = Compiler::for_module(current.clone(), &mut modules);
         compiler.modules.remove(&current);
 
@@ -1266,7 +1267,7 @@ mod tests {
         user_mod.insert("existing", Val::Int(99));
         modules.insert(current.clone(), user_mod);
 
-        let expr = Ast::parse_in(
+        let expr = parse_in(
             current.clone(),
             "(define existing 1) (define fresh 2) (lambda () (define nested 3))",
         )
@@ -1285,8 +1286,7 @@ mod tests {
     fn lookup_uses_current_module_for_defined_symbols_including_forward_refs() {
         let mut modules = HashMap::new();
         let current = ModuleId::file("examples/app.tl");
-        let expr =
-            Ast::parse_in(current.clone(), "(define f (lambda () g)) (define g 42) g").unwrap();
+        let expr = parse_in(current.clone(), "(define f (lambda () g)) (define g 42) g").unwrap();
         let instructions = Compiler::for_module(current.clone(), &mut modules)
             .compile_to_instructions(&expr)
             .unwrap();
@@ -1312,7 +1312,7 @@ mod tests {
     fn lookup_resolves_module_alias_via_imports() {
         let mut modules = HashMap::new();
         let current = ModuleId::USER;
-        let expr = Ast::parse_in(current.clone(), r#"(import "lib/math.tl" as m) m.add"#).unwrap();
+        let expr = parse_in(current.clone(), r#"(import "lib/math.tl" as m) m.add"#).unwrap();
         let instructions = Compiler::for_module(current, &mut modules)
             .compile_to_instructions(&expr)
             .unwrap();
@@ -1332,7 +1332,7 @@ mod tests {
     fn lookup_with_unknown_module_alias_returns_error() {
         let mut modules = HashMap::new();
         let current = ModuleId::USER;
-        let expr = Ast::parse_in(current.clone(), "unknown.fn").unwrap();
+        let expr = parse_in(current.clone(), "unknown.fn").unwrap();
         let res =
             Compiler::for_module(current.clone(), &mut modules).compile_to_instructions(&expr);
 
@@ -1349,7 +1349,7 @@ mod tests {
     fn import_after_lookup_is_resolved_by_initial_pass() {
         let mut modules = HashMap::new();
         let current = ModuleId::USER;
-        let expr = Ast::parse_in(
+        let expr = parse_in(
             current.clone(),
             r#"(define f (lambda () m.add)) (import "lib/math.tl" as m)"#,
         )
@@ -1385,7 +1385,7 @@ mod tests {
             r#"(or (import "lib/math.tl"))"#,
         ] {
             let mut modules = HashMap::new();
-            let expr = Ast::parse_in(ModuleId::USER, source).unwrap();
+            let expr = parse_in(ModuleId::USER, source).unwrap();
             let res =
                 Compiler::for_module(ModuleId::USER, &mut modules).compile_to_instructions(&expr);
             assert_eq!(res, Err(CompilerError::ImportNotAtTopLevel), "{source}");
@@ -1404,7 +1404,7 @@ mod tests {
     #[test]
     fn compile_module_emits_mark_loaded_for_file_modules_only() {
         let file_mod = ModuleId::file("lib/math.tl");
-        let file_expr = Ast::parse_in(file_mod.clone(), "(if #true 1 2)").unwrap();
+        let file_expr = parse_in(file_mod.clone(), "(if #true 1 2)").unwrap();
         let file_func = Compiler::for_module(file_mod.clone(), &mut HashMap::new())
             .compile_module(&file_expr)
             .unwrap();
@@ -1421,7 +1421,7 @@ mod tests {
             ]
         );
 
-        let internal_expr = Ast::parse_in(ModuleId::USER, "(if #true 1 2)").unwrap();
+        let internal_expr = parse_in(ModuleId::USER, "(if #true 1 2)").unwrap();
         let internal_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile_module(&internal_expr)
             .unwrap();
@@ -1435,7 +1435,7 @@ mod tests {
 
     #[test]
     fn let_compiles_bindings_and_sets_locals_count() {
-        let expr = Ast::parse_in(ModuleId::USER, "(let ((x 1) (y 2)) (+ x y))").unwrap();
+        let expr = parse_in(ModuleId::USER, "(let ((x 1) (y 2)) (+ x y))").unwrap();
         let func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&expr)
             .unwrap();
@@ -1455,7 +1455,7 @@ mod tests {
             ]
         );
 
-        let non_tail = Ast::parse_in(ModuleId::USER, "(+ 1 (let ((x 2)) x))").unwrap();
+        let non_tail = parse_in(ModuleId::USER, "(+ 1 (let ((x 2)) x))").unwrap();
         let non_tail_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&non_tail)
             .unwrap();
@@ -1473,7 +1473,7 @@ mod tests {
             ]
         );
 
-        let empty_body = Ast::parse_in(ModuleId::USER, "(let ((x 1)))").unwrap();
+        let empty_body = parse_in(ModuleId::USER, "(let ((x 1)))").unwrap();
         let empty_body_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&empty_body)
             .unwrap();
@@ -1491,7 +1491,7 @@ mod tests {
 
     #[test]
     fn let_offsets_locals_after_parameters_and_handles_shadowing() {
-        let expr = Ast::parse_in(
+        let expr = parse_in(
             ModuleId::USER,
             "(lambda (a) (+ (let ((b 1) (a (+ a b))) a) a))",
         )
@@ -1532,7 +1532,7 @@ mod tests {
 
     #[test]
     fn lambda_capturing_let_binding_identifies_local_capture() {
-        let param_and_let = Ast::parse_in(
+        let param_and_let = parse_in(
             ModuleId::USER,
             "(lambda (a) (let ((b 1)) (lambda () (+ a b))))",
         )
@@ -1546,7 +1546,7 @@ mod tests {
         );
 
         let shadowed =
-            Ast::parse_in(ModuleId::USER, "(lambda (a) (let ((a 1)) (lambda () a)))").unwrap();
+            parse_in(ModuleId::USER, "(lambda (a) (let ((a 1)) (lambda () a)))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&shadowed)
             .unwrap();
@@ -1555,7 +1555,7 @@ mod tests {
             vec![(None, vec![UpvalueSource::Local(1)])]
         );
 
-        let top_level = Ast::parse_in(ModuleId::USER, "(let ((x 1)) (lambda () x))").unwrap();
+        let top_level = parse_in(ModuleId::USER, "(let ((x 1)) (lambda () x))").unwrap();
         let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
             .compile(&top_level)
             .unwrap();

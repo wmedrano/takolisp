@@ -1,6 +1,6 @@
 use crate::{
     tokenizer::{Span, Token, TokenKind, Tokenizer},
-    val::Val,
+    val::{SymbolTable, Val},
 };
 
 /// An error associated with [`ValReader`].
@@ -20,8 +20,9 @@ pub enum ReaderErrorKind {
 }
 
 /// Parse text as [`Val`] objects.
-#[derive(Default, Debug)]
-pub struct ValReader {
+#[derive(Debug)]
+pub struct ValReader<'a> {
+    symbols: &'a mut SymbolTable,
     atom: Option<Val>,
     lists: Vec<Vec<Val>>,
 }
@@ -88,9 +89,9 @@ impl<'a> Atom<'a> {
         Ok(Self::String(value))
     }
 
-    pub fn to_val(self) -> Val {
+    pub fn to_val(self, symbols: &mut SymbolTable) -> Val {
         match self {
-            Atom::Identifier(ident) => Val::Symbol(ident.into()),
+            Atom::Identifier(ident) => Val::Symbol(symbols.intern(ident).into()),
             Atom::Bool(b) => Val::Bool(b),
             Atom::Int(i) => Val::Int(i),
             Atom::Float(f) => Val::Float(f),
@@ -99,7 +100,15 @@ impl<'a> Atom<'a> {
     }
 }
 
-impl ValReader {
+impl<'a> ValReader<'a> {
+    pub fn new(symbols: &'a mut SymbolTable) -> Self {
+        Self {
+            symbols,
+            atom: None,
+            lists: Vec::new(),
+        }
+    }
+
     fn push_val(&mut self, val: Val) {
         match self.lists.last_mut() {
             Some(list) => list.push(val),
@@ -108,7 +117,7 @@ impl ValReader {
     }
 }
 
-impl Reader for ValReader {
+impl Reader for ValReader<'_> {
     type Value = Val;
     type Err = ValReadError;
 
@@ -133,7 +142,7 @@ impl Reader for ValReader {
     }
 
     fn visit_atom(&mut self, atom: Atom, _: Token) -> Result<(), Self::Err> {
-        let val = atom.to_val();
+        let val = atom.to_val(self.symbols);
         self.push_val(val);
         Ok(())
     }
@@ -267,7 +276,8 @@ mod tests {
     use super::*;
 
     fn read_one(source: &str) -> Option<Result<Val, ValReadError>> {
-        let mut reader = ValReader::default().iter(source);
+        let mut symbols = SymbolTable::new();
+        let mut reader = ValReader::new(&mut symbols).iter(source);
         let res = reader.next()?;
         assert!(reader.next().is_none());
         Some(res)
@@ -434,7 +444,10 @@ mod tests {
 
     #[test]
     fn adjacent_quoted_strings_return_separate_values() {
-        let values: Vec<_> = ValReader::default().iter(r#""first""second""#).collect();
+        let mut symbols = SymbolTable::new();
+        let values: Vec<_> = ValReader::new(&mut symbols)
+            .iter(r#""first""second""#)
+            .collect();
         assert_eq!(
             values,
             vec![
@@ -521,7 +534,10 @@ mod tests {
 
     #[test]
     fn reader_resets_state_after_error_in_list() {
-        let values: Vec<_> = ValReader::default().iter(r#"(a "bad\q" 42"#).collect();
+        let mut symbols = SymbolTable::new();
+        let values: Vec<_> = ValReader::new(&mut symbols)
+            .iter(r#"(a "bad\q" 42"#)
+            .collect();
         assert_eq!(
             values,
             vec![
@@ -550,7 +566,8 @@ mod tests {
                 Val::Int(2),
             ])))
         );
-        let values: Vec<_> = ValReader::default()
+        let mut symbols = SymbolTable::new();
+        let values: Vec<_> = ValReader::new(&mut symbols)
             .iter("; header\n1 ; first\n; middle\n(a;inline\nb)\n; footer")
             .collect();
         assert_eq!(

@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use crate::{
     Module, Vm,
     error::VmErrorKind,
-    val::{Val, function::NativeFunction},
+    val::{SymbolTable, Val, function::NativeFunction},
 };
 
 mod collection;
@@ -85,9 +85,9 @@ const BUILTINS: &[&NativeFunction] = &[
     &PRINTLN_FN,
 ];
 
-pub fn register(module: &mut Module) {
+pub fn register(module: &mut Module, symbols: &mut SymbolTable) {
     for &func in BUILTINS {
-        module.insert(func.name(), Val::NativeFunction(func));
+        module.insert(symbols.intern(func.name()), Val::NativeFunction(func));
     }
 }
 

@@ -1,14 +1,14 @@
 use std::collections::HashSet;
 
-use smol_str::SmolStr;
-
 pub mod function;
 pub mod shared;
+pub mod symbol;
 
 #[cfg(test)]
 use function::BytecodeFunctionBuilder;
 use function::{BytecodeFunction, NativeFunction};
 pub use shared::{BorrowError, BorrowMutError, Shared, SharedMut, SharedRef, SharedRefMut};
+pub use symbol::{Symbol, SymbolTable};
 
 use crate::{Vm, val::function::ClosureFunction};
 
@@ -40,27 +40,6 @@ pub struct Pair {
 impl Pair {
     pub fn new(car: Val, cdr: Val) -> Self {
         Self { car, cdr }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Symbol(pub(crate) SmolStr);
-
-impl From<&str> for Symbol {
-    fn from(s: &str) -> Symbol {
-        Symbol(s.into())
-    }
-}
-
-impl From<&str> for Shared<Symbol> {
-    fn from(s: &str) -> Self {
-        Shared::new(Symbol::from(s))
-    }
-}
-
-impl std::fmt::Display for Symbol {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
     }
 }
 

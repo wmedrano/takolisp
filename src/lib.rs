@@ -9,7 +9,7 @@ use crate::{
     module::LoadState,
     upvalue::{OpenUpvalues, Upvalue},
     val::{
-        Shared, SharedMut, Val,
+        Shared, SharedMut, SymbolTable, Val,
         function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
@@ -37,6 +37,7 @@ pub use module::{Module, ModuleId};
 #[derive(Default)]
 pub struct Vm {
     modules: HashMap<ModuleId, Module>,
+    symbols: SymbolTable,
     stack: Vec<Val>,
 }
 
@@ -71,10 +72,18 @@ impl Vm {
     pub fn new() -> Vm {
         let mut vm = Vm::default();
         let mut global_module = Module::new(ModuleId::GLOBAL);
-        builtins::register(&mut global_module);
+        builtins::register(&mut global_module, &mut vm.symbols);
         vm.modules.insert(ModuleId::GLOBAL, global_module);
         vm.module_or_init(&ModuleId::USER);
         vm
+    }
+
+    pub fn symbols(&self) -> &SymbolTable {
+        &self.symbols
+    }
+
+    pub fn symbols_mut(&mut self) -> &mut SymbolTable {
+        &mut self.symbols
     }
 
     pub fn module(&self, id: &ModuleId) -> Option<&Module> {
@@ -145,7 +154,7 @@ impl Vm {
         as_module: bool,
     ) -> Result<BytecodeFunction, VmErrorKind> {
         self.module_or_init(&module_id);
-        let ast = Ast::parse_in(module_id.clone(), &source)
+        let ast = Ast::parse_in(module_id.clone(), &source, &mut self.symbols)
             .map_err(|error| VmErrorKind::ParseError { source, error })?;
         let compiler = Compiler::for_module(module_id, &mut self.modules);
         let bytecode = if as_module {
