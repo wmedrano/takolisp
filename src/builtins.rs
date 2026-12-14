@@ -1,4 +1,4 @@
-use std::fmt::Write as _;
+use smol_str::SmolStr;
 
 use crate::{
     Heap, Module,
@@ -91,36 +91,62 @@ pub fn register(module: &mut Module, heap: &mut Heap) {
     }
 }
 
+#[inline]
 pub(crate) fn exact_args<const N: usize>(args: &[Val]) -> Result<&[Val; N], VmErrorKind> {
-    if args.len() < N {
-        return Err(VmErrorKind::MissingArgument);
-    }
-    args.try_into().map_err(|_| VmErrorKind::TooManyArguments)
+    args.try_into().map_err(|_| {
+        std::hint::cold_path();
+        if args.len() < N {
+            VmErrorKind::MissingArgument
+        } else {
+            VmErrorKind::TooManyArguments
+        }
+    })
 }
 
+#[inline]
 pub(crate) fn expect_int(value: &Val) -> Result<i64, VmErrorKind> {
     match value {
         Val::Int(n) => Ok(*n),
-        _ => Err(VmErrorKind::InvalidType {
-            expected: "int",
-            actual: value.clone(),
-        }),
+        _ => {
+            std::hint::cold_path();
+            Err(VmErrorKind::InvalidType {
+                expected: "int",
+                actual: value.clone(),
+            })
+        }
     }
 }
 
-pub(crate) fn expect_str(value: &Val) -> Result<&str, VmErrorKind> {
+#[inline]
+pub(crate) fn expect_smol_str<'a>(heap: &'a Heap, value: &Val) -> Result<&'a SmolStr, VmErrorKind> {
     match value {
-        Val::String(s) => Ok(s.as_str()),
-        _ => Err(VmErrorKind::InvalidType {
-            expected: "string",
-            actual: value.clone(),
-        }),
+        Val::String(handle) => Ok(heap.strings.get(*handle)?),
+        _ => {
+            std::hint::cold_path();
+            Err(VmErrorKind::InvalidType {
+                expected: "string",
+                actual: value.clone(),
+            })
+        }
     }
 }
 
-pub(crate) fn write_val_unquoted(out: &mut String, heap: &Heap, value: &Val) {
+#[inline]
+pub(crate) fn expect_str<'a>(heap: &'a Heap, value: &Val) -> Result<&'a str, VmErrorKind> {
+    expect_smol_str(heap, value).map(SmolStr::as_str)
+}
+
+#[inline]
+pub(crate) fn write_val_unquoted(out: &mut impl std::fmt::Write, heap: &Heap, value: &Val) {
     match value {
-        Val::String(s) => out.push_str(s),
+        Val::String(handle) => match heap.strings.get(*handle) {
+            Ok(s) => {
+                let _ = out.write_str(s);
+            }
+            Err(_) => {
+                let _ = write!(out, "#<string#{}>", handle.index());
+            }
+        },
         _ => {
             let _ = write!(out, "{}", value.formatted(heap));
         }
@@ -165,5 +191,53 @@ mod tests {
                 "builtin `{name}` should not require heap allocation"
             );
         }
+    }
+
+    #[test]
+    fn invalid_string_handle_returns_error_instead_of_panicking() {
+        let mut other_heap = Heap::default();
+        let foreign = Val::String(other_heap.strings.insert(SmolStr::new("hi")).unwrap());
+        let mut heap = Heap::default();
+
+        assert_eq!(
+            LEN_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            EMPTY_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            NTH_FN.eval(&mut heap, &[foreign.clone(), Val::Int(0)]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            STR_SLICE_FN.eval(&mut heap, &[foreign.clone(), Val::Int(0)]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            STR_SPLIT_FN.eval(&mut heap, &[foreign.clone(), foreign.clone()]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            STR_CONTAINS_FN.eval(&mut heap, &[foreign.clone(), foreign.clone()]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            STR_TRIM_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            INT_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            FLOAT_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            EQUAL_FN.eval(&mut heap, &[foreign.clone(), foreign]),
+            Err(VmErrorKind::InvalidHandle)
+        );
     }
 }

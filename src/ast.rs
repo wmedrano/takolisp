@@ -424,12 +424,20 @@ impl AstKind {
             }
         };
 
-        let SExprKind::Const(Val::String(path)) = &path_expr.kind else {
+        let SExprKind::Const(Val::String(path_handle)) = &path_expr.kind else {
             return Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidImport,
                 span: path_expr.span,
             });
         };
+        let path = heap
+            .strings
+            .get(*path_handle)
+            .map_err(|_| AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidHandle,
+                span: path_expr.span,
+            })?
+            .clone();
 
         let alias = match alias_expr {
             Some(expr) => {
@@ -442,7 +450,7 @@ impl AstKind {
                 alias
             }
             None => {
-                let Some(stem) = std::path::Path::new(path.as_ref())
+                let Some(stem) = std::path::Path::new(path.as_str())
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .filter(|s| !s.is_empty())
@@ -456,7 +464,7 @@ impl AstKind {
             }
         };
 
-        let import_path = std::path::Path::new(path.as_ref());
+        let import_path = std::path::Path::new(path.as_str());
         let resolved_module = match module {
             ModuleId::File(current_file) if import_path.is_relative() => {
                 match current_file.parent() {
@@ -534,6 +542,8 @@ pub enum AstBuilderErrorKind {
     InvalidDefineTarget,
     InvalidImport,
     InvalidLookup,
+    HeapOverflow,
+    InvalidHandle,
     NotImplemented(&'static str),
 }
 
@@ -555,6 +565,8 @@ impl std::fmt::Display for AstBuilderErrorKind {
                 f.write_str("invalid import, expected (import \"path\" [as alias])")
             }
             Self::InvalidLookup => f.write_str("invalid qualified lookup, expected alias.name"),
+            Self::HeapOverflow => f.write_str("heap overflow"),
+            Self::InvalidHandle => f.write_str("invalid handle"),
             Self::NotImplemented(what) => write!(f, "not implemented: {what}"),
         }
     }
@@ -634,7 +646,13 @@ impl Reader for AstBuilder<'_> {
                     }
                 }
             },
-            other => SExprKind::Const(other.to_val(self.heap)),
+            other => SExprKind::Const(other.to_val(self.heap).map_err(|_| {
+                std::hint::cold_path();
+                AstBuilderError {
+                    kind: AstBuilderErrorKind::HeapOverflow,
+                    span: token.span,
+                }
+            })?),
         };
         self.push_expr(SExpr {
             kind,
@@ -656,6 +674,7 @@ impl Reader for AstBuilder<'_> {
             ReaderErrorKind::UnclosedParen => AstBuilderErrorKind::UnclosedParen,
             ReaderErrorKind::UnterminatedString => AstBuilderErrorKind::UnterminatedString,
             ReaderErrorKind::InvalidEscape => AstBuilderErrorKind::InvalidEscape,
+            ReaderErrorKind::HeapOverflow => AstBuilderErrorKind::HeapOverflow,
         };
         AstBuilderError {
             kind,
@@ -682,26 +701,32 @@ mod tests {
 
     #[test]
     fn literal_is_constant() {
+        let mut heap = Heap::default();
+        let ast = Ast::parse_in(ModuleId::USER, "1 2.0 \"hello\"", &mut heap).unwrap();
+        assert_eq!(ast.span, (0..13).into());
+        let AstKind::TopLevel(items) = ast.kind else {
+            panic!("expected TopLevel");
+        };
+        assert_eq!(items.len(), 3);
         assert_eq!(
-            Ast::parse_in(ModuleId::USER, "1 2.0 \"hello\"", &mut Heap::default()),
-            Ok(Ast {
-                kind: AstKind::TopLevel(vec![
-                    Ast {
-                        kind: AstKind::Const(Val::Int(1)),
-                        span: (0..1).into(),
-                    },
-                    Ast {
-                        kind: AstKind::Const(Val::Float(2.0)),
-                        span: (2..5).into()
-                    },
-                    Ast {
-                        kind: AstKind::Const(Val::String("hello".into())),
-                        span: (6..13).into()
-                    }
-                ]),
-                span: (0..13).into(),
-            })
+            items[0],
+            Ast {
+                kind: AstKind::Const(Val::Int(1)),
+                span: (0..1).into(),
+            }
         );
+        assert_eq!(
+            items[1],
+            Ast {
+                kind: AstKind::Const(Val::Float(2.0)),
+                span: (2..5).into(),
+            }
+        );
+        assert_eq!(items[2].span, (6..13).into());
+        let AstKind::Const(Val::String(hello)) = items[2].kind else {
+            panic!("expected string constant");
+        };
+        assert_eq!(heap.strings.get(hello).map(|s| s.as_str()), Ok("hello"));
     }
 
     #[test]

@@ -546,10 +546,8 @@ mod tests {
         assert_eq!(vm.eval_str("(and #false)"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(and 42)"), Ok(Val::Int(42)));
         assert_eq!(vm.eval_str("(and 1 2 3)"), Ok(Val::Int(3)));
-        assert_eq!(
-            vm.eval_str(r#"(and 0 "")"#),
-            Ok(Val::String(Shared::default()))
-        );
+        let empty_str = vm.eval_str(r#"(and 0 "")"#).unwrap();
+        assert_eq!(empty_str.formatted(vm.heap()).to_string(), r#""""#);
         assert_eq!(vm.eval_str("(and #false (1))"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(and 1 #false (1))"), Ok(Val::Bool(false)));
         assert_eq!(

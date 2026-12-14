@@ -321,14 +321,23 @@ fn greater_than_or_equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErr
     compare_numbers(args, |a, b| a >= b, |a, b| a >= b)
 }
 
-fn vals_equal_atom(lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
+fn vals_equal_atom(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
     match (lhs, rhs) {
         (Val::Int(a), Val::Float(b)) | (Val::Float(b), Val::Int(a)) => Ok((*a as f64) == *b),
+        (Val::String(a), Val::String(b)) => {
+            let lhs = heap.strings.get(*a)?;
+            if a == b {
+                return Ok(true);
+            }
+            let rhs = heap.strings.get(*b)?;
+            Ok(lhs == rhs)
+        }
         _ => Ok(lhs == rhs),
     }
 }
 
 fn vals_equal_rec(
+    heap: &Heap,
     lhs: &Val,
     rhs: &Val,
     visited: &mut HashSet<(usize, usize)>,
@@ -347,7 +356,7 @@ fn vals_equal_rec(
                 return Ok(false);
             }
             for (x, y) in a_items.iter().zip(b_items.iter()) {
-                if !vals_equal_rec(x, y, visited)? {
+                if !vals_equal_rec(heap, x, y, visited)? {
                     return Ok(false);
                 }
             }
@@ -371,7 +380,7 @@ fn vals_equal_rec(
                     let b_ref = cur_b.try_borrow()?;
                     (b_ref.car.clone(), b_ref.cdr.clone())
                 };
-                if !vals_equal_rec(&a_car, &b_car, visited)? {
+                if !vals_equal_rec(heap, &a_car, &b_car, visited)? {
                     return Ok(false);
                 }
                 match (a_cdr, b_cdr) {
@@ -379,43 +388,43 @@ fn vals_equal_rec(
                         cur_a = next_a;
                         cur_b = next_b;
                     }
-                    (other_a, other_b) => return vals_equal_rec(&other_a, &other_b, visited),
+                    (other_a, other_b) => return vals_equal_rec(heap, &other_a, &other_b, visited),
                 }
             }
         }
-        _ => vals_equal_atom(lhs, rhs),
+        _ => vals_equal_atom(heap, lhs, rhs),
     }
 }
 
-fn vals_equal(lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
+fn vals_equal(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
     match (lhs, rhs) {
         (Val::Vec(_), Val::Vec(_)) | (Val::Pair(_), Val::Pair(_)) => {
             let mut visited = HashSet::new();
-            vals_equal_rec(lhs, rhs, &mut visited)
+            vals_equal_rec(heap, lhs, rhs, &mut visited)
         }
-        _ => vals_equal_atom(lhs, rhs),
+        _ => vals_equal_atom(heap, lhs, rhs),
     }
 }
 
-fn all_vals_equal(args: &[Val]) -> Result<bool, VmErrorKind> {
+fn all_vals_equal(heap: &Heap, args: &[Val]) -> Result<bool, VmErrorKind> {
     let (first, rest) = args.split_first().ok_or_else(|| {
         std::hint::cold_path();
         VmErrorKind::MissingArgument
     })?;
     for arg in rest {
-        if !vals_equal(first, arg)? {
+        if !vals_equal(heap, first, arg)? {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-fn equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
-    Ok(Val::Bool(all_vals_equal(args)?))
+fn equal_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+    Ok(Val::Bool(all_vals_equal(heap, args)?))
 }
 
-fn not_equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
-    Ok(Val::Bool(!all_vals_equal(args)?))
+fn not_equal_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+    Ok(Val::Bool(!all_vals_equal(heap, args)?))
 }
 
 fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -427,7 +436,7 @@ fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         (Val::Int(a), Val::Int(b)) => a == b,
         (Val::Float(a), Val::Float(b)) => a == b,
         (Val::Symbol(a), Val::Symbol(b)) => a == b,
-        (Val::String(a), Val::String(b)) => Shared::ptr_eq(a, b),
+        (Val::String(a), Val::String(b)) => a == b,
         (Val::Pair(a), Val::Pair(b)) => SharedMut::ptr_eq(a, b),
         (Val::Vec(a), Val::Vec(b)) => SharedMut::ptr_eq(a, b),
         (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
@@ -447,6 +456,7 @@ fn not_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 mod tests {
     use super::*;
     use crate::{Vm, error::assert_vm_err};
+    use smol_str::SmolStr;
 
     #[test]
     fn multiply_handles_ints_floats_and_overflow() {
@@ -459,12 +469,13 @@ mod tests {
             multiply_fn(vm.heap_mut(), &[Val::Int(i64::MAX), Val::Int(2)]),
             Err(VmErrorKind::IntegerOverflow)
         );
+        let err = vm.eval_str(r#"(* 1 "a")"#).unwrap_err();
         assert_vm_err!(
-            vm.eval_str(r#"(* 1 "a")"#),
-            VmErrorKind::InvalidType {
+            Err::<Val, _>(err),
+            matches VmErrorKind::InvalidType {
                 expected: "number",
-                actual: Val::String("a".into()),
-            }
+                actual: Val::String(h),
+            } if vm.heap().strings.get(h).map(SmolStr::as_str) == Ok("a")
         );
     }
 
@@ -480,12 +491,13 @@ mod tests {
         assert_vm_err!(vm.eval_str("(/ 1 0.0)"), VmErrorKind::DivisionByZero);
         assert_vm_err!(vm.eval_str("(/ 0)"), VmErrorKind::DivisionByZero);
         assert_vm_err!(vm.eval_str("(/)"), VmErrorKind::MissingArgument);
+        let err = vm.eval_str(r#"(/ 1 "a")"#).unwrap_err();
         assert_vm_err!(
-            vm.eval_str(r#"(/ 1 "a")"#),
-            VmErrorKind::InvalidType {
+            Err::<Val, _>(err),
+            matches VmErrorKind::InvalidType {
                 expected: "number",
-                actual: Val::String("a".into()),
-            }
+                actual: Val::String(h),
+            } if vm.heap().strings.get(h).map(SmolStr::as_str) == Ok("a")
         );
     }
 

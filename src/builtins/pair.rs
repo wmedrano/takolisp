@@ -127,14 +127,8 @@ mod tests {
     fn list_constructor_builds_nil_terminated_pair_chain() {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(list)"), Ok(Val::Nil));
-        assert_eq!(
-            vm.eval_str(r#"(list 1 "two" #true)"#),
-            Ok(Val::list([
-                Val::Int(1),
-                Val::String("two".into()),
-                Val::Bool(true),
-            ]))
-        );
+        let val = vm.eval_str(r#"(list 1 "two" #true)"#).unwrap();
+        assert_eq!(val.formatted(vm.heap()).to_string(), r#"(1 "two" #true)"#);
         assert_eq!(vm.eval_str("(car (list 10 20 30))"), Ok(Val::Int(10)));
         assert_eq!(
             vm.eval_str("(cdr (list 10 20 30))"),

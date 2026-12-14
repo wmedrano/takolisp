@@ -101,11 +101,10 @@ mod tests {
     fn empty_and_populated_vecs_preserve_elements() {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(vec)"), Ok(Val::Vec(vec![].into())));
+        let val = vm.eval_str(r#"(vec 1 "two" #true)"#).unwrap();
         assert_eq!(
-            vm.eval_str(r#"(vec 1 "two" #true)"#),
-            Ok(Val::Vec(
-                vec![Val::Int(1), Val::String("two".into()), Val::Bool(true)].into()
-            ))
+            val.formatted(vm.heap()).to_string(),
+            r#"(vec 1 "two" #true)"#
         );
     }
 

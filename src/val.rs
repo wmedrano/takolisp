@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use smol_str::SmolStr;
+
 pub mod function;
 pub mod shared;
 pub mod symbol;
@@ -10,7 +12,7 @@ use function::{BytecodeFunction, NativeFunction};
 pub use shared::{BorrowError, BorrowMutError, Shared, SharedMut, SharedRef, SharedRefMut};
 pub use symbol::{Symbol, SymbolTable};
 
-use crate::{Heap, val::function::ClosureFunction};
+use crate::{Handle, Heap, val::function::ClosureFunction};
 
 /// Contains a value from the Vm.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,7 +23,7 @@ pub enum Val {
     Bool(bool),
     Int(i64),
     Float(f64),
-    String(Shared<String>),
+    String(Handle<SmolStr>),
     Symbol(Symbol),
     Pair(SharedMut<Pair>),
     Vec(SharedMut<Vec<Val>>),
@@ -90,7 +92,10 @@ impl Val {
             Val::Bool(false) => f.write_str("#false"),
             Val::Int(n) => write!(f, "{n}"),
             Val::Float(n) => write!(f, "{n}"),
-            Val::String(s) => write!(f, "{s:?}"),
+            Val::String(handle) => match heap.and_then(|heap| heap.strings.get(*handle).ok()) {
+                Some(s) => write!(f, "{s:?}"),
+                None => write!(f, "#<string#{}>", handle.index()),
+            },
             Val::Symbol(sym) => fmt_symbol(f, sym, symbols),
             Val::Pair(pair) => {
                 if max_depth == 0 {
@@ -193,7 +198,10 @@ impl Val {
             Val::Bool(b) => f.debug_tuple("Bool").field(b).finish(),
             Val::Int(n) => f.debug_tuple("Int").field(n).finish(),
             Val::Float(n) => f.debug_tuple("Float").field(n).finish(),
-            Val::String(s) => f.debug_tuple("String").field(s).finish(),
+            Val::String(handle) => match heap.strings.get(*handle) {
+                Ok(s) => f.debug_tuple("String").field(s).finish(),
+                Err(_) => f.debug_tuple("String").field(handle).finish(),
+            },
             Val::Symbol(sym) => match heap.symbols.resolve(sym) {
                 Some(s) => write!(f, "Symbol({s:?})"),
                 None => std::fmt::Debug::fmt(sym, f),
@@ -293,11 +301,13 @@ mod tests {
 
     #[test]
     fn non_false_values_are_not_falsey() {
+        let mut heap = Heap::default();
+        let empty_str = heap.strings.insert(SmolStr::default()).unwrap();
         assert!(!Val::Bool(true).is_falsey());
         assert!(!Val::Nil.is_falsey());
         assert!(!Val::Int(0).is_falsey());
         assert!(!Val::Float(0.0).is_falsey());
-        assert!(!Val::String(Shared::default()).is_falsey());
+        assert!(!Val::String(empty_str).is_falsey());
         assert!(!Val::Symbol(symbol!("false")).is_falsey());
         assert!(!Val::pair(Val::Bool(false), Val::Nil).is_falsey());
         assert!(!Val::Vec(vec![].into()).is_falsey());
@@ -306,6 +316,7 @@ mod tests {
     #[test]
     fn primitives_display_as_lisp_literals() {
         let mut vm = Vm::new();
+        let newline_str = vm.heap_mut().strings.insert(SmolStr::new("a\nb")).unwrap();
         assert_eq!(Val::Nil.formatted(vm.heap()).to_string(), "nil");
         assert_eq!(
             Val::Undefined.formatted(vm.heap()).to_string(),
@@ -316,7 +327,7 @@ mod tests {
         assert_eq!(Val::Int(-42).formatted(vm.heap()).to_string(), "-42");
         assert_eq!(Val::Float(3.5).formatted(vm.heap()).to_string(), "3.5");
         assert_eq!(
-            Val::String("a\nb".into()).formatted(vm.heap()).to_string(),
+            Val::String(newline_str).formatted(vm.heap()).to_string(),
             r#""a\nb""#
         );
         assert_eq!(
@@ -336,6 +347,10 @@ mod tests {
         assert_eq!(
             format!("{:?}", Val::Int(-42).formatted(vm.heap())),
             "Int(-42)"
+        );
+        assert_eq!(
+            format!("{:?}", Val::String(newline_str).formatted(vm.heap())),
+            r#"String("a\nb")"#
         );
         assert_eq!(
             format!("{:?}", Val::Symbol(symbol!("foo")).formatted(vm.heap())),
@@ -544,12 +559,13 @@ mod tests {
 
     #[test]
     fn cloned_vals_share_underlying_allocations() {
-        let s1 = Val::String("hello".into());
+        let mut heap = Heap::default();
+        let s1 = Val::String(heap.strings.insert(SmolStr::new("hello")).unwrap());
         let s2 = s1.clone();
         let (Val::String(a), Val::String(b)) = (&s1, &s2) else {
             unreachable!();
         };
-        assert!(Shared::ptr_eq(a, b));
+        assert_eq!(a, b);
 
         let v1 = Val::Vec(vec![Val::Int(1)].into());
         let v2 = v1.clone();

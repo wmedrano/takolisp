@@ -4,12 +4,15 @@ use std::{
     marker::PhantomData,
 };
 
+use smol_str::SmolStr;
+
 use crate::val::SymbolTable;
 
 /// Managed storage for heap-allocated VM objects.
 #[derive(Clone, Debug, Default)]
 pub struct Heap {
     pub symbols: SymbolTable,
+    pub strings: Slab<SmolStr>,
 }
 
 /// Contiguous storage for objects addressed by [`Handle<T>`].
@@ -102,6 +105,10 @@ impl<T> Handle<T> {
             _marker: PhantomData,
         }
     }
+
+    pub(crate) const fn index(self) -> u32 {
+        self.index
+    }
 }
 
 impl<T> Copy for Handle<T> {}
@@ -151,8 +158,6 @@ impl std::error::Error for InvalidHandle {}
 
 #[cfg(test)]
 mod tests {
-    use smol_str::SmolStr;
-
     use super::*;
 
     #[test]

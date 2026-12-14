@@ -1,6 +1,8 @@
+use smol_str::SmolStr;
+
 use crate::{
     Heap,
-    builtins::{exact_args, expect_int, expect_str},
+    builtins::{exact_args, expect_int, expect_smol_str, expect_str},
     error::VmErrorKind,
     val::{Val, function::NativeFunction},
 };
@@ -36,7 +38,7 @@ fn checked_slice_bound(index: i64, len: usize) -> Result<usize, VmErrorKind> {
         })
 }
 
-fn str_slice_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let (s_val, start_val, end_val) = match args {
         [] | [_] => return Err(VmErrorKind::MissingArgument),
         [s, start] => (s, start, None),
@@ -44,7 +46,7 @@ fn str_slice_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         _ => return Err(VmErrorKind::TooManyArguments),
     };
 
-    let s = expect_str(s_val)?;
+    let s = expect_str(heap, s_val)?;
     let start = expect_int(start_val)?;
     let end = end_val.map(expect_int).transpose()?;
 
@@ -64,35 +66,56 @@ fn str_slice_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
     let start_byte = s.char_indices().nth(start_idx).map_or(s.len(), |(b, _)| b);
     let end_byte = s.char_indices().nth(end_idx).map_or(s.len(), |(b, _)| b);
-    Ok(Val::String(s[start_byte..end_byte].into()))
+    let slice = SmolStr::new(&s[start_byte..end_byte]);
+    Ok(Val::String(heap.strings.insert(slice)?))
 }
 
-fn str_split_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [s_val, sep_val] = exact_args::<2>(args)?;
-    let s = expect_str(s_val)?;
-    let sep = expect_str(sep_val)?;
+    let s = expect_smol_str(heap, s_val)?.clone();
+    let sep = expect_smol_str(heap, sep_val)?.clone();
 
-    let parts: Vec<Val> = if sep.is_empty() {
-        s.chars()
-            .map(|ch| Val::String(ch.to_string().into()))
-            .collect()
-    } else {
-        s.split(sep).map(|part| Val::String(part.into())).collect()
-    };
-    Ok(Val::list(parts))
+    let mut list = Val::Nil;
+    let mut sep_chars = sep.chars();
+    match (sep_chars.next(), sep_chars.next()) {
+        (None, _) => {
+            let mut buf = [0u8; 4];
+            for ch in s.chars().rev() {
+                let handle = heap
+                    .strings
+                    .insert(SmolStr::new(ch.encode_utf8(&mut buf)))?;
+                list = Val::pair(Val::String(handle), list);
+            }
+        }
+        (Some(ch), None) => {
+            for part in s.rsplit(ch) {
+                let handle = heap.strings.insert(SmolStr::new(part))?;
+                list = Val::pair(Val::String(handle), list);
+            }
+        }
+        (Some(_), Some(_)) => {
+            let raw_parts: Vec<&str> = s.split(sep.as_str()).collect();
+            for part in raw_parts.into_iter().rev() {
+                let handle = heap.strings.insert(SmolStr::new(part))?;
+                list = Val::pair(Val::String(handle), list);
+            }
+        }
+    }
+    Ok(list)
 }
 
-fn str_contains_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [haystack_val, needle_val] = exact_args::<2>(args)?;
-    let haystack = expect_str(haystack_val)?;
-    let needle = expect_str(needle_val)?;
+    let haystack = expect_str(heap, haystack_val)?;
+    let needle = expect_str(heap, needle_val)?;
     Ok(Val::Bool(haystack.contains(needle)))
 }
 
-fn str_trim_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_trim_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [s_val] = exact_args::<1>(args)?;
-    let s = expect_str(s_val)?;
-    Ok(Val::String(s.trim().into()))
+    let s = expect_str(heap, s_val)?;
+    let trimmed = SmolStr::new(s.trim());
+    Ok(Val::String(heap.strings.insert(trimmed)?))
 }
 
 #[cfg(test)]
@@ -100,24 +123,22 @@ mod tests {
     use super::*;
     use crate::{Vm, error::assert_vm_err};
 
+    fn eval_string(vm: &mut Vm, source: &str) -> String {
+        let Val::String(handle) = vm.eval_str(source).unwrap() else {
+            panic!("expected string for {source}");
+        };
+        vm.heap().strings.get(handle).unwrap().to_string()
+    }
+
     #[test]
     fn str_slice_uses_char_indices_and_validates_bounds() {
         let mut vm = Vm::new();
+        assert_eq!(eval_string(&mut vm, r#"(str-slice "hello" 1 4)"#), "ell");
+        assert_eq!(eval_string(&mut vm, r#"(str-slice "hello" 2)"#), "llo");
+        assert_eq!(eval_string(&mut vm, r#"(str-slice "hello" 5 5)"#), "");
         assert_eq!(
-            vm.eval_str(r#"(str-slice "hello" 1 4)"#),
-            Ok(Val::String("ell".into()))
-        );
-        assert_eq!(
-            vm.eval_str(r#"(str-slice "hello" 2)"#),
-            Ok(Val::String("llo".into()))
-        );
-        assert_eq!(
-            vm.eval_str(r#"(str-slice "hello" 5 5)"#),
-            Ok(Val::String("".into()))
-        );
-        assert_eq!(
-            vm.eval_str(r#"(str-slice "héllo 🐙" 1 7)"#),
-            Ok(Val::String("éllo 🐙".into()))
+            eval_string(&mut vm, r#"(str-slice "héllo 🐙" 1 7)"#),
+            "éllo 🐙"
         );
         assert_vm_err!(
             vm.eval_str(r#"(str-slice "hello" -1)"#),
@@ -147,25 +168,16 @@ mod tests {
     #[test]
     fn str_split_handles_delimiters_and_empty_separator() {
         let mut vm = Vm::new();
-        assert_eq!(
-            vm.eval_str(r#"(str-split "a,b,c" ",")"#),
-            Ok(Val::list([
-                Val::String("a".into()),
-                Val::String("b".into()),
-                Val::String("c".into()),
-            ]))
-        );
-        assert_eq!(
-            vm.eval_str(r#"(str-split "hé" "")"#),
-            Ok(Val::list([
-                Val::String("h".into()),
-                Val::String("é".into()),
-            ]))
-        );
-        assert_eq!(
-            vm.eval_str(r#"(str-split "abc" "-")"#),
-            Ok(Val::list([Val::String("abc".into())]))
-        );
+        let val = vm.eval_str(r#"(str-split "a,b,c" ",")"#).unwrap();
+        assert_eq!(val.formatted(vm.heap()).to_string(), r#"("a" "b" "c")"#);
+        let val = vm.eval_str(r#"(str-split "hé" "")"#).unwrap();
+        assert_eq!(val.formatted(vm.heap()).to_string(), r#"("h" "é")"#);
+        let val = vm.eval_str(r#"(str-split "abc" "-")"#).unwrap();
+        assert_eq!(val.formatted(vm.heap()).to_string(), r#"("abc")"#);
+        let val = vm.eval_str(r#"(str-split "aaa" "aa")"#).unwrap();
+        assert_eq!(val.formatted(vm.heap()).to_string(), r#"("" "a")"#);
+        let val = vm.eval_str(r#"(str-split "" "")"#).unwrap();
+        assert_eq!(val.formatted(vm.heap()).to_string(), "nil");
     }
 
     #[test]
@@ -180,8 +192,8 @@ mod tests {
             Ok(Val::Bool(false))
         );
         assert_eq!(
-            vm.eval_str(r#"(str-trim "  hello \n\t ")"#),
-            Ok(Val::String("hello".into()))
+            eval_string(&mut vm, r#"(str-trim "  hello \n\t ")"#),
+            "hello"
         );
         assert_vm_err!(
             vm.eval_str("(str-trim 42)"),

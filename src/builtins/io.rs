@@ -56,16 +56,19 @@ fn println_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 mod tests {
     use super::*;
     use crate::Vm;
+    use smol_str::SmolStr;
 
     #[test]
     fn write_vals_formats_space_separated_unquoted_strings() {
-        let heap = Heap::default();
+        let mut heap = Heap::default();
+        let count = Val::String(heap.strings.insert(SmolStr::new("count:")).unwrap());
+        let hello = Val::String(heap.strings.insert(SmolStr::new("hello")).unwrap());
         let mut buf = Vec::new();
         write_vals(
             &mut buf,
             &heap,
             &[
-                Val::String("count:".into()),
+                count,
                 Val::Int(3),
                 Val::Vec(vec![Val::Int(1), Val::Int(2)].into()),
             ],
@@ -75,7 +78,7 @@ mod tests {
         assert_eq!(String::from_utf8(buf).unwrap(), "count: 3 (vec 1 2)");
 
         let mut buf = Vec::new();
-        write_vals(&mut buf, &heap, &[Val::String("hello".into())], true).unwrap();
+        write_vals(&mut buf, &heap, &[hello], true).unwrap();
         assert_eq!(String::from_utf8(buf).unwrap(), "hello\n");
 
         let mut buf = Vec::new();

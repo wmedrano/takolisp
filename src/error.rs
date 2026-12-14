@@ -2,7 +2,7 @@ use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use smol_str::SmolStr;
 
 use crate::{
-    Vm,
+    InvalidHandle, SlabOverflow, Vm,
     compiler::CompilerError,
     val::{BorrowError, BorrowMutError, Symbol, SymbolTable, Val},
 };
@@ -137,6 +137,8 @@ impl std::error::Error for VmError {}
 pub enum VmErrorKind {
     StackUnderflow,
     StackOverflow,
+    HeapOverflow,
+    InvalidHandle,
     NotCallable(Val),
     MissingArgument,
     TooManyArguments,
@@ -193,6 +195,8 @@ impl VmErrorKind {
         match self {
             VmErrorKind::StackUnderflow => f.write_str("stack underflow"),
             VmErrorKind::StackOverflow => f.write_str("stack overflow"),
+            VmErrorKind::HeapOverflow => f.write_str("heap overflow"),
+            VmErrorKind::InvalidHandle => f.write_str("invalid handle"),
             VmErrorKind::NotCallable(val) => {
                 f.write_str("value is not callable: ")?;
                 val.fmt_display(f, vm.map(Vm::heap))
@@ -325,6 +329,18 @@ impl From<BorrowError> for VmErrorKind {
 impl From<BorrowMutError> for VmErrorKind {
     fn from(_: BorrowMutError) -> Self {
         VmErrorKind::BorrowConflict
+    }
+}
+
+impl From<SlabOverflow> for VmErrorKind {
+    fn from(_: SlabOverflow) -> Self {
+        VmErrorKind::HeapOverflow
+    }
+}
+
+impl From<InvalidHandle> for VmErrorKind {
+    fn from(_: InvalidHandle) -> Self {
+        VmErrorKind::InvalidHandle
     }
 }
 
@@ -496,18 +512,26 @@ mod tests {
 
     #[test]
     fn builtin_errors_display_readably() {
+        let mut vm = Vm::new();
+        let abc = vm.heap_mut().strings.insert(SmolStr::new("abc")).unwrap();
         assert_eq!(VmErrorKind::DivisionByZero.to_string(), "division by zero");
+        assert_eq!(VmErrorKind::HeapOverflow.to_string(), "heap overflow");
+        assert_eq!(VmErrorKind::InvalidHandle.to_string(), "invalid handle");
         assert_eq!(
             VmErrorKind::IndexOutOfBounds { index: 5, len: 3 }.to_string(),
             "index 5 out of bounds for length 3"
         );
+        let invalid_val_err = VmError::from(VmErrorKind::InvalidValue {
+            expected: "integer string",
+            actual: Val::String(abc),
+        });
         assert_eq!(
-            VmErrorKind::InvalidValue {
-                expected: "integer string",
-                actual: Val::String("abc".into()),
-            }
-            .to_string(),
+            invalid_val_err.formatted(&vm).to_string(),
             r#"invalid value: expected integer string, got "abc""#
+        );
+        assert_eq!(
+            invalid_val_err.to_string(),
+            "invalid value: expected integer string, got #<string#0>"
         );
         assert_eq!(
             VmErrorKind::BorrowConflict.to_string(),
