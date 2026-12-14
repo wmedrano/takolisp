@@ -2,7 +2,7 @@ use smol_str::SmolStr;
 
 use crate::{
     Heap,
-    builtins::{exact_args, expect_int, expect_smol_str, expect_str},
+    builtins::exact_args,
     error::VmErrorKind,
     val::{Val, function::NativeFunction},
 };
@@ -46,9 +46,9 @@ fn str_slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         _ => return Err(VmErrorKind::TooManyArguments),
     };
 
-    let s = expect_str(heap, s_val)?;
-    let start = expect_int(start_val)?;
-    let end = end_val.map(expect_int).transpose()?;
+    let s = s_val.try_as_smol_str(&heap.strings)?;
+    let start = start_val.try_as_int()?;
+    let end = end_val.map(Val::try_as_int).transpose()?;
 
     let char_len = s.chars().count();
     let start_idx = checked_slice_bound(start, char_len)?;
@@ -72,8 +72,8 @@ fn str_slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 fn str_split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [s_val, sep_val] = exact_args::<2>(args)?;
-    let s = expect_smol_str(heap, s_val)?.clone();
-    let sep = expect_smol_str(heap, sep_val)?.clone();
+    let s = s_val.try_as_smol_str(&heap.strings)?.clone();
+    let sep = sep_val.try_as_smol_str(&heap.strings)?.clone();
 
     let mut list = Val::Nil;
     let mut sep_chars = sep.chars();
@@ -106,14 +106,14 @@ fn str_split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 fn str_contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [haystack_val, needle_val] = exact_args::<2>(args)?;
-    let haystack = expect_str(heap, haystack_val)?;
-    let needle = expect_str(heap, needle_val)?;
-    Ok(Val::Bool(haystack.contains(needle)))
+    let haystack = haystack_val.try_as_smol_str(&heap.strings)?;
+    let needle = needle_val.try_as_smol_str(&heap.strings)?;
+    Ok(Val::Bool(haystack.contains(needle.as_str())))
 }
 
 fn str_trim_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [s_val] = exact_args::<1>(args)?;
-    let s = expect_str(heap, s_val)?;
+    let s = s_val.try_as_smol_str(&heap.strings)?;
     let trimmed = SmolStr::new(s.trim());
     Ok(Val::String(heap.strings.insert(trimmed)?))
 }

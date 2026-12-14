@@ -1,5 +1,3 @@
-use smol_str::SmolStr;
-
 use crate::{
     Heap, Module,
     error::VmErrorKind,
@@ -104,39 +102,6 @@ pub(crate) fn exact_args<const N: usize>(args: &[Val]) -> Result<&[Val; N], VmEr
 }
 
 #[inline]
-pub(crate) fn expect_int(value: &Val) -> Result<i64, VmErrorKind> {
-    match value {
-        Val::Int(n) => Ok(*n),
-        _ => {
-            std::hint::cold_path();
-            Err(VmErrorKind::InvalidType {
-                expected: "int",
-                actual: value.clone(),
-            })
-        }
-    }
-}
-
-#[inline]
-pub(crate) fn expect_smol_str<'a>(heap: &'a Heap, value: &Val) -> Result<&'a SmolStr, VmErrorKind> {
-    match value {
-        Val::String(handle) => Ok(heap.strings.get(*handle)?),
-        _ => {
-            std::hint::cold_path();
-            Err(VmErrorKind::InvalidType {
-                expected: "string",
-                actual: value.clone(),
-            })
-        }
-    }
-}
-
-#[inline]
-pub(crate) fn expect_str<'a>(heap: &'a Heap, value: &Val) -> Result<&'a str, VmErrorKind> {
-    expect_smol_str(heap, value).map(SmolStr::as_str)
-}
-
-#[inline]
 pub(crate) fn write_val_unquoted(out: &mut impl std::fmt::Write, heap: &Heap, value: &Val) {
     match value {
         Val::String(handle) => match heap.strings.get(*handle) {
@@ -155,6 +120,8 @@ pub(crate) fn write_val_unquoted(out: &mut impl std::fmt::Write, heap: &Heap, va
 
 #[cfg(test)]
 mod tests {
+    use smol_str::SmolStr;
+
     use crate::val::Symbol;
 
     use super::*;

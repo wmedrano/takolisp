@@ -2,10 +2,7 @@ use smol_str::SmolStr;
 
 use crate::{
     Heap,
-    builtins::{
-        exact_args, expect_int,
-        vec::{checked_index, expect_vec},
-    },
+    builtins::{exact_args, vec::checked_index},
     error::VmErrorKind,
     val::{SharedMut, Val, function::NativeFunction},
 };
@@ -224,7 +221,7 @@ fn nth_list(collection: &Val, index: i64) -> Result<Val, VmErrorKind> {
 
 fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [collection, index_val] = exact_args::<2>(args)?;
-    let index = expect_int(index_val)?;
+    let index = index_val.try_as_int()?;
     match collection {
         Val::Nil => Err(VmErrorKind::IndexOutOfBounds { index, len: 0 }),
         Val::Pair(_) => nth_list(collection, index),
@@ -262,7 +259,7 @@ fn concat_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Vec(first_vec) => {
             let mut result = first_vec.try_borrow()?.clone();
             for arg in rest {
-                let vec = expect_vec(arg)?;
+                let vec = arg.try_as_vec()?;
                 result.extend(vec.try_borrow()?.iter().cloned());
             }
             Ok(Val::Vec(result.into()))

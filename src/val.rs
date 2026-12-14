@@ -12,7 +12,7 @@ use function::{BytecodeFunction, NativeFunction};
 pub use shared::{BorrowError, BorrowMutError, Shared, SharedMut, SharedRef, SharedRefMut};
 pub use symbol::{Symbol, SymbolTable};
 
-use crate::{Handle, Heap, val::function::ClosureFunction};
+use crate::{Handle, Heap, Slab, error::VmErrorKind, val::function::ClosureFunction};
 
 /// Contains a value from the Vm.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -63,6 +63,65 @@ impl Val {
 
     pub fn is_falsey(&self) -> bool {
         matches!(self, Val::Bool(false))
+    }
+
+    #[inline]
+    pub(crate) fn try_as_int(&self) -> Result<i64, VmErrorKind> {
+        match self {
+            Val::Int(n) => Ok(*n),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "int",
+                    actual: self.clone(),
+                })
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn try_as_smol_str<'a>(
+        &self,
+        strings: &'a Slab<SmolStr>,
+    ) -> Result<&'a SmolStr, VmErrorKind> {
+        match self {
+            Val::String(handle) => Ok(strings.get(*handle)?),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "string",
+                    actual: self.clone(),
+                })
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn try_as_pair(&self) -> Result<&SharedMut<Pair>, VmErrorKind> {
+        match self {
+            Val::Pair(pair) => Ok(pair),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "pair",
+                    actual: self.clone(),
+                })
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn try_as_vec(&self) -> Result<&SharedMut<Vec<Val>>, VmErrorKind> {
+        match self {
+            Val::Vec(vec) => Ok(vec),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "vec",
+                    actual: self.clone(),
+                })
+            }
+        }
     }
 
     pub fn formatted<'a>(&'a self, heap: &'a Heap) -> FormattedVal<'a> {
