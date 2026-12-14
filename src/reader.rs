@@ -1,6 +1,7 @@
 use crate::{
+    Heap,
     tokenizer::{Span, Token, TokenKind, Tokenizer},
-    val::{SymbolTable, Val},
+    val::Val,
 };
 
 /// An error associated with [`ValReader`].
@@ -22,7 +23,7 @@ pub enum ReaderErrorKind {
 /// Parse text as [`Val`] objects.
 #[derive(Debug)]
 pub struct ValReader<'a> {
-    symbols: &'a mut SymbolTable,
+    heap: &'a mut Heap,
     atom: Option<Val>,
     lists: Vec<Vec<Val>>,
 }
@@ -89,9 +90,9 @@ impl<'a> Atom<'a> {
         Ok(Self::String(value))
     }
 
-    pub fn to_val(self, symbols: &mut SymbolTable) -> Val {
+    pub fn to_val(self, heap: &mut Heap) -> Val {
         match self {
-            Atom::Identifier(ident) => Val::Symbol(symbols.intern(ident)),
+            Atom::Identifier(ident) => Val::Symbol(heap.symbols.intern(ident)),
             Atom::Bool(b) => Val::Bool(b),
             Atom::Int(i) => Val::Int(i),
             Atom::Float(f) => Val::Float(f),
@@ -101,9 +102,9 @@ impl<'a> Atom<'a> {
 }
 
 impl<'a> ValReader<'a> {
-    pub fn new(symbols: &'a mut SymbolTable) -> Self {
+    pub fn new(heap: &'a mut Heap) -> Self {
         Self {
-            symbols,
+            heap,
             atom: None,
             lists: Vec::new(),
         }
@@ -142,7 +143,7 @@ impl Reader for ValReader<'_> {
     }
 
     fn visit_atom(&mut self, atom: Atom, _: Token) -> Result<(), Self::Err> {
-        let val = atom.to_val(self.symbols);
+        let val = atom.to_val(self.heap);
         self.push_val(val);
         Ok(())
     }
@@ -277,8 +278,8 @@ mod tests {
     use crate::symbol;
 
     fn read_one(source: &str) -> Option<Result<Val, ValReadError>> {
-        let mut symbols = SymbolTable::new();
-        let mut reader = ValReader::new(&mut symbols).iter(source);
+        let mut heap = Heap::default();
+        let mut reader = ValReader::new(&mut heap).iter(source);
         let res = reader.next()?;
         assert!(reader.next().is_none());
         Some(res)
@@ -309,10 +310,10 @@ mod tests {
 
     #[test]
     fn boolean_like_identifiers_return_symbols() {
-        let mut symbols = SymbolTable::new();
+        let mut heap = Heap::default();
         for source in ["true", "false", "#trueish", "#falsehood", "#True", "#FALSE"] {
-            let expected = symbols.intern(source);
-            let mut reader = ValReader::new(&mut symbols).iter(source);
+            let expected = heap.symbols.intern(source);
+            let mut reader = ValReader::new(&mut heap).iter(source);
             let val = reader.next();
             assert!(reader.next().is_none());
             assert_eq!(val, Some(Ok(Val::Symbol(expected))), "{source}");
@@ -446,8 +447,8 @@ mod tests {
 
     #[test]
     fn adjacent_quoted_strings_return_separate_values() {
-        let mut symbols = SymbolTable::new();
-        let values: Vec<_> = ValReader::new(&mut symbols)
+        let mut heap = Heap::default();
+        let values: Vec<_> = ValReader::new(&mut heap)
             .iter(r#""first""second""#)
             .collect();
         assert_eq!(
@@ -536,10 +537,8 @@ mod tests {
 
     #[test]
     fn reader_resets_state_after_error_in_list() {
-        let mut symbols = SymbolTable::new();
-        let values: Vec<_> = ValReader::new(&mut symbols)
-            .iter(r#"(a "bad\q" 42"#)
-            .collect();
+        let mut heap = Heap::default();
+        let values: Vec<_> = ValReader::new(&mut heap).iter(r#"(a "bad\q" 42"#).collect();
         assert_eq!(
             values,
             vec![
@@ -568,8 +567,8 @@ mod tests {
                 Val::Int(2),
             ])))
         );
-        let mut symbols = SymbolTable::new();
-        let values: Vec<_> = ValReader::new(&mut symbols)
+        let mut heap = Heap::default();
+        let values: Vec<_> = ValReader::new(&mut heap)
             .iter("; header\n1 ; first\n; middle\n(a;inline\nb)\n; footer")
             .collect();
         assert_eq!(

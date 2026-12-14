@@ -82,7 +82,7 @@ impl Val {
         vm: Option<&Vm>,
         max_depth: usize,
     ) -> std::fmt::Result {
-        let symbols = vm.map(Vm::symbols);
+        let symbols = vm.map(|vm| &vm.heap().symbols);
         match self {
             Val::Nil => f.write_str("nil"),
             Val::Undefined => f.write_str("#<undefined>"),
@@ -194,7 +194,7 @@ impl Val {
             Val::Int(n) => f.debug_tuple("Int").field(n).finish(),
             Val::Float(n) => f.debug_tuple("Float").field(n).finish(),
             Val::String(s) => f.debug_tuple("String").field(s).finish(),
-            Val::Symbol(sym) => match vm.symbols().resolve(sym) {
+            Val::Symbol(sym) => match vm.heap().symbols.resolve(sym) {
                 Some(s) => write!(f, "Symbol({s:?})"),
                 None => std::fmt::Debug::fmt(sym, f),
             },
@@ -320,7 +320,10 @@ mod tests {
             Val::Symbol(symbol!("foo")).formatted(&vm).to_string(),
             "foo"
         );
-        let long_sym = vm.symbols_mut().intern("very-long-interned-symbol-name");
+        let long_sym = vm
+            .heap_mut()
+            .symbols
+            .intern("very-long-interned-symbol-name");
         assert_eq!(
             Val::Symbol(long_sym).formatted(&vm).to_string(),
             "very-long-interned-symbol-name"
@@ -370,7 +373,7 @@ mod tests {
             "#<fn add>"
         );
 
-        let long_name = vm.symbols_mut().intern("a-very-long-function-name");
+        let long_name = vm.heap_mut().symbols.intern("a-very-long-function-name");
         let long_named_fn = BytecodeFunctionBuilder {
             module: ModuleId::internal(symbol!("test")),
             name: Some(long_name),

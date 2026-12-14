@@ -9,7 +9,7 @@ use crate::{
     module::LoadState,
     upvalue::{OpenUpvalues, Upvalue},
     val::{
-        Shared, SharedMut, SymbolTable, Val,
+        Shared, SharedMut, Val,
         function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
@@ -21,6 +21,8 @@ mod builtins;
 pub mod compiler;
 /// Takolisp error types.
 pub mod error;
+/// Managed heap storage for VM objects.
+pub mod heap;
 /// Module identity and global symbol storage.
 pub mod module;
 /// Parse text into datastructures.
@@ -32,12 +34,13 @@ pub mod upvalue;
 /// Defines the value type that can hold an object of any type.
 pub mod val;
 
+pub use heap::Heap;
 pub use module::{Module, ModuleId};
 
 #[derive(Default)]
 pub struct Vm {
     modules: HashMap<ModuleId, Module>,
-    symbols: SymbolTable,
+    heap: Heap,
     stack: Vec<Val>,
 }
 
@@ -72,18 +75,18 @@ impl Vm {
     pub fn new() -> Vm {
         let mut vm = Vm::default();
         let mut global_module = Module::new(ModuleId::GLOBAL);
-        builtins::register(&mut global_module, &mut vm.symbols);
+        builtins::register(&mut global_module, &mut vm.heap);
         vm.modules.insert(ModuleId::GLOBAL, global_module);
         vm.module_or_init(&ModuleId::USER);
         vm
     }
 
-    pub fn symbols(&self) -> &SymbolTable {
-        &self.symbols
+    pub fn heap(&self) -> &Heap {
+        &self.heap
     }
 
-    pub fn symbols_mut(&mut self) -> &mut SymbolTable {
-        &mut self.symbols
+    pub fn heap_mut(&mut self) -> &mut Heap {
+        &mut self.heap
     }
 
     pub fn module(&self, id: &ModuleId) -> Option<&Module> {
@@ -154,7 +157,7 @@ impl Vm {
         as_module: bool,
     ) -> Result<BytecodeFunction, VmErrorKind> {
         self.module_or_init(&module_id);
-        let ast = Ast::parse_in(module_id.clone(), &source, &mut self.symbols)
+        let ast = Ast::parse_in(module_id.clone(), &source, &mut self.heap)
             .map_err(|error| VmErrorKind::ParseError { source, error })?;
         let compiler = Compiler::for_module(module_id, &mut self.modules);
         let bytecode = if as_module {
@@ -1089,7 +1092,7 @@ mod tests {
         let Val::BytecodeFunction(named_fn) = vm.eval_str("add-and-inc").unwrap() else {
             panic!("expected bytecode function");
         };
-        let add_and_inc = vm.symbols_mut().intern("add-and-inc");
+        let add_and_inc = vm.heap_mut().symbols.intern("add-and-inc");
         assert_eq!(named_fn.name(), Some(&add_and_inc));
 
         let Val::BytecodeFunction(anon_fn) = vm.eval_str("(lambda () 1)").unwrap() else {
@@ -1173,7 +1176,7 @@ mod tests {
         );
 
         // Also verify calling from another module preserves both modules' scopes.
-        let run_math = vm.symbols_mut().intern("run-math");
+        let run_math = vm.heap_mut().symbols.intern("run-math");
         vm.module_or_init(&ModuleId::internal(symbol!("user")))
             .insert(run_math, setter_and_adder);
         assert_eq!(

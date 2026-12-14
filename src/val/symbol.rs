@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-/// Interning table for [`Symbol`] values owned by a [`Vm`](crate::Vm).
+/// Interning table for [`Symbol`] values owned by a [`Heap`](crate::Heap).
 ///
 /// Short symbols (up to 7 UTF-8 bytes) are stored inline directly inside
 /// [`Symbol`], preallocated common names use static IDs without allocating,

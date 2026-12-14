@@ -102,7 +102,7 @@ impl StackFrame {
         self.func.fmt_display(f, vm)?;
         if let Some(module) = self.module() {
             f.write_str(" (")?;
-            module.fmt_with(f, vm.map(Vm::symbols))?;
+            module.fmt_with(f, vm.map(|vm| &vm.heap().symbols))?;
             f.write_str(")")?;
         }
         Ok(())
@@ -228,10 +228,10 @@ impl VmErrorKind {
             }
             VmErrorKind::ModuleNotFound(id) => {
                 f.write_str("module not found: ")?;
-                id.fmt_with(f, vm.map(Vm::symbols))
+                id.fmt_with(f, vm.map(|vm| &vm.heap().symbols))
             }
             VmErrorKind::ImportNotFound { module, alias } => {
-                let symbols = vm.map(Vm::symbols);
+                let symbols = vm.map(|vm| &vm.heap().symbols);
                 f.write_str("no import named `")?;
                 fmt_symbol(f, alias, symbols)?;
                 f.write_str("` in module ")?;
@@ -243,7 +243,7 @@ impl VmErrorKind {
                 existing,
                 new,
             } => {
-                let symbols = vm.map(Vm::symbols);
+                let symbols = vm.map(|vm| &vm.heap().symbols);
                 f.write_str("import alias `")?;
                 fmt_symbol(f, alias, symbols)?;
                 f.write_str("` is already bound to ")?;
@@ -252,7 +252,7 @@ impl VmErrorKind {
                 new.fmt_with(f, symbols)
             }
             VmErrorKind::SymbolNotFound { module, name } => {
-                let symbols = vm.map(Vm::symbols);
+                let symbols = vm.map(|vm| &vm.heap().symbols);
                 f.write_str("symbol `")?;
                 fmt_symbol(f, name, symbols)?;
                 f.write_str("` not found in module ")?;
