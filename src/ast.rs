@@ -105,7 +105,7 @@ impl Ast {
                     span: expr.span,
                 });
             }
-            SExprKind::Const(val) => AstKind::Const(val.clone()),
+            SExprKind::Const(val) => AstKind::Const(*val),
             SExprKind::List(items) => AstKind::from_list(items, expr.span, module, heap)?,
         };
         Ok(Ast {

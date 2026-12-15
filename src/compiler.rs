@@ -328,7 +328,7 @@ impl<'a> Compiler<'a> {
                 self.compile_if(pred, then_branch, else_branch.as_deref(), tail_call)?;
                 return Ok(());
             }
-            AstKind::Const(val) => self.compile_const(val.clone()),
+            AstKind::Const(val) => self.compile_const(*val),
             AstKind::Eval { func, args } => self.compile_eval(func, args.as_slice())?,
             AstKind::Define { name, value } => {
                 self.compile_one(value, false)?;

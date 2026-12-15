@@ -88,7 +88,7 @@ impl BytecodeFunction {
             Ok(())
         } else {
             Err(VmErrorKind::ArityMismatch {
-                func: func.clone(),
+                func: *func,
                 expected: self.parameters.len(),
                 actual: arg_count,
             })

@@ -15,7 +15,7 @@ pub use symbol::{Symbol, SymbolTable};
 use crate::{Handle, Heap, Slab, SlabOverflow, error::VmErrorKind, val::function::ClosureFunction};
 
 /// Contains a value from the Vm.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub enum Val {
     #[default]
     Nil,
@@ -33,7 +33,7 @@ pub enum Val {
 }
 
 /// A mutable cons cell holding `car` and `cdr` values.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Pair {
     pub car: Val,
     pub cdr: Val,
@@ -73,7 +73,7 @@ impl Val {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
                     expected: "int",
-                    actual: self.clone(),
+                    actual: *self,
                 })
             }
         }
@@ -90,7 +90,7 @@ impl Val {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
                     expected: "string",
-                    actual: self.clone(),
+                    actual: *self,
                 })
             }
         }
@@ -104,7 +104,7 @@ impl Val {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
                     expected: "pair",
-                    actual: self.clone(),
+                    actual: *self,
                 })
             }
         }
@@ -121,7 +121,7 @@ impl Val {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
                     expected: "pair",
-                    actual: self.clone(),
+                    actual: *self,
                 })
             }
         }
@@ -138,7 +138,7 @@ impl Val {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
                     expected: "vec",
-                    actual: self.clone(),
+                    actual: *self,
                 })
             }
         }
@@ -155,7 +155,7 @@ impl Val {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
                     expected: "vec",
-                    actual: self.clone(),
+                    actual: *self,
                 })
             }
         }
@@ -415,7 +415,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn val_is_16_bytes() {
+    fn val_is_16_bytes_and_copy() {
+        fn assert_copy<T: Copy>() {}
+        assert_copy::<Val>();
+        assert_copy::<Pair>();
         assert_eq!(std::mem::size_of::<Val>(), 16);
     }
 
@@ -627,7 +630,7 @@ mod tests {
     fn shared_non_cyclic_pairs_display_without_truncation() {
         let mut vm = Vm::new();
         let shared = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1)]).unwrap();
-        let list = Val::list(&mut vm.heap_mut().pairs, [shared.clone(), shared]).unwrap();
+        let list = Val::list(&mut vm.heap_mut().pairs, [shared, shared]).unwrap();
         assert_eq!(list.formatted(vm.heap()).to_string(), "((1) (1))");
     }
 
@@ -724,14 +727,14 @@ mod tests {
     fn cloned_vals_share_underlying_allocations() {
         let mut heap = Heap::default();
         let s1 = Val::String(heap.strings.insert(SmolStr::new("hello")).unwrap());
-        let s2 = s1.clone();
+        let s2 = s1;
         let (Val::String(a), Val::String(b)) = (&s1, &s2) else {
             unreachable!();
         };
         assert_eq!(a, b);
 
         let v1 = Val::Vec(heap.vecs.insert(vec![Val::Int(1)]).unwrap());
-        let v2 = v1.clone();
+        let v2 = v1;
         let (Val::Vec(va), Val::Vec(vb)) = (&v1, &v2) else {
             unreachable!();
         };
@@ -743,7 +746,7 @@ mod tests {
         );
 
         let p1 = Val::pair(&mut heap.pairs, Val::Int(1), Val::Int(2)).unwrap();
-        let p2 = p1.clone();
+        let p2 = p1;
         let (Val::Pair(pa), Val::Pair(pb)) = (&p1, &p2) else {
             unreachable!();
         };
@@ -763,7 +766,7 @@ mod tests {
                 )
                 .unwrap(),
         );
-        let f2 = f1.clone();
+        let f2 = f1;
         let (Val::BytecodeFunction(fa), Val::BytecodeFunction(fb)) = (&f1, &f2) else {
             unreachable!();
         };

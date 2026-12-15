@@ -175,19 +175,19 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            NTH_FN.eval(&mut heap, &[foreign.clone(), Val::Int(0)]),
+            NTH_FN.eval(&mut heap, &[foreign, Val::Int(0)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            STR_SLICE_FN.eval(&mut heap, &[foreign.clone(), Val::Int(0)]),
+            STR_SLICE_FN.eval(&mut heap, &[foreign, Val::Int(0)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            STR_SPLIT_FN.eval(&mut heap, &[foreign.clone(), foreign.clone()]),
+            STR_SPLIT_FN.eval(&mut heap, &[foreign, foreign]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            STR_CONTAINS_FN.eval(&mut heap, &[foreign.clone(), foreign.clone()]),
+            STR_CONTAINS_FN.eval(&mut heap, &[foreign, foreign]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -203,7 +203,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            EQUAL_FN.eval(&mut heap, &[foreign.clone(), foreign]),
+            EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
             Err(VmErrorKind::InvalidHandle)
         );
     }
@@ -223,11 +223,11 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            SET_CAR_FN.eval(&mut heap, &[foreign.clone(), Val::Int(2)]),
+            SET_CAR_FN.eval(&mut heap, &[foreign, Val::Int(2)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            SET_CDR_FN.eval(&mut heap, &[foreign.clone(), Val::Int(2)]),
+            SET_CDR_FN.eval(&mut heap, &[foreign, Val::Int(2)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -255,7 +255,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            NTH_FN.eval(&mut heap, &[foreign.clone(), Val::Int(0)]),
+            NTH_FN.eval(&mut heap, &[foreign, Val::Int(0)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -263,7 +263,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            EQUAL_FN.eval(&mut heap, &[foreign.clone(), foreign]),
+            EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
             Err(VmErrorKind::InvalidHandle)
         );
     }
@@ -275,7 +275,7 @@ mod tests {
         let mut heap = Heap::default();
 
         assert_eq!(
-            VEC_PUSH_FN.eval(&mut heap, &[foreign.clone(), Val::Int(2)]),
+            VEC_PUSH_FN.eval(&mut heap, &[foreign, Val::Int(2)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -283,7 +283,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            VEC_SET_FN.eval(&mut heap, &[foreign.clone(), Val::Int(0), Val::Int(9)]),
+            VEC_SET_FN.eval(&mut heap, &[foreign, Val::Int(0), Val::Int(9)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -311,7 +311,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            NTH_FN.eval(&mut heap, &[foreign.clone(), Val::Int(0)]),
+            NTH_FN.eval(&mut heap, &[foreign, Val::Int(0)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -319,7 +319,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            EQUAL_FN.eval(&mut heap, &[foreign.clone(), foreign]),
+            EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
             Err(VmErrorKind::InvalidHandle)
         );
     }

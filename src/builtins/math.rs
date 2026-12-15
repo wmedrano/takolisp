@@ -102,7 +102,7 @@ fn plus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             _ => {
                 return Err(VmErrorKind::InvalidType {
                     expected: "number",
-                    actual: arg.clone(),
+                    actual: *arg,
                 });
             }
         }
@@ -121,7 +121,7 @@ fn number_as_float(value: &Val) -> Result<f64, VmErrorKind> {
         Val::Float(value) => Ok(*value),
         _ => Err(VmErrorKind::InvalidType {
             expected: "number",
-            actual: value.clone(),
+            actual: *value,
         }),
     }
 }
@@ -141,7 +141,7 @@ fn minus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         };
     }
 
-    let mut total = first.clone();
+    let mut total = *first;
     for arg in rest {
         total = match (&total, arg) {
             (Val::Int(lhs), Val::Int(rhs)) => {
@@ -241,7 +241,7 @@ fn abs_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Float(x) => Ok(Val::Float(x.abs())),
         _ => Err(VmErrorKind::InvalidType {
             expected: "number",
-            actual: val.clone(),
+            actual: *val,
         }),
     }
 }
@@ -269,7 +269,7 @@ fn extremum_fn(
         }
     }
 
-    Ok(best.clone())
+    Ok(*best)
 }
 
 fn min_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -676,11 +676,11 @@ mod tests {
         );
 
         assert_eq!(
-            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a.clone(), list_b]),
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a, list_b]),
             Ok(Val::Bool(true))
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a.clone(), list_c]),
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a, list_c]),
             Ok(Val::Bool(false))
         );
         assert_eq!(
@@ -696,10 +696,7 @@ mod tests {
         let list_b = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Int(2)]).unwrap();
 
         assert_eq!(
-            vm.eval(
-                Val::NativeFunction(&EQ_FN),
-                [list_a.clone(), list_a.clone()]
-            ),
+            vm.eval(Val::NativeFunction(&EQ_FN), [list_a, list_a]),
             Ok(Val::Bool(true))
         );
         assert_eq!(

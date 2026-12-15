@@ -64,33 +64,33 @@ pub(crate) fn is_proper_list(val: &Val, pairs: &Slab<Pair>) -> Result<bool, VmEr
 
 fn cons_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [car, cdr] = exact_args::<2>(args)?;
-    Ok(Val::pair(&mut heap.pairs, car.clone(), cdr.clone())?)
+    Ok(Val::pair(&mut heap.pairs, *car, *cdr)?)
 }
 
 fn car_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val] = exact_args::<1>(args)?;
     let pair = pair_val.try_as_pair(&heap.pairs)?;
-    Ok(pair.car.clone())
+    Ok(pair.car)
 }
 
 fn cdr_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val] = exact_args::<1>(args)?;
     let pair = pair_val.try_as_pair(&heap.pairs)?;
-    Ok(pair.cdr.clone())
+    Ok(pair.cdr)
 }
 
 fn set_car_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val, value] = exact_args::<2>(args)?;
     let pair = pair_val.try_as_pair_mut(&mut heap.pairs)?;
-    pair.car = value.clone();
-    Ok(pair_val.clone())
+    pair.car = *value;
+    Ok(*pair_val)
 }
 
 fn set_cdr_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val, value] = exact_args::<2>(args)?;
     let pair = pair_val.try_as_pair_mut(&mut heap.pairs)?;
-    pair.cdr = value.clone();
-    Ok(pair_val.clone())
+    pair.cdr = *value;
+    Ok(*pair_val)
 }
 
 fn list_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

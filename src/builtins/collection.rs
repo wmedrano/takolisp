@@ -55,7 +55,7 @@ fn for_each_list_elem(
         _ => {
             return Err(VmErrorKind::InvalidType {
                 expected: expected_type,
-                actual: val.clone(),
+                actual: *val,
             });
         }
     };
@@ -70,7 +70,7 @@ fn for_each_list_elem(
             _ => {
                 return Err(VmErrorKind::InvalidType {
                     expected: expected_type,
-                    actual: val.clone(),
+                    actual: *val,
                 });
             }
         }
@@ -81,7 +81,7 @@ fn for_each_list_elem(
         if slow == fast {
             return Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
-                actual: val.clone(),
+                actual: *val,
             });
         }
     }
@@ -101,7 +101,7 @@ fn len_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         _ => {
             return Err(VmErrorKind::InvalidType {
                 expected: "list, vec, or string",
-                actual: val.clone(),
+                actual: *val,
             });
         }
     };
@@ -122,7 +122,7 @@ fn empty_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         _ => {
             return Err(VmErrorKind::InvalidType {
                 expected: "list, vec, or string",
-                actual: val.clone(),
+                actual: *val,
             });
         }
     };
@@ -133,11 +133,11 @@ fn first_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Nil => Ok(Val::Nil),
-        Val::Pair(handle) => Ok(heap.pairs.get(*handle)?.car.clone()),
+        Val::Pair(handle) => Ok(heap.pairs.get(*handle)?.car),
         Val::Vec(handle) => Ok(heap.vecs.get(*handle)?.first().cloned().unwrap_or(Val::Nil)),
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
-            actual: val.clone(),
+            actual: *val,
         }),
     }
 }
@@ -148,13 +148,13 @@ fn last_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Nil => Ok(Val::Nil),
         Val::Pair(_) => {
             let mut last = Val::Nil;
-            for_each_list_elem(val, &heap.pairs, "list or vec", |elem| last = elem.clone())?;
+            for_each_list_elem(val, &heap.pairs, "list or vec", |elem| last = *elem)?;
             Ok(last)
         }
         Val::Vec(handle) => Ok(heap.vecs.get(*handle)?.last().cloned().unwrap_or(Val::Nil)),
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
-            actual: val.clone(),
+            actual: *val,
         }),
     }
 }
@@ -163,14 +163,14 @@ fn rest_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Nil => Ok(Val::Nil),
-        Val::Pair(handle) => Ok(heap.pairs.get(*handle)?.cdr.clone()),
+        Val::Pair(handle) => Ok(heap.pairs.get(*handle)?.cdr),
         Val::Vec(handle) => {
             let tail = heap.vecs.get(*handle)?.get(1..).unwrap_or(&[]).to_vec();
             Ok(Val::Vec(heap.vecs.insert(tail)?))
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
-            actual: val.clone(),
+            actual: *val,
         }),
     }
 }
@@ -191,7 +191,7 @@ fn nth_list(collection: &Val, pairs: &Slab<Pair>, index: i64) -> Result<Val, VmE
     loop {
         let pair = pairs.get(fast)?;
         if steps == target {
-            return Ok(pair.car.clone());
+            return Ok(pair.car);
         }
         steps += 1;
         match &pair.cdr {
@@ -202,7 +202,7 @@ fn nth_list(collection: &Val, pairs: &Slab<Pair>, index: i64) -> Result<Val, VmE
             _ => {
                 return Err(VmErrorKind::InvalidType {
                     expected: "list, vec, or string",
-                    actual: collection.clone(),
+                    actual: *collection,
                 });
             }
         }
@@ -213,7 +213,7 @@ fn nth_list(collection: &Val, pairs: &Slab<Pair>, index: i64) -> Result<Val, VmE
         if slow == fast {
             return Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
-                actual: collection.clone(),
+                actual: *collection,
             });
         }
     }
@@ -228,7 +228,7 @@ fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Vec(handle) => {
             let items = heap.vecs.get(*handle)?;
             let idx = checked_index(index, items.len())?;
-            Ok(items[idx].clone())
+            Ok(items[idx])
         }
         Val::String(handle) => {
             let s = heap.strings.get(*handle)?;
@@ -246,7 +246,7 @@ fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "list, vec, or string",
-            actual: collection.clone(),
+            actual: *collection,
         }),
     }
 }
@@ -267,13 +267,13 @@ fn concat_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Nil | Val::Pair(_) => {
             let mut result = Vec::new();
             for arg in args {
-                for_each_list_elem(arg, &heap.pairs, "list", |elem| result.push(elem.clone()))?;
+                for_each_list_elem(arg, &heap.pairs, "list", |elem| result.push(*elem))?;
             }
             Ok(Val::list(&mut heap.pairs, result)?)
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
-            actual: first.clone(),
+            actual: *first,
         }),
     }
 }

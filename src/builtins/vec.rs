@@ -55,7 +55,7 @@ fn vec_push_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     }
     let vec = vec_val.try_as_vec_mut(&mut heap.vecs)?;
     vec.extend(items.iter().cloned());
-    Ok(vec_val.clone())
+    Ok(*vec_val)
 }
 
 fn vec_pop_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -69,15 +69,15 @@ fn vec_set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let index = index_val.try_as_int()?;
     let items = vec_val.try_as_vec_mut(&mut heap.vecs)?;
     let idx = checked_index(index, items.len())?;
-    items[idx] = value.clone();
-    Ok(vec_val.clone())
+    items[idx] = *value;
+    Ok(*vec_val)
 }
 
 fn vec_clear_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
     let vec = vec_val.try_as_vec_mut(&mut heap.vecs)?;
     vec.clear();
-    Ok(vec_val.clone())
+    Ok(*vec_val)
 }
 
 #[cfg(test)]

@@ -106,8 +106,7 @@ impl Vm {
     ) -> Result<Val, VmError> {
         // 1. Set up stack
         self.stack.clear();
-        self.stack
-            .extend(std::iter::once(func_val.clone()).chain(args));
+        self.stack.extend(std::iter::once(func_val).chain(args));
 
         // 2. Set up call frame with synthesized instruction that evaluates function.
         let instructions = [Instruction::Eval(self.stack.len() - 1)].into();
@@ -245,7 +244,7 @@ impl Vm {
                 .unwrap_or(&Instruction::Return);
             call_frame.instruction_idx += 1;
             match instruction {
-                Instruction::PushConst(val) => self.stack.push(val.clone()),
+                Instruction::PushConst(val) => self.stack.push(*val),
                 Instruction::Define(sym) => {
                     let val = std::mem::take(self.stack.last_mut().ok_or_else(|| {
                         std::hint::cold_path();
@@ -272,14 +271,13 @@ impl Vm {
                         .modules
                         .get(module)
                         .ok_or_else(|| VmErrorKind::ModuleNotFound(module.clone()))?;
-                    let val = mod_ref
+                    let val = *mod_ref
                         .get(sym)
                         .filter(|v| !matches!(v, Val::Undefined))
                         .ok_or_else(|| VmErrorKind::SymbolNotFound {
                             module: module.clone(),
                             name: *sym,
-                        })?
-                        .clone();
+                        })?;
                     self.stack.push(val);
                 }
                 Instruction::LookupLocal(idx) => {
@@ -288,7 +286,7 @@ impl Vm {
                         std::hint::cold_path();
                         VmErrorKind::StackUnderflow
                     })?;
-                    self.stack.push(val.clone());
+                    self.stack.push(*val);
                 }
                 Instruction::LookupUpvalue(idx) => {
                     let upvalue = &*call_frame
@@ -300,15 +298,11 @@ impl Vm {
                         })?
                         .borrow();
                     let val = match upvalue {
-                        Upvalue::Open(idx) => self
-                            .stack
-                            .get(*idx)
-                            .ok_or_else(|| {
-                                std::hint::cold_path();
-                                VmErrorKind::StackUnderflow
-                            })?
-                            .clone(),
-                        Upvalue::Closed(val) => val.clone(),
+                        Upvalue::Open(idx) => *self.stack.get(*idx).ok_or_else(|| {
+                            std::hint::cold_path();
+                            VmErrorKind::StackUnderflow
+                        })?,
+                        Upvalue::Closed(val) => *val,
                     };
                     self.stack.push(val);
                 }
@@ -454,7 +448,7 @@ impl Vm {
             std::hint::cold_path();
             VmErrorKind::StackUnderflow
         })?;
-        let func_val = self.stack[func_idx].clone();
+        let func_val = self.stack[func_idx];
         let (bytecode_function, upvalues) = match &func_val {
             Val::NativeFunction(native_function) => {
                 let args = &self.stack[stack_start..];
@@ -496,7 +490,7 @@ impl Vm {
                 let upvalues = closure_function.upvalues.clone();
                 (bytecode_function, upvalues)
             }
-            other => return Err(VmErrorKind::NotCallable(other.clone())),
+            other => return Err(VmErrorKind::NotCallable(*other)),
         };
         bytecode_function.validate_arity(&func_val, n)?;
         self.stack.extend(std::iter::repeat_n(
@@ -693,17 +687,17 @@ mod tests {
 
         let func = vm.eval_str("(lambda (x) x)").unwrap();
         assert_vm_err!(
-            vm.eval(func.clone(), []),
+            vm.eval(func, []),
             VmErrorKind::ArityMismatch {
-                func: func.clone(),
+                func,
                 expected: 1,
                 actual: 0,
             }
         );
         assert_vm_err!(
-            vm.eval(func.clone(), [Val::Int(1), Val::Int(2)]),
+            vm.eval(func, [Val::Int(1), Val::Int(2)]),
             VmErrorKind::ArityMismatch {
-                func: func.clone(),
+                func,
                 expected: 1,
                 actual: 2,
             }
@@ -746,17 +740,14 @@ mod tests {
         let foreign_closure = other.eval_str("((lambda (x) (lambda () x)) 1)").unwrap();
         let mut vm = Vm::new();
 
-        assert_vm_err!(vm.eval(foreign_fn.clone(), []), VmErrorKind::InvalidHandle);
+        assert_vm_err!(vm.eval(foreign_fn, []), VmErrorKind::InvalidHandle);
         assert_eq!(
-            builtins::EQUAL_FN.eval(vm.heap_mut(), &[foreign_fn.clone(), foreign_fn]),
+            builtins::EQUAL_FN.eval(vm.heap_mut(), &[foreign_fn, foreign_fn]),
             Err(VmErrorKind::InvalidHandle)
         );
-        assert_vm_err!(
-            vm.eval(foreign_closure.clone(), []),
-            VmErrorKind::InvalidHandle
-        );
+        assert_vm_err!(vm.eval(foreign_closure, []), VmErrorKind::InvalidHandle);
         assert_eq!(
-            builtins::EQUAL_FN.eval(vm.heap_mut(), &[foreign_closure.clone(), foreign_closure]),
+            builtins::EQUAL_FN.eval(vm.heap_mut(), &[foreign_closure, foreign_closure]),
             Err(VmErrorKind::InvalidHandle)
         );
     }
@@ -953,9 +944,9 @@ mod tests {
             .eval_str("((lambda (x) (lambda (y) (+ x y))) 5)")
             .unwrap();
 
-        assert_eq!(vm.eval(add5.clone(), [Val::Int(7)]), Ok(Val::Int(12)));
+        assert_eq!(vm.eval(add5, [Val::Int(7)]), Ok(Val::Int(12)));
         assert_vm_err!(
-            vm.eval(add5.clone(), []),
+            vm.eval(add5, []),
             VmErrorKind::ArityMismatch {
                 func: add5,
                 expected: 1,
@@ -1243,10 +1234,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(
-            vm.eval(setter_and_adder.clone(), [Val::Int(23)]),
-            Ok(Val::Int(123))
-        );
+        assert_eq!(vm.eval(setter_and_adder, [Val::Int(23)]), Ok(Val::Int(123)));
         assert_eq!(
             vm.module(&math_mod).unwrap().get(&symbol!("saved")),
             Some(&Val::Int(123))
@@ -1691,12 +1679,11 @@ mod tests {
         let other_mod = ModuleId::internal(symbol!("other"));
         vm.eval_str_in(other_mod.clone(), "(define (boom) (/ 1 0))")
             .unwrap();
-        let boom = vm
+        let boom = *vm
             .module(&other_mod)
             .unwrap()
             .get(&symbol!("boom"))
-            .unwrap()
-            .clone();
+            .unwrap();
         vm.module_or_init(&ModuleId::USER)
             .insert(symbol!("boom"), boom);
 
