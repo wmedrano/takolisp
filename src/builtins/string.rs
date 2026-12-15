@@ -84,20 +84,20 @@ fn str_split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 let handle = heap
                     .strings
                     .insert(SmolStr::new(ch.encode_utf8(&mut buf)))?;
-                list = Val::pair(Val::String(handle), list);
+                list = Val::pair(&mut heap.pairs, Val::String(handle), list)?;
             }
         }
         (Some(ch), None) => {
             for part in s.rsplit(ch) {
                 let handle = heap.strings.insert(SmolStr::new(part))?;
-                list = Val::pair(Val::String(handle), list);
+                list = Val::pair(&mut heap.pairs, Val::String(handle), list)?;
             }
         }
         (Some(_), Some(_)) => {
             let raw_parts: Vec<&str> = s.split(sep.as_str()).collect();
             for part in raw_parts.into_iter().rev() {
                 let handle = heap.strings.insert(SmolStr::new(part))?;
-                list = Val::pair(Val::String(handle), list);
+                list = Val::pair(&mut heap.pairs, Val::String(handle), list)?;
             }
         }
     }

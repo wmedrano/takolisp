@@ -6,13 +6,14 @@ use std::{
 
 use smol_str::SmolStr;
 
-use crate::val::SymbolTable;
+use crate::val::{Pair, SymbolTable};
 
 /// Managed storage for heap-allocated VM objects.
 #[derive(Clone, Debug, Default)]
 pub struct Heap {
     pub symbols: SymbolTable,
     pub strings: Slab<SmolStr>,
+    pub pairs: Slab<Pair>,
 }
 
 /// Contiguous storage for objects addressed by [`Handle<T>`].

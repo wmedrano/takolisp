@@ -120,9 +120,9 @@ fn is_pair_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Bool(matches!(val, Val::Pair(_))))
 }
 
-fn is_list_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_list_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
-    Ok(Val::Bool(is_proper_list(val)?))
+    Ok(Val::Bool(is_proper_list(val, &heap.pairs)?))
 }
 
 fn is_vec_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

@@ -136,11 +136,12 @@ impl Reader for ValReader<'_> {
     }
 
     fn end_list(&mut self, token: Token) -> Result<(), Self::Err> {
-        let val = self
+        let items = self
             .lists
             .pop()
-            .map(Val::list)
             .ok_or_else(|| self.error(ReaderErrorKind::UnexpectedCloseParen, token))?;
+        let val = Val::list(&mut self.heap.pairs, items)
+            .map_err(|_| self.error(ReaderErrorKind::HeapOverflow, token))?;
         self.push_val(val);
         Ok(())
     }
@@ -316,13 +317,11 @@ mod tests {
     fn boolean_literals_return_bools() {
         assert_eq!(read_one("#true"), Some(Ok(Val::Bool(true))));
         assert_eq!(read_one("#false"), Some(Ok(Val::Bool(false))));
-        assert_eq!(
-            read_one("(#true(#false))"),
-            Some(Ok(Val::list([
-                Val::Bool(true),
-                Val::list([Val::Bool(false)]),
-            ])))
-        );
+        let mut heap = Heap::default();
+        let val = read_one_with("(#true(#false))", &mut heap)
+            .unwrap()
+            .unwrap();
+        assert_eq!(val.formatted(&heap).to_string(), "(#true (#false))");
     }
 
     #[test]
@@ -507,14 +506,9 @@ mod tests {
 
     #[test]
     fn parens_parsed_as_lists() {
-        assert_eq!(
-            read_one("(a b (c))"),
-            Some(Ok(Val::list([
-                Val::Symbol(symbol!("a")),
-                Val::Symbol(symbol!("b")),
-                Val::list([Val::Symbol(symbol!("c"))]),
-            ])))
-        );
+        let mut heap = Heap::default();
+        let val = read_one_with("(a b (c))", &mut heap).unwrap().unwrap();
+        assert_eq!(val.formatted(&heap).to_string(), "(a b (c))");
     }
 
     #[test]
@@ -563,28 +557,20 @@ mod tests {
 
     #[test]
     fn comments_are_ignored_around_and_inside_values() {
-        assert_eq!(
-            read_one("; leading\n(+ 1 ; inline\n 2) ; trailing"),
-            Some(Ok(Val::list([
-                Val::Symbol(symbol!("+")),
-                Val::Int(1),
-                Val::Int(2),
-            ])))
-        );
+        let mut heap = Heap::default();
+        let val = read_one_with("; leading\n(+ 1 ; inline\n 2) ; trailing", &mut heap)
+            .unwrap()
+            .unwrap();
+        assert_eq!(val.formatted(&heap).to_string(), "(+ 1 2)");
         let mut heap = Heap::default();
         let values: Vec<_> = ValReader::new(&mut heap)
             .iter("; header\n1 ; first\n; middle\n(a;inline\nb)\n; footer")
             .collect();
-        assert_eq!(
-            values,
-            vec![
-                Ok(Val::Int(1)),
-                Ok(Val::list([
-                    Val::Symbol(symbol!("a")),
-                    Val::Symbol(symbol!("b")),
-                ])),
-            ]
-        );
+        let formatted: Vec<_> = values
+            .into_iter()
+            .map(|res| res.unwrap().formatted(&heap).to_string())
+            .collect();
+        assert_eq!(formatted, vec!["1", "(a b)"]);
     }
 
     #[test]

@@ -851,8 +851,8 @@ mod tests {
     #[test]
     fn sibling_closures_sharing_mutable_capture_observe_mutations() {
         let mut vm = Vm::new();
-        assert_eq!(
-            vm.eval_str(
+        let res = vm
+            .eval_str(
                 "
                 (define (make-counter start)
                   (let ((state (vec start)))
@@ -872,10 +872,10 @@ mod tests {
                 (inc1)
                 (inc2)
                 (list (get1) (get2))
-                "
-            ),
-            Ok(Val::list([Val::Int(2), Val::Int(11)]))
-        );
+                ",
+            )
+            .unwrap();
+        assert_eq!(res.formatted(vm.heap()).to_string(), "(2 11)");
     }
 
     #[test]

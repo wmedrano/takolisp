@@ -207,4 +207,64 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
     }
+
+    #[test]
+    fn invalid_pair_handle_returns_error_instead_of_panicking() {
+        let mut other_heap = Heap::default();
+        let foreign = Val::pair(&mut other_heap.pairs, Val::Int(1), Val::Nil).unwrap();
+        let mut heap = Heap::default();
+
+        assert_eq!(
+            CAR_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            CDR_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            SET_CAR_FN.eval(&mut heap, &[foreign.clone(), Val::Int(2)]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            SET_CDR_FN.eval(&mut heap, &[foreign.clone(), Val::Int(2)]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            IS_LIST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            LEN_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            EMPTY_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            FIRST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            LAST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            REST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            NTH_FN.eval(&mut heap, &[foreign.clone(), Val::Int(0)]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            CONCAT_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            EQUAL_FN.eval(&mut heap, &[foreign.clone(), foreign]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+    }
 }
