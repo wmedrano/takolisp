@@ -29,7 +29,7 @@ pub enum Val {
     Vec(Handle<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
     BytecodeFunction(Handle<BytecodeFunction>),
-    ClosureFunction(Shared<ClosureFunction>),
+    ClosureFunction(Handle<ClosureFunction>),
 }
 
 /// A mutable cons cell holding `car` and `cdr` values.
@@ -274,19 +274,20 @@ impl Val {
                     None => write!(f, "#<fn#{}>", handle.index()),
                 }
             }
-            Val::ClosureFunction(func) => {
-                match heap.and_then(|heap| heap.bytecode_functions.get(func.bytecode).ok()) {
-                    Some(bytecode) => match bytecode.name() {
-                        Some(name) => {
-                            f.write_str("#<fn* ")?;
-                            fmt_symbol(f, name, symbols)?;
-                            f.write_str(">")
-                        }
-                        None => f.write_str("#<fn*>"),
-                    },
-                    None => write!(f, "#<fn*#{}>", func.bytecode.index()),
-                }
-            }
+            Val::ClosureFunction(handle) => match heap.and_then(|heap| {
+                let closure = heap.closure_functions.get(*handle).ok()?;
+                heap.bytecode_functions.get(closure.bytecode).ok()
+            }) {
+                Some(bytecode) => match bytecode.name() {
+                    Some(name) => {
+                        f.write_str("#<fn* ")?;
+                        fmt_symbol(f, name, symbols)?;
+                        f.write_str(">")
+                    }
+                    None => f.write_str("#<fn*>"),
+                },
+                None => write!(f, "#<fn*#{}>", handle.index()),
+            },
         }
     }
 
@@ -368,7 +369,10 @@ impl Val {
                 Ok(func) => f.debug_tuple("BytecodeFunction").field(func).finish(),
                 Err(_) => f.debug_tuple("BytecodeFunction").field(handle).finish(),
             },
-            Val::ClosureFunction(func) => f.debug_tuple("ClosureFunction").field(func).finish(),
+            Val::ClosureFunction(handle) => match heap.closure_functions.get(*handle) {
+                Ok(func) => f.debug_tuple("ClosureFunction").field(func).finish(),
+                Err(_) => f.debug_tuple("ClosureFunction").field(handle).finish(),
+            },
         }
     }
 }
@@ -586,6 +590,11 @@ mod tests {
                 Val::BytecodeFunction(named_fn).formatted(&empty_heap)
             ),
             "BytecodeFunction(Handle(#0:0))"
+        );
+        assert_eq!(named_closure.formatted(&empty_heap).to_string(), "#<fn*#0>");
+        assert_eq!(
+            format!("{:?}", named_closure.formatted(&empty_heap)),
+            "ClosureFunction(Handle(#0:0))"
         );
     }
 

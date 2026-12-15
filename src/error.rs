@@ -97,11 +97,13 @@ impl StackFrame {
                 .get(*handle)
                 .ok()
                 .map(BytecodeFunction::module),
-            Val::ClosureFunction(func) => heap
-                .bytecode_functions
-                .get(func.bytecode)
-                .ok()
-                .map(BytecodeFunction::module),
+            Val::ClosureFunction(handle) => {
+                let closure = heap.closure_functions.get(*handle).ok()?;
+                heap.bytecode_functions
+                    .get(closure.bytecode)
+                    .ok()
+                    .map(BytecodeFunction::module)
+            }
             _ => None,
         }
     }

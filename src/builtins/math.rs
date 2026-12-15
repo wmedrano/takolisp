@@ -4,7 +4,7 @@ use crate::{
     Handle, Heap,
     builtins::exact_args,
     error::VmErrorKind,
-    val::{Pair, Shared, Val, function::NativeFunction},
+    val::{Pair, Val, function::NativeFunction},
 };
 
 pub static PLUS_FN: NativeFunction = NativeFunction::new(
@@ -340,6 +340,14 @@ fn vals_equal_atom(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKin
             heap.bytecode_functions.get(*b)?;
             Ok(false)
         }
+        (Val::ClosureFunction(a), Val::ClosureFunction(b)) => {
+            heap.closure_functions.get(*a)?;
+            if a == b {
+                return Ok(true);
+            }
+            heap.closure_functions.get(*b)?;
+            Ok(false)
+        }
         _ => Ok(lhs == rhs),
     }
 }
@@ -449,7 +457,7 @@ fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         (Val::Vec(a), Val::Vec(b)) => a == b,
         (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
         (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => a == b,
-        (Val::ClosureFunction(a), Val::ClosureFunction(b)) => Shared::ptr_eq(a, b),
+        (Val::ClosureFunction(a), Val::ClosureFunction(b)) => a == b,
         _ => false,
     };
     Ok(Val::Bool(same))

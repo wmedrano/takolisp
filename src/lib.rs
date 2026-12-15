@@ -359,7 +359,8 @@ impl Vm {
                         call_frame,
                         self.stack.len(),
                     )?;
-                    self.stack.push(Val::ClosureFunction(Shared::new(closure)));
+                    let handle = self.heap.closure_functions.insert(closure)?;
+                    self.stack.push(Val::ClosureFunction(handle));
                 }
                 Instruction::MarkLoaded(module) => {
                     self.modules
@@ -486,7 +487,8 @@ impl Vm {
                 let upvalues = Box::default();
                 (bytecode_function, upvalues)
             }
-            Val::ClosureFunction(closure_function) => {
+            Val::ClosureFunction(closure_handle) => {
+                let closure_function = self.heap.closure_functions.get(*closure_handle)?;
                 let bytecode_function = self
                     .heap
                     .bytecode_functions
@@ -738,13 +740,23 @@ mod tests {
     }
 
     #[test]
-    fn evaluating_invalid_bytecode_function_handle_returns_error() {
+    fn evaluating_invalid_function_handles_returns_error() {
         let mut other = Vm::new();
-        let foreign = other.eval_str("(lambda () 1)").unwrap();
+        let foreign_fn = other.eval_str("(lambda () 1)").unwrap();
+        let foreign_closure = other.eval_str("((lambda (x) (lambda () x)) 1)").unwrap();
         let mut vm = Vm::new();
-        assert_vm_err!(vm.eval(foreign.clone(), []), VmErrorKind::InvalidHandle);
+
+        assert_vm_err!(vm.eval(foreign_fn.clone(), []), VmErrorKind::InvalidHandle);
         assert_eq!(
-            builtins::EQUAL_FN.eval(vm.heap_mut(), &[foreign.clone(), foreign]),
+            builtins::EQUAL_FN.eval(vm.heap_mut(), &[foreign_fn.clone(), foreign_fn]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_vm_err!(
+            vm.eval(foreign_closure.clone(), []),
+            VmErrorKind::InvalidHandle
+        );
+        assert_eq!(
+            builtins::EQUAL_FN.eval(vm.heap_mut(), &[foreign_closure.clone(), foreign_closure]),
             Err(VmErrorKind::InvalidHandle)
         );
     }
