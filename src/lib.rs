@@ -34,7 +34,7 @@ pub mod upvalue;
 /// Defines the value type that can hold an object of any type.
 pub mod val;
 
-pub use heap::Heap;
+pub use heap::{Handle, Heap, InvalidHandle, Slab, SlabOverflow};
 pub use module::{Module, ModuleId};
 
 #[derive(Default)]
