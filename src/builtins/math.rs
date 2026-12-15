@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::{
-    Vm,
+    Heap,
     builtins::exact_args,
     error::VmErrorKind,
     val::{Shared, SharedMut, Val, function::NativeFunction},
@@ -88,7 +88,7 @@ pub static NOT_FN: NativeFunction = NativeFunction::new(
     "(not val)\nReturn #true if val is #false, otherwise #false.",
 );
 
-fn plus_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn plus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut int_sum = 0;
     let mut float_sum = 0.0;
     let mut has_float = false;
@@ -126,7 +126,7 @@ fn number_as_float(value: &Val) -> Result<f64, VmErrorKind> {
     }
 }
 
-fn minus_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn minus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let (first, rest) = args.split_first().ok_or_else(|| {
         std::hint::cold_path();
         VmErrorKind::MissingArgument
@@ -156,7 +156,7 @@ fn minus_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(total)
 }
 
-fn multiply_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn multiply_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut total = Val::Int(1);
     for arg in args {
         total = match (&total, arg) {
@@ -172,7 +172,7 @@ fn multiply_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(total)
 }
 
-fn divide_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn divide_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let (first, rest) = args.split_first().ok_or_else(|| {
         std::hint::cold_path();
         VmErrorKind::MissingArgument
@@ -196,7 +196,7 @@ fn divide_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Float(total))
 }
 
-fn mod_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn mod_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [lhs, rhs] = exact_args::<2>(args)?;
     match (lhs, rhs) {
         (Val::Int(a), Val::Int(b)) => {
@@ -231,7 +231,7 @@ fn mod_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     }
 }
 
-fn abs_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn abs_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Int(n) => n.checked_abs().map(Val::Int).ok_or_else(|| {
@@ -272,11 +272,11 @@ fn extremum_fn(
     Ok(best.clone())
 }
 
-fn min_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn min_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     extremum_fn(args, |a, b| a < b, |a, b| a < b)
 }
 
-fn max_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn max_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     extremum_fn(args, |a, b| a > b, |a, b| a > b)
 }
 
@@ -305,19 +305,19 @@ fn compare_numbers(
     Ok(Val::Bool(result))
 }
 
-fn less_than_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn less_than_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     compare_numbers(args, |a, b| a < b, |a, b| a < b)
 }
 
-fn greater_than_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn greater_than_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     compare_numbers(args, |a, b| a > b, |a, b| a > b)
 }
 
-fn less_than_or_equal_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn less_than_or_equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     compare_numbers(args, |a, b| a <= b, |a, b| a <= b)
 }
 
-fn greater_than_or_equal_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn greater_than_or_equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     compare_numbers(args, |a, b| a >= b, |a, b| a >= b)
 }
 
@@ -410,15 +410,15 @@ fn all_vals_equal(args: &[Val]) -> Result<bool, VmErrorKind> {
     Ok(true)
 }
 
-fn equal_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Bool(all_vals_equal(args)?))
 }
 
-fn not_equal_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn not_equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Bool(!all_vals_equal(args)?))
 }
 
-fn eq_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [lhs, rhs] = exact_args::<2>(args)?;
     let same = match (lhs, rhs) {
         (Val::Nil, Val::Nil) => true,
@@ -438,7 +438,7 @@ fn eq_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Bool(same))
 }
 
-fn not_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn not_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(val.is_falsey()))
 }
@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(vm.eval_str("(* 2 3 4)"), Ok(Val::Int(24)));
         assert_eq!(vm.eval_str("(* 2 3.5)"), Ok(Val::Float(7.0)));
         assert_eq!(
-            multiply_fn(&vm, &[Val::Int(i64::MAX), Val::Int(2)]),
+            multiply_fn(vm.heap_mut(), &[Val::Int(i64::MAX), Val::Int(2)]),
             Err(VmErrorKind::IntegerOverflow)
         );
         assert_vm_err!(
@@ -501,7 +501,7 @@ mod tests {
         assert_vm_err!(vm.eval_str("(mod 10 0)"), VmErrorKind::DivisionByZero);
         assert_vm_err!(vm.eval_str("(mod 10.0 0.0)"), VmErrorKind::DivisionByZero);
         assert_eq!(
-            mod_fn(&vm, &[Val::Int(i64::MIN), Val::Int(-1)]),
+            mod_fn(vm.heap_mut(), &[Val::Int(i64::MIN), Val::Int(-1)]),
             Err(VmErrorKind::IntegerOverflow)
         );
         assert_vm_err!(vm.eval_str("(mod 1)"), VmErrorKind::MissingArgument);
@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(vm.eval_str("(abs 5)"), Ok(Val::Int(5)));
         assert_eq!(vm.eval_str("(abs -2.5)"), Ok(Val::Float(2.5)));
         assert_eq!(
-            abs_fn(&vm, &[Val::Int(i64::MIN)]),
+            abs_fn(vm.heap_mut(), &[Val::Int(i64::MIN)]),
             Err(VmErrorKind::IntegerOverflow)
         );
         assert_vm_err!(vm.eval_str("(abs)"), VmErrorKind::MissingArgument);

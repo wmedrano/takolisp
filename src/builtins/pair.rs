@@ -1,5 +1,5 @@
 use crate::{
-    Vm,
+    Heap,
     builtins::exact_args,
     error::VmErrorKind,
     val::{Pair, SharedMut, Val, function::NativeFunction},
@@ -72,38 +72,38 @@ pub(crate) fn is_proper_list(val: &Val) -> Result<bool, VmErrorKind> {
     }
 }
 
-fn cons_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn cons_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [car, cdr] = exact_args::<2>(args)?;
     Ok(Val::pair(car.clone(), cdr.clone()))
 }
 
-fn car_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn car_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val] = exact_args::<1>(args)?;
     let pair = expect_pair(pair_val)?;
     Ok(pair.try_borrow()?.car.clone())
 }
 
-fn cdr_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn cdr_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val] = exact_args::<1>(args)?;
     let pair = expect_pair(pair_val)?;
     Ok(pair.try_borrow()?.cdr.clone())
 }
 
-fn set_car_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn set_car_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val, value] = exact_args::<2>(args)?;
     let pair = expect_pair(pair_val)?;
     pair.try_borrow_mut()?.car = value.clone();
     Ok(pair_val.clone())
 }
 
-fn set_cdr_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn set_cdr_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val, value] = exact_args::<2>(args)?;
     let pair = expect_pair(pair_val)?;
     pair.try_borrow_mut()?.cdr = value.clone();
     Ok(pair_val.clone())
 }
 
-fn list_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn list_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::list(args.iter().cloned()))
 }
 

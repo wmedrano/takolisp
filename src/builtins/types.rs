@@ -1,5 +1,5 @@
 use crate::{
-    Vm,
+    Heap,
     builtins::{exact_args, pair::is_proper_list, write_val_unquoted},
     error::VmErrorKind,
     val::{Symbol, Val, function::NativeFunction},
@@ -78,57 +78,57 @@ pub static FLOAT_FN: NativeFunction = NativeFunction::new(
     "(float val)\nConvert a number or numeric string to a float.",
 );
 
-fn is_nil_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_nil_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Nil)))
 }
 
-fn is_bool_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_bool_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Bool(_))))
 }
 
-fn is_int_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_int_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Int(_))))
 }
 
-fn is_float_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_float_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Float(_))))
 }
 
-fn is_number_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_number_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Int(_) | Val::Float(_))))
 }
 
-fn is_string_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_string_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::String(_))))
 }
 
-fn is_symbol_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_symbol_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Symbol(_))))
 }
 
-fn is_pair_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_pair_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Pair(_))))
 }
 
-fn is_list_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_list_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(is_proper_list(val)?))
 }
 
-fn is_vec_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_vec_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Vec(_))))
 }
 
-fn is_fn_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_fn_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(
         val,
@@ -136,7 +136,7 @@ fn is_fn_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     )))
 }
 
-fn type_of_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn type_of_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     let sym = match val {
         Val::Nil => Symbol::NIL,
@@ -153,15 +153,15 @@ fn type_of_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Symbol(sym))
 }
 
-fn str_fn(vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut out = String::new();
     for arg in args {
-        write_val_unquoted(&mut out, vm, arg);
+        write_val_unquoted(&mut out, heap, arg);
     }
     Ok(Val::String(out.into()))
 }
 
-fn int_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn int_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Int(n) => Ok(Val::Int(*n)),
@@ -194,7 +194,7 @@ fn int_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     }
 }
 
-fn float_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn float_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val {
         Val::Float(x) => Ok(Val::Float(*x)),
@@ -345,21 +345,21 @@ mod tests {
             }
         );
         assert!(matches!(
-            int_fn(&vm, &[Val::Float(f64::NAN)]),
+            int_fn(vm.heap_mut(), &[Val::Float(f64::NAN)]),
             Err(VmErrorKind::InvalidValue {
                 expected: "finite float",
                 actual: Val::Float(x),
             }) if x.is_nan()
         ));
         assert_eq!(
-            int_fn(&vm, &[Val::Float(f64::INFINITY)]),
+            int_fn(vm.heap_mut(), &[Val::Float(f64::INFINITY)]),
             Err(VmErrorKind::InvalidValue {
                 expected: "finite float",
                 actual: Val::Float(f64::INFINITY),
             })
         );
         assert_eq!(
-            int_fn(&vm, &[Val::Float(1e30)]),
+            int_fn(vm.heap_mut(), &[Val::Float(1e30)]),
             Err(VmErrorKind::IntegerOverflow)
         );
         assert_vm_err!(

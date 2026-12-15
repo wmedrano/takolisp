@@ -447,21 +447,23 @@ impl Vm {
         let (bytecode_function, upvalues) = match &func_val {
             Val::NativeFunction(native_function) => {
                 let args = &self.stack[stack_start..];
-                let ret = native_function.eval(self, args).inspect_err(|_| {
-                    let kind = FrameKind::Normal;
-                    let return_address = ReturnAddress::Stack(func_idx);
-                    call_frames.push(CallFrame {
-                        kind,
-                        return_address,
-                        module_id: ModuleId::GLOBAL,
-                        instructions: Shared::default(),
-                        instruction_idx: 0,
-                        stack_start,
-                        upvalues: Box::default(),
-                        open_upvalues: OpenUpvalues::default(),
-                        func_val,
-                    });
-                })?;
+                let ret = native_function
+                    .eval(&mut self.heap, args)
+                    .inspect_err(|_| {
+                        let kind = FrameKind::Normal;
+                        let return_address = ReturnAddress::Stack(func_idx);
+                        call_frames.push(CallFrame {
+                            kind,
+                            return_address,
+                            module_id: ModuleId::GLOBAL,
+                            instructions: Shared::default(),
+                            instruction_idx: 0,
+                            stack_start,
+                            upvalues: Box::default(),
+                            open_upvalues: OpenUpvalues::default(),
+                            func_val,
+                        });
+                    })?;
                 self.stack[func_idx] = ret;
                 self.stack.truncate(stack_start);
                 return call_frames.last_mut().ok_or_else(|| {

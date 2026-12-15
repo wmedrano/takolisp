@@ -10,7 +10,7 @@ use function::{BytecodeFunction, NativeFunction};
 pub use shared::{BorrowError, BorrowMutError, Shared, SharedMut, SharedRef, SharedRefMut};
 pub use symbol::{Symbol, SymbolTable};
 
-use crate::{Vm, val::function::ClosureFunction};
+use crate::{Heap, val::function::ClosureFunction};
 
 /// Contains a value from the Vm.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -63,26 +63,26 @@ impl Val {
         matches!(self, Val::Bool(false))
     }
 
-    pub fn formatted<'a>(&'a self, vm: &'a Vm) -> FormattedVal<'a> {
-        FormattedVal { val: self, vm }
+    pub fn formatted<'a>(&'a self, heap: &'a Heap) -> FormattedVal<'a> {
+        FormattedVal { val: self, heap }
     }
 
     pub fn fmt_display(
         &self,
         f: &mut std::fmt::Formatter<'_>,
-        vm: Option<&Vm>,
+        heap: Option<&Heap>,
     ) -> std::fmt::Result {
         const MAX_DEPTH: usize = 10;
-        self.display(f, vm, MAX_DEPTH)
+        self.display(f, heap, MAX_DEPTH)
     }
 
     fn display(
         &self,
         f: &mut std::fmt::Formatter<'_>,
-        vm: Option<&Vm>,
+        heap: Option<&Heap>,
         max_depth: usize,
     ) -> std::fmt::Result {
-        let symbols = vm.map(|vm| &vm.heap().symbols);
+        let symbols = heap.map(|heap| &heap.symbols);
         match self {
             Val::Nil => f.write_str("nil"),
             Val::Undefined => f.write_str("#<undefined>"),
@@ -105,7 +105,7 @@ impl Val {
                         f.write_str("<borrowed>)")?;
                         return Ok(());
                     };
-                    borrowed.car.display(f, vm, max_depth - 1)?;
+                    borrowed.car.display(f, heap, max_depth - 1)?;
                     let next = borrowed.cdr.clone();
                     drop(borrowed);
                     match next {
@@ -120,7 +120,7 @@ impl Val {
                         }
                         other => {
                             f.write_str(" . ")?;
-                            other.display(f, vm, max_depth - 1)?;
+                            other.display(f, heap, max_depth - 1)?;
                             break;
                         }
                     }
@@ -140,7 +140,7 @@ impl Val {
                 f.write_str("(vec")?;
                 for item in items.iter() {
                     f.write_str(" ")?;
-                    item.display(f, vm, max_depth - 1)?;
+                    item.display(f, heap, max_depth - 1)?;
                 }
                 f.write_str(")")
             }
@@ -173,17 +173,17 @@ impl Val {
     fn fmt_debug(
         &self,
         f: &mut std::fmt::Formatter<'_>,
-        vm: &Vm,
+        heap: &Heap,
         max_depth: usize,
     ) -> std::fmt::Result {
         struct DepthDebug<'a> {
             val: &'a Val,
-            vm: &'a Vm,
+            heap: &'a Heap,
             max_depth: usize,
         }
         impl std::fmt::Debug for DepthDebug<'_> {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                self.val.fmt_debug(f, self.vm, self.max_depth)
+                self.val.fmt_debug(f, self.heap, self.max_depth)
             }
         }
 
@@ -194,7 +194,7 @@ impl Val {
             Val::Int(n) => f.debug_tuple("Int").field(n).finish(),
             Val::Float(n) => f.debug_tuple("Float").field(n).finish(),
             Val::String(s) => f.debug_tuple("String").field(s).finish(),
-            Val::Symbol(sym) => match vm.heap().symbols.resolve(sym) {
+            Val::Symbol(sym) => match heap.symbols.resolve(sym) {
                 Some(s) => write!(f, "Symbol({s:?})"),
                 None => std::fmt::Debug::fmt(sym, f),
             },
@@ -208,12 +208,12 @@ impl Val {
                 f.debug_tuple("Pair")
                     .field(&DepthDebug {
                         val: &borrowed.car,
-                        vm,
+                        heap,
                         max_depth: max_depth - 1,
                     })
                     .field(&DepthDebug {
                         val: &borrowed.cdr,
-                        vm,
+                        heap,
                         max_depth: max_depth - 1,
                     })
                     .finish()
@@ -230,7 +230,7 @@ impl Val {
                 for item in items.iter() {
                     list.entry(&DepthDebug {
                         val: item,
-                        vm,
+                        heap,
                         max_depth: max_depth - 1,
                     });
                 }
@@ -255,23 +255,23 @@ fn fmt_symbol(
     }
 }
 
-/// Formats a [`Val`] using context from a [`Vm`].
+/// Formats a [`Val`] using context from a [`Heap`].
 #[derive(Clone, Copy)]
 pub struct FormattedVal<'a> {
     val: &'a Val,
-    vm: &'a Vm,
+    heap: &'a Heap,
 }
 
 impl std::fmt::Display for FormattedVal<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.val.fmt_display(f, Some(self.vm))
+        self.val.fmt_display(f, Some(self.heap))
     }
 }
 
 impl std::fmt::Debug for FormattedVal<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         const MAX_DEPTH: usize = 10;
-        self.val.fmt_debug(f, self.vm, MAX_DEPTH)
+        self.val.fmt_debug(f, self.heap, MAX_DEPTH)
     }
 }
 
@@ -306,18 +306,21 @@ mod tests {
     #[test]
     fn primitives_display_as_lisp_literals() {
         let mut vm = Vm::new();
-        assert_eq!(Val::Nil.formatted(&vm).to_string(), "nil");
-        assert_eq!(Val::Undefined.formatted(&vm).to_string(), "#<undefined>");
-        assert_eq!(Val::Bool(true).formatted(&vm).to_string(), "#true");
-        assert_eq!(Val::Bool(false).formatted(&vm).to_string(), "#false");
-        assert_eq!(Val::Int(-42).formatted(&vm).to_string(), "-42");
-        assert_eq!(Val::Float(3.5).formatted(&vm).to_string(), "3.5");
+        assert_eq!(Val::Nil.formatted(vm.heap()).to_string(), "nil");
         assert_eq!(
-            Val::String("a\nb".into()).formatted(&vm).to_string(),
+            Val::Undefined.formatted(vm.heap()).to_string(),
+            "#<undefined>"
+        );
+        assert_eq!(Val::Bool(true).formatted(vm.heap()).to_string(), "#true");
+        assert_eq!(Val::Bool(false).formatted(vm.heap()).to_string(), "#false");
+        assert_eq!(Val::Int(-42).formatted(vm.heap()).to_string(), "-42");
+        assert_eq!(Val::Float(3.5).formatted(vm.heap()).to_string(), "3.5");
+        assert_eq!(
+            Val::String("a\nb".into()).formatted(vm.heap()).to_string(),
             r#""a\nb""#
         );
         assert_eq!(
-            Val::Symbol(symbol!("foo")).formatted(&vm).to_string(),
+            Val::Symbol(symbol!("foo")).formatted(vm.heap()).to_string(),
             "foo"
         );
         let long_sym = vm
@@ -325,18 +328,21 @@ mod tests {
             .symbols
             .intern("very-long-interned-symbol-name");
         assert_eq!(
-            Val::Symbol(long_sym).formatted(&vm).to_string(),
+            Val::Symbol(long_sym).formatted(vm.heap()).to_string(),
             "very-long-interned-symbol-name"
         );
 
-        assert_eq!(format!("{:?}", Val::Nil.formatted(&vm)), "Nil");
-        assert_eq!(format!("{:?}", Val::Int(-42).formatted(&vm)), "Int(-42)");
+        assert_eq!(format!("{:?}", Val::Nil.formatted(vm.heap())), "Nil");
         assert_eq!(
-            format!("{:?}", Val::Symbol(symbol!("foo")).formatted(&vm)),
+            format!("{:?}", Val::Int(-42).formatted(vm.heap())),
+            "Int(-42)"
+        );
+        assert_eq!(
+            format!("{:?}", Val::Symbol(symbol!("foo")).formatted(vm.heap())),
             r#"Symbol("foo")"#
         );
         assert_eq!(
-            format!("{:?}", Val::Symbol(long_sym).formatted(&vm)),
+            format!("{:?}", Val::Symbol(long_sym).formatted(vm.heap())),
             r#"Symbol("very-long-interned-symbol-name")"#
         );
     }
@@ -344,18 +350,20 @@ mod tests {
     #[test]
     fn functions_display_with_tag_and_optional_name() {
         let mut vm = Vm::new();
-        fn noop(_: &Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &mut Heap, _: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static NATIVE: NativeFunction = NativeFunction::new("", noop, "");
         assert_eq!(
-            Val::NativeFunction(&NATIVE).formatted(&vm).to_string(),
+            Val::NativeFunction(&NATIVE)
+                .formatted(vm.heap())
+                .to_string(),
             "#<native-fn>"
         );
         static NAMED_NATIVE: NativeFunction = NativeFunction::new("add", noop, "");
         assert_eq!(
             Val::NativeFunction(&NAMED_NATIVE)
-                .formatted(&vm)
+                .formatted(vm.heap())
                 .to_string(),
             "#<native-fn add>"
         );
@@ -368,7 +376,7 @@ mod tests {
         .build();
         assert_eq!(
             Val::BytecodeFunction(named_fn.into())
-                .formatted(&vm)
+                .formatted(vm.heap())
                 .to_string(),
             "#<fn add>"
         );
@@ -382,7 +390,7 @@ mod tests {
         .build();
         assert_eq!(
             Val::BytecodeFunction(long_named_fn.into())
-                .formatted(&vm)
+                .formatted(vm.heap())
                 .to_string(),
             "#<fn a-very-long-function-name>"
         );
@@ -394,7 +402,7 @@ mod tests {
         .build();
         assert_eq!(
             Val::BytecodeFunction(anon_fn.into())
-                .formatted(&vm)
+                .formatted(vm.heap())
                 .to_string(),
             "#<fn>"
         );
@@ -402,34 +410,37 @@ mod tests {
         let named_closure = vm
             .eval_str("(define (make x) (define (add y) (+ x y)) add) (make 1)")
             .unwrap();
-        assert_eq!(named_closure.formatted(&vm).to_string(), "#<fn* add>");
+        assert_eq!(named_closure.formatted(vm.heap()).to_string(), "#<fn* add>");
 
         let anon_closure = vm
             .eval_str("((lambda (x) (lambda (y) (+ x y))) 1)")
             .unwrap();
-        assert_eq!(anon_closure.formatted(&vm).to_string(), "#<fn*>");
+        assert_eq!(anon_closure.formatted(vm.heap()).to_string(), "#<fn*>");
     }
 
     #[test]
     fn proper_and_dotted_pairs_display_as_lisp_lists() {
         let vm = Vm::new();
-        assert_eq!(Val::list([]).formatted(&vm).to_string(), "nil");
-        assert_eq!(Val::list([Val::Int(1)]).formatted(&vm).to_string(), "(1)");
+        assert_eq!(Val::list([]).formatted(vm.heap()).to_string(), "nil");
+        assert_eq!(
+            Val::list([Val::Int(1)]).formatted(vm.heap()).to_string(),
+            "(1)"
+        );
         assert_eq!(
             Val::list([Val::Int(1), Val::Int(2), Val::Int(3)])
-                .formatted(&vm)
+                .formatted(vm.heap())
                 .to_string(),
             "(1 2 3)"
         );
         assert_eq!(
             Val::pair(Val::Int(1), Val::Int(2))
-                .formatted(&vm)
+                .formatted(vm.heap())
                 .to_string(),
             "(1 . 2)"
         );
         assert_eq!(
             Val::pair(Val::Int(1), Val::pair(Val::Int(2), Val::Int(3)))
-                .formatted(&vm)
+                .formatted(vm.heap())
                 .to_string(),
             "(1 2 . 3)"
         );
@@ -438,7 +449,7 @@ mod tests {
                 Val::list([Val::Int(1), Val::Int(2)]),
                 Val::pair(Val::Int(3), Val::Int(4)),
             ])
-            .formatted(&vm)
+            .formatted(vm.heap())
             .to_string(),
             "((1 2) (3 . 4))"
         );
@@ -450,7 +461,7 @@ mod tests {
         let shared = Val::list([Val::Int(1)]);
         assert_eq!(
             Val::list([shared.clone(), shared])
-                .formatted(&vm)
+                .formatted(vm.heap())
                 .to_string(),
             "((1) (1))"
         );
@@ -463,19 +474,22 @@ mod tests {
         for _ in 0..100 {
             deep = Val::pair(deep, Val::Nil);
         }
-        assert!(deep.formatted(&vm).to_string().contains("(...)"));
+        assert!(deep.formatted(vm.heap()).to_string().contains("(...)"));
 
         let self_cdr = SharedMut::new(Pair::new(Val::Int(1), Val::Nil));
         self_cdr.borrow_mut().cdr = Val::Pair(self_cdr.clone());
         assert_eq!(
-            Val::Pair(self_cdr).formatted(&vm).to_string(),
+            Val::Pair(self_cdr).formatted(vm.heap()).to_string(),
             "(1 . (...))"
         );
 
         let second = SharedMut::new(Pair::new(Val::Int(2), Val::Nil));
         let first = SharedMut::new(Pair::new(Val::Int(1), Val::Pair(second.clone())));
         second.borrow_mut().cdr = Val::Pair(first.clone());
-        assert_eq!(Val::Pair(first).formatted(&vm).to_string(), "(1 2 . (...))");
+        assert_eq!(
+            Val::Pair(first).formatted(vm.heap()).to_string(),
+            "(1 2 . (...))"
+        );
     }
 
     #[test]
@@ -485,7 +499,7 @@ mod tests {
         let val = Val::Pair(pair.clone());
         let _guard = pair.borrow_mut();
 
-        assert_eq!(val.formatted(&vm).to_string(), "(<borrowed>)");
+        assert_eq!(val.formatted(vm.heap()).to_string(), "(<borrowed>)");
     }
 
     #[test]
@@ -500,8 +514,11 @@ mod tests {
             .into(),
         );
 
-        assert_eq!(empty.formatted(&vm).to_string(), "(vec)");
-        assert_eq!(nested.formatted(&vm).to_string(), "(vec 1 (vec 2 (vec 3)))");
+        assert_eq!(empty.formatted(vm.heap()).to_string(), "(vec)");
+        assert_eq!(
+            nested.formatted(vm.heap()).to_string(),
+            "(vec 1 (vec 2 (vec 3)))"
+        );
     }
 
     #[test]
@@ -512,7 +529,7 @@ mod tests {
             deep = Val::Vec(vec![deep].into());
         }
 
-        assert!(deep.formatted(&vm).to_string().contains("(vec ...)"));
+        assert!(deep.formatted(vm.heap()).to_string().contains("(vec ...)"));
     }
 
     #[test]
@@ -522,7 +539,7 @@ mod tests {
         let val = Val::Vec(items.clone());
         let _guard = items.borrow_mut();
 
-        assert_eq!(val.formatted(&vm).to_string(), "(vec <borrowed>)");
+        assert_eq!(val.formatted(vm.heap()).to_string(), "(vec <borrowed>)");
     }
 
     #[test]

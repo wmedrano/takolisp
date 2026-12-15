@@ -14,7 +14,7 @@ fn main() -> rustyline::Result<()> {
                 }
                 rl.add_history_entry(line.as_str())?;
                 match vm.eval_str(&line) {
-                    Ok(val) => println!("{}", val.formatted(&vm)),
+                    Ok(val) => println!("{}", val.formatted(vm.heap())),
                     Err(err) => eprintln!("error: {}", err.formatted(&vm)),
                 }
             }

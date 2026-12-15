@@ -99,7 +99,7 @@ impl StackFrame {
     }
 
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, vm: Option<&Vm>) -> std::fmt::Result {
-        self.func.fmt_display(f, vm)?;
+        self.func.fmt_display(f, vm.map(Vm::heap))?;
         if let Some(module) = self.module() {
             f.write_str(" (")?;
             module.fmt_with(f, vm.map(|vm| &vm.heap().symbols))?;
@@ -195,7 +195,7 @@ impl VmErrorKind {
             VmErrorKind::StackOverflow => f.write_str("stack overflow"),
             VmErrorKind::NotCallable(val) => {
                 f.write_str("value is not callable: ")?;
-                val.fmt_display(f, vm)
+                val.fmt_display(f, vm.map(Vm::heap))
             }
             VmErrorKind::MissingArgument => f.write_str("missing argument"),
             VmErrorKind::TooManyArguments => f.write_str("too many arguments"),
@@ -209,7 +209,7 @@ impl VmErrorKind {
                 } else {
                     "arguments"
                 };
-                func.fmt_display(f, vm)?;
+                func.fmt_display(f, vm.map(Vm::heap))?;
                 write!(f, ": expected {expected} {noun}, got {actual}")
             }
             VmErrorKind::IntegerOverflow => f.write_str("integer overflow"),
@@ -219,12 +219,12 @@ impl VmErrorKind {
             }
             VmErrorKind::InvalidValue { expected, actual } => {
                 write!(f, "invalid value: expected {expected}, got ")?;
-                actual.fmt_display(f, vm)
+                actual.fmt_display(f, vm.map(Vm::heap))
             }
             VmErrorKind::BorrowConflict => f.write_str("value is already borrowed"),
             VmErrorKind::InvalidType { expected, actual } => {
                 write!(f, "invalid type: expected {expected}, got ")?;
-                actual.fmt_display(f, vm)
+                actual.fmt_display(f, vm.map(Vm::heap))
             }
             VmErrorKind::ModuleNotFound(id) => {
                 f.write_str("module not found: ")?;
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn stack_trace_display_handles_empty_and_moduleless_frames() {
-        fn noop(_: &Vm, _: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &mut crate::Heap, _: &[Val]) -> Result<Val, VmErrorKind> {
             Ok(Val::Nil)
         }
         static NATIVE: crate::val::function::NativeFunction =

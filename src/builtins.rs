@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use crate::{
-    Heap, Module, Vm,
+    Heap, Module,
     error::VmErrorKind,
     val::{Val, function::NativeFunction},
 };
@@ -118,11 +118,11 @@ pub(crate) fn expect_str(value: &Val) -> Result<&str, VmErrorKind> {
     }
 }
 
-pub(crate) fn write_val_unquoted(out: &mut String, vm: &Vm, value: &Val) {
+pub(crate) fn write_val_unquoted(out: &mut String, heap: &Heap, value: &Val) {
     match value {
         Val::String(s) => out.push_str(s),
         _ => {
-            let _ = write!(out, "{}", value.formatted(vm));
+            let _ = write!(out, "{}", value.formatted(heap));
         }
     }
 }

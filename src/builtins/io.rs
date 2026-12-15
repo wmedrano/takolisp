@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use crate::{
-    Vm,
+    Heap,
     builtins::write_val_unquoted,
     error::{IoError, VmErrorKind},
     val::{Val, function::NativeFunction},
@@ -20,7 +20,7 @@ pub static PRINTLN_FN: NativeFunction = NativeFunction::new(
 
 pub(crate) fn write_vals(
     writer: &mut impl Write,
-    vm: &Vm,
+    heap: &Heap,
     args: &[Val],
     trailing_newline: bool,
 ) -> std::io::Result<()> {
@@ -29,7 +29,7 @@ pub(crate) fn write_vals(
         if i > 0 {
             formatted.push(' ');
         }
-        write_val_unquoted(&mut formatted, vm, arg);
+        write_val_unquoted(&mut formatted, heap, arg);
     }
     if trailing_newline {
         formatted.push('\n');
@@ -38,16 +38,16 @@ pub(crate) fn write_vals(
     writer.flush()
 }
 
-fn print_fn(vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn print_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
-    write_vals(&mut stdout, vm, args, false)
+    write_vals(&mut stdout, heap, args, false)
         .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
     Ok(Val::Nil)
 }
 
-fn println_fn(vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn println_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
-    write_vals(&mut stdout, vm, args, true)
+    write_vals(&mut stdout, heap, args, true)
         .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
     Ok(Val::Nil)
 }
@@ -55,14 +55,15 @@ fn println_fn(vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Vm;
 
     #[test]
     fn write_vals_formats_space_separated_unquoted_strings() {
-        let vm = Vm::new();
+        let heap = Heap::default();
         let mut buf = Vec::new();
         write_vals(
             &mut buf,
-            &vm,
+            &heap,
             &[
                 Val::String("count:".into()),
                 Val::Int(3),
@@ -74,11 +75,11 @@ mod tests {
         assert_eq!(String::from_utf8(buf).unwrap(), "count: 3 (vec 1 2)");
 
         let mut buf = Vec::new();
-        write_vals(&mut buf, &vm, &[Val::String("hello".into())], true).unwrap();
+        write_vals(&mut buf, &heap, &[Val::String("hello".into())], true).unwrap();
         assert_eq!(String::from_utf8(buf).unwrap(), "hello\n");
 
         let mut buf = Vec::new();
-        write_vals(&mut buf, &vm, &[], true).unwrap();
+        write_vals(&mut buf, &heap, &[], true).unwrap();
         assert_eq!(String::from_utf8(buf).unwrap(), "\n");
     }
 

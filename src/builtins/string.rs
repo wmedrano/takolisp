@@ -1,5 +1,5 @@
 use crate::{
-    Vm,
+    Heap,
     builtins::{exact_args, expect_int, expect_str},
     error::VmErrorKind,
     val::{Val, function::NativeFunction},
@@ -36,7 +36,7 @@ fn checked_slice_bound(index: i64, len: usize) -> Result<usize, VmErrorKind> {
         })
 }
 
-fn str_slice_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_slice_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let (s_val, start_val, end_val) = match args {
         [] | [_] => return Err(VmErrorKind::MissingArgument),
         [s, start] => (s, start, None),
@@ -67,7 +67,7 @@ fn str_slice_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::String(s[start_byte..end_byte].into()))
 }
 
-fn str_split_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_split_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [s_val, sep_val] = exact_args::<2>(args)?;
     let s = expect_str(s_val)?;
     let sep = expect_str(sep_val)?;
@@ -82,14 +82,14 @@ fn str_split_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::list(parts))
 }
 
-fn str_contains_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_contains_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [haystack_val, needle_val] = exact_args::<2>(args)?;
     let haystack = expect_str(haystack_val)?;
     let needle = expect_str(needle_val)?;
     Ok(Val::Bool(haystack.contains(needle)))
 }
 
-fn str_trim_fn(_vm: &Vm, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_trim_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [s_val] = exact_args::<1>(args)?;
     let s = expect_str(s_val)?;
     Ok(Val::String(s.trim().into()))
