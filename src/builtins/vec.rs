@@ -41,11 +41,11 @@ pub(crate) fn checked_index(index: i64, len: usize) -> Result<usize, VmErrorKind
         })
 }
 
-fn vec_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
-    Ok(Val::Vec(args.to_vec().into()))
+fn vec_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+    Ok(Val::Vec(heap.vecs.insert(args.to_vec())?))
 }
 
-fn vec_push_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_push_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let (vec_val, items) = args.split_first().ok_or_else(|| {
         std::hint::cold_path();
         VmErrorKind::MissingArgument
@@ -53,44 +53,43 @@ fn vec_push_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     if items.is_empty() {
         return Err(VmErrorKind::MissingArgument);
     }
-    let vec = vec_val.try_as_vec()?;
-    vec.try_borrow_mut()?.extend(items.iter().cloned());
+    let vec = vec_val.try_as_vec_mut(&mut heap.vecs)?;
+    vec.extend(items.iter().cloned());
     Ok(vec_val.clone())
 }
 
-fn vec_pop_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_pop_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
-    let vec = vec_val.try_as_vec()?;
-    Ok(vec.try_borrow_mut()?.pop().unwrap_or(Val::Nil))
+    let vec = vec_val.try_as_vec_mut(&mut heap.vecs)?;
+    Ok(vec.pop().unwrap_or(Val::Nil))
 }
 
-fn vec_set_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val, index_val, value] = exact_args::<3>(args)?;
-    let vec = vec_val.try_as_vec()?;
     let index = index_val.try_as_int()?;
-    let mut items = vec.try_borrow_mut()?;
+    let items = vec_val.try_as_vec_mut(&mut heap.vecs)?;
     let idx = checked_index(index, items.len())?;
     items[idx] = value.clone();
-    drop(items);
     Ok(vec_val.clone())
 }
 
-fn vec_clear_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_clear_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
-    let vec = vec_val.try_as_vec()?;
-    vec.try_borrow_mut()?.clear();
+    let vec = vec_val.try_as_vec_mut(&mut heap.vecs)?;
+    vec.clear();
     Ok(vec_val.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Vm, error::assert_vm_err, val::SharedMut};
+    use crate::{Vm, error::assert_vm_err};
 
     #[test]
     fn empty_and_populated_vecs_preserve_elements() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(vec)"), Ok(Val::Vec(vec![].into())));
+        let empty = vm.eval_str("(vec)").unwrap();
+        assert_eq!(empty.formatted(vm.heap()).to_string(), "(vec)");
         let val = vm.eval_str(r#"(vec 1 "two" #true)"#).unwrap();
         assert_eq!(
             val.formatted(vm.heap()).to_string(),
@@ -101,23 +100,22 @@ mod tests {
     #[test]
     fn shared_vec_mutations_are_visible_through_aliases() {
         let mut vm = Vm::new();
-        assert_eq!(
-            vm.eval_str(
+        let val = vm
+            .eval_str(
                 "
                 (define a (vec 1 2))
                 (define b a)
                 (vec-push! a 3 4)
                 (vec-set! b 0 10)
                 b
-                "
-            ),
-            Ok(Val::Vec(
-                vec![Val::Int(10), Val::Int(2), Val::Int(3), Val::Int(4)].into()
-            ))
-        );
+                ",
+            )
+            .unwrap();
+        assert_eq!(val.formatted(vm.heap()).to_string(), "(vec 10 2 3 4)");
         assert_eq!(vm.eval_str("(vec-pop! a)"), Ok(Val::Int(4)));
         assert_eq!(vm.eval_str("(len b)"), Ok(Val::Int(3)));
-        assert_eq!(vm.eval_str("(vec-clear! a)"), Ok(Val::Vec(vec![].into())));
+        let cleared = vm.eval_str("(vec-clear! a)").unwrap();
+        assert_eq!(cleared.formatted(vm.heap()).to_string(), "(vec)");
         assert_eq!(vm.eval_str("(empty? b)"), Ok(Val::Bool(true)));
     }
 
@@ -141,37 +139,6 @@ mod tests {
         assert_vm_err!(
             vm.eval_str("(vec-set! (vec 1) -1 99)"),
             VmErrorKind::IndexOutOfBounds { index: -1, len: 1 }
-        );
-    }
-
-    #[test]
-    fn mutably_borrowed_vec_returns_borrow_conflict() {
-        let mut vm = Vm::new();
-        let vec = SharedMut::new(vec![Val::Int(1)]);
-        let val = Val::Vec(vec.clone());
-        let _guard = vec.borrow_mut();
-
-        assert_vm_err!(
-            vm.eval(
-                Val::NativeFunction(&VEC_PUSH_FN),
-                [val.clone(), Val::Int(2)]
-            ),
-            VmErrorKind::BorrowConflict
-        );
-        assert_vm_err!(
-            vm.eval(
-                Val::NativeFunction(&VEC_SET_FN),
-                [val.clone(), Val::Int(0), Val::Int(9)]
-            ),
-            VmErrorKind::BorrowConflict
-        );
-        assert_vm_err!(
-            vm.eval(Val::NativeFunction(&VEC_POP_FN), [val.clone()]),
-            VmErrorKind::BorrowConflict
-        );
-        assert_vm_err!(
-            vm.eval(Val::NativeFunction(&VEC_CLEAR_FN), [val]),
-            VmErrorKind::BorrowConflict
         );
     }
 }

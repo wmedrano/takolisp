@@ -63,18 +63,9 @@ mod tests {
         let mut heap = Heap::default();
         let count = Val::String(heap.strings.insert(SmolStr::new("count:")).unwrap());
         let hello = Val::String(heap.strings.insert(SmolStr::new("hello")).unwrap());
+        let vec_val = Val::Vec(heap.vecs.insert(vec![Val::Int(1), Val::Int(2)]).unwrap());
         let mut buf = Vec::new();
-        write_vals(
-            &mut buf,
-            &heap,
-            &[
-                count,
-                Val::Int(3),
-                Val::Vec(vec![Val::Int(1), Val::Int(2)].into()),
-            ],
-            false,
-        )
-        .unwrap();
+        write_vals(&mut buf, &heap, &[count, Val::Int(3), vec_val], false).unwrap();
         assert_eq!(String::from_utf8(buf).unwrap(), "count: 3 (vec 1 2)");
 
         let mut buf = Vec::new();

@@ -135,9 +135,9 @@ mod tests {
         );
         assert_vm_err!(
             vm.eval_str("(cdr (vec 1 2))"),
-            VmErrorKind::InvalidType {
+            matches VmErrorKind::InvalidType {
                 expected: "pair",
-                actual: Val::Vec(vec![Val::Int(1), Val::Int(2)].into()),
+                actual: Val::Vec(_),
             }
         );
     }

@@ -4,7 +4,7 @@ use crate::{
     Handle, Heap,
     builtins::exact_args,
     error::VmErrorKind,
-    val::{Pair, Shared, SharedMut, Val, function::NativeFunction},
+    val::{Pair, Shared, Val, function::NativeFunction},
 };
 
 pub static PLUS_FN: NativeFunction = NativeFunction::new(
@@ -339,7 +339,7 @@ fn vals_equal_atom(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKin
 #[derive(Eq, Hash, PartialEq)]
 enum VisitedKey {
     Pair(Handle<Pair>, Handle<Pair>),
-    Vec(usize, usize),
+    Vec(Handle<Vec<Val>>, Handle<Vec<Val>>),
 }
 
 fn vals_equal_rec(
@@ -350,17 +350,14 @@ fn vals_equal_rec(
 ) -> Result<bool, VmErrorKind> {
     match (lhs, rhs) {
         (Val::Vec(a), Val::Vec(b)) => {
-            if SharedMut::ptr_eq(a, b) {
+            let a_items = heap.vecs.get(*a)?;
+            if a == b {
                 return Ok(true);
             }
-            if !visited.insert(VisitedKey::Vec(
-                SharedMut::ptr_addr(a),
-                SharedMut::ptr_addr(b),
-            )) {
+            let b_items = heap.vecs.get(*b)?;
+            if !visited.insert(VisitedKey::Vec(*a, *b)) {
                 return Ok(true);
             }
-            let a_items = a.try_borrow()?.clone();
-            let b_items = b.try_borrow()?.clone();
             if a_items.len() != b_items.len() {
                 return Ok(false);
             }
@@ -441,7 +438,7 @@ fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         (Val::Symbol(a), Val::Symbol(b)) => a == b,
         (Val::String(a), Val::String(b)) => a == b,
         (Val::Pair(a), Val::Pair(b)) => a == b,
-        (Val::Vec(a), Val::Vec(b)) => SharedMut::ptr_eq(a, b),
+        (Val::Vec(a), Val::Vec(b)) => a == b,
         (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
         (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => Shared::ptr_eq(a, b),
         (Val::ClosureFunction(a), Val::ClosureFunction(b)) => Shared::ptr_eq(a, b),
@@ -655,7 +652,12 @@ mod tests {
         let list_a = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Int(2)]).unwrap();
         let list_b = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Float(2.0)]).unwrap();
         let list_c = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Int(3)]).unwrap();
-        let vec_a = Val::Vec(vec![Val::Int(1), Val::Int(2)].into());
+        let vec_a = Val::Vec(
+            vm.heap_mut()
+                .vecs
+                .insert(vec![Val::Int(1), Val::Int(2)])
+                .unwrap(),
+        );
 
         assert_eq!(
             vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a.clone(), list_b]),

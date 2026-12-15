@@ -26,7 +26,7 @@ pub enum Val {
     String(Handle<SmolStr>),
     Symbol(Symbol),
     Pair(Handle<Pair>),
-    Vec(SharedMut<Vec<Val>>),
+    Vec(Handle<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
     BytecodeFunction(Shared<BytecodeFunction>),
     ClosureFunction(Shared<ClosureFunction>),
@@ -128,9 +128,29 @@ impl Val {
     }
 
     #[inline]
-    pub(crate) fn try_as_vec(&self) -> Result<&SharedMut<Vec<Val>>, VmErrorKind> {
+    pub(crate) fn try_as_vec<'a>(
+        &self,
+        vecs: &'a Slab<Vec<Val>>,
+    ) -> Result<&'a Vec<Val>, VmErrorKind> {
         match self {
-            Val::Vec(vec) => Ok(vec),
+            Val::Vec(handle) => Ok(vecs.get(*handle)?),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "vec",
+                    actual: self.clone(),
+                })
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn try_as_vec_mut<'a>(
+        &self,
+        vecs: &'a mut Slab<Vec<Val>>,
+    ) -> Result<&'a mut Vec<Val>, VmErrorKind> {
+        match self {
+            Val::Vec(handle) => Ok(vecs.get_mut(*handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -217,9 +237,9 @@ impl Val {
                 }
                 f.write_str(")")
             }
-            Val::Vec(items) => {
-                let Ok(items) = items.try_borrow() else {
-                    return f.write_str("(vec <borrowed>)");
+            Val::Vec(handle) => {
+                let Some(items) = heap.and_then(|heap| heap.vecs.get(*handle).ok()) else {
+                    return write!(f, "#<vec#{}>", handle.index());
                 };
                 if items.is_empty() {
                     return f.write_str("(vec)");
@@ -312,24 +332,26 @@ impl Val {
                     Err(_) => f.debug_tuple("Pair").field(handle).finish(),
                 }
             }
-            Val::Vec(items) => {
+            Val::Vec(handle) => {
                 if max_depth == 0 {
                     return f.write_str("Vec(...)");
                 }
-                let Ok(items) = items.try_borrow() else {
-                    return f.write_str("Vec(<borrowed>)");
-                };
-                f.write_str("Vec(")?;
-                let mut list = f.debug_list();
-                for item in items.iter() {
-                    list.entry(&DepthDebug {
-                        val: item,
-                        heap,
-                        max_depth: max_depth - 1,
-                    });
+                match heap.vecs.get(*handle) {
+                    Ok(items) => {
+                        f.write_str("Vec(")?;
+                        let mut list = f.debug_list();
+                        for item in items.iter() {
+                            list.entry(&DepthDebug {
+                                val: item,
+                                heap,
+                                max_depth: max_depth - 1,
+                            });
+                        }
+                        list.finish()?;
+                        f.write_str(")")
+                    }
+                    Err(_) => f.debug_tuple("Vec").field(handle).finish(),
                 }
-                list.finish()?;
-                f.write_str(")")
             }
             Val::NativeFunction(func) => f.debug_tuple("NativeFunction").field(func).finish(),
             Val::BytecodeFunction(func) => f.debug_tuple("BytecodeFunction").field(func).finish(),
@@ -390,6 +412,7 @@ mod tests {
         let mut heap = Heap::default();
         let empty_str = heap.strings.insert(SmolStr::default()).unwrap();
         let pair = Val::pair(&mut heap.pairs, Val::Bool(false), Val::Nil).unwrap();
+        let empty_vec = Val::Vec(heap.vecs.insert(vec![]).unwrap());
         assert!(!Val::Bool(true).is_falsey());
         assert!(!Val::Nil.is_falsey());
         assert!(!Val::Int(0).is_falsey());
@@ -397,7 +420,7 @@ mod tests {
         assert!(!Val::String(empty_str).is_falsey());
         assert!(!Val::Symbol(symbol!("false")).is_falsey());
         assert!(!pair.is_falsey());
-        assert!(!Val::Vec(vec![].into()).is_falsey());
+        assert!(!empty_vec.is_falsey());
     }
 
     #[test]
@@ -605,15 +628,11 @@ mod tests {
 
     #[test]
     fn vecs_display_with_vec_constructor() {
-        let vm = Vm::new();
-        let empty = Val::Vec(vec![].into());
-        let nested = Val::Vec(
-            vec![
-                Val::Int(1),
-                Val::Vec(vec![Val::Int(2), Val::Vec(vec![Val::Int(3)].into())].into()),
-            ]
-            .into(),
-        );
+        let mut vm = Vm::new();
+        let empty = Val::Vec(vm.heap_mut().vecs.insert(vec![]).unwrap());
+        let inner = Val::Vec(vm.heap_mut().vecs.insert(vec![Val::Int(3)]).unwrap());
+        let mid = Val::Vec(vm.heap_mut().vecs.insert(vec![Val::Int(2), inner]).unwrap());
+        let nested = Val::Vec(vm.heap_mut().vecs.insert(vec![Val::Int(1), mid]).unwrap());
 
         assert_eq!(empty.formatted(vm.heap()).to_string(), "(vec)");
         assert_eq!(
@@ -624,23 +643,26 @@ mod tests {
 
     #[test]
     fn nested_vecs_beyond_max_depth_truncate_with_ellipsis() {
-        let vm = Vm::new();
+        let mut vm = Vm::new();
         let mut deep = Val::Int(1);
         for _ in 0..100 {
-            deep = Val::Vec(vec![deep].into());
+            deep = Val::Vec(vm.heap_mut().vecs.insert(vec![deep]).unwrap());
         }
 
         assert!(deep.formatted(vm.heap()).to_string().contains("(vec ...)"));
     }
 
     #[test]
-    fn mutably_borrowed_vec_displays_without_panicking() {
+    fn invalid_vec_handle_displays_without_panicking() {
+        let mut other = Heap::default();
+        let foreign = Val::Vec(other.vecs.insert(vec![Val::Int(1)]).unwrap());
         let vm = Vm::new();
-        let items = SharedMut::new(vec![Val::Int(1)]);
-        let val = Val::Vec(items.clone());
-        let _guard = items.borrow_mut();
 
-        assert_eq!(val.formatted(vm.heap()).to_string(), "(vec <borrowed>)");
+        assert_eq!(foreign.formatted(vm.heap()).to_string(), "#<vec#0>");
+        assert_eq!(
+            format!("{:?}", foreign.formatted(vm.heap())),
+            "Vec(Handle(#0:0))"
+        );
     }
 
     #[test]
@@ -653,14 +675,17 @@ mod tests {
         };
         assert_eq!(a, b);
 
-        let v1 = Val::Vec(vec![Val::Int(1)].into());
+        let v1 = Val::Vec(heap.vecs.insert(vec![Val::Int(1)]).unwrap());
         let v2 = v1.clone();
         let (Val::Vec(va), Val::Vec(vb)) = (&v1, &v2) else {
             unreachable!();
         };
-        assert!(SharedMut::ptr_eq(va, vb));
-        va.borrow_mut().push(Val::Int(2));
-        assert_eq!(&*vb.borrow(), &[Val::Int(1), Val::Int(2)]);
+        assert_eq!(va, vb);
+        heap.vecs.get_mut(*va).unwrap().push(Val::Int(2));
+        assert_eq!(
+            heap.vecs.get(*vb).unwrap().as_slice(),
+            &[Val::Int(1), Val::Int(2)]
+        );
 
         let p1 = Val::pair(&mut heap.pairs, Val::Int(1), Val::Int(2)).unwrap();
         let p2 = p1.clone();
