@@ -1,5 +1,5 @@
 use crate::{
-    CallFrame, Heap, ModuleId,
+    CallFrame, Handle, Heap, ModuleId, Slab,
     error::VmErrorKind,
     upvalue::{Upvalue, UpvalueSource},
     val::{Shared, SharedMut, Symbol, Val},
@@ -98,17 +98,19 @@ impl BytecodeFunction {
 
 #[derive(Clone, Debug)]
 pub struct ClosureFunction {
-    pub(crate) bytecode: Shared<BytecodeFunction>,
+    pub(crate) bytecode: Handle<BytecodeFunction>,
     pub(crate) upvalues: Box<[SharedMut<Upvalue>]>,
 }
 
 impl ClosureFunction {
     pub(crate) fn new(
-        bytecode: Shared<BytecodeFunction>,
+        bytecode: Handle<BytecodeFunction>,
+        bytecode_functions: &Slab<BytecodeFunction>,
         call_frame: &mut CallFrame,
         stack_len: usize,
     ) -> Result<ClosureFunction, VmErrorKind> {
-        let upvalues = bytecode
+        let upvalues = bytecode_functions
+            .get(bytecode)?
             .captures()
             .iter()
             .map(|source| match source {
@@ -189,7 +191,7 @@ pub enum Instruction {
     JumpIfNot(usize),
     JumpIfFalseOrPop(usize),
     JumpIfTrueOrPop(usize),
-    MakeClosure(Shared<BytecodeFunction>),
+    MakeClosure(Handle<BytecodeFunction>),
     MarkLoaded(ModuleId),
     EnsureLoaded(ModuleId),
     Return,

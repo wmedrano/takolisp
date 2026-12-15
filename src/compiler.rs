@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
 use crate::{
-    Module, ModuleId,
+    Heap, Module, ModuleId, SlabOverflow,
     ast::{Ast, AstKind},
     upvalue::UpvalueSource,
     val::{
-        Shared, Symbol, Val,
+        Symbol, Val,
         function::{BytecodeFunction, BytecodeFunctionBuilder, Instruction},
     },
 };
@@ -31,7 +31,14 @@ pub enum CompilerError {
         existing: ModuleId,
         new: ModuleId,
     },
+    HeapOverflow,
     NotImplemented(&'static str),
+}
+
+impl From<SlabOverflow> for CompilerError {
+    fn from(_: SlabOverflow) -> Self {
+        CompilerError::HeapOverflow
+    }
 }
 
 struct FunctionScope {
@@ -106,6 +113,7 @@ impl FunctionScope {
 pub struct Compiler<'a> {
     module: ModuleId,
     modules: &'a mut HashMap<ModuleId, Module>,
+    heap: &'a mut Heap,
     scopes: Vec<FunctionScope>,
 }
 
@@ -113,6 +121,7 @@ impl<'a> Compiler<'a> {
     pub fn new(
         module: ModuleId,
         modules: &'a mut HashMap<ModuleId, Module>,
+        heap: &'a mut Heap,
         parameters: Vec<Symbol>,
     ) -> Compiler<'a> {
         modules
@@ -121,6 +130,7 @@ impl<'a> Compiler<'a> {
         Compiler {
             module,
             modules,
+            heap,
             scopes: vec![FunctionScope::new(parameters)],
         }
     }
@@ -128,8 +138,9 @@ impl<'a> Compiler<'a> {
     pub fn for_module(
         module: ModuleId,
         modules: &'a mut HashMap<ModuleId, Module>,
+        heap: &'a mut Heap,
     ) -> Compiler<'a> {
-        Self::new(module, modules, Vec::new())
+        Self::new(module, modules, heap, Vec::new())
     }
 
     fn current_scope(&self) -> &FunctionScope {
@@ -533,11 +544,13 @@ impl<'a> Compiler<'a> {
         let scope = self.scopes.pop().expect("pushed lambda scope must exist");
         compile_result?;
 
-        let bytecode_function = Shared::new(scope.into_bytecode(self.module.clone(), name));
-        if bytecode_function.captures().is_empty() {
-            self.compile_const(Val::BytecodeFunction(bytecode_function));
+        let bytecode_function = scope.into_bytecode(self.module.clone(), name);
+        let has_captures = !bytecode_function.captures().is_empty();
+        let handle = self.heap.bytecode_functions.insert(bytecode_function)?;
+        if has_captures {
+            self.push(Instruction::MakeClosure(handle));
         } else {
-            self.push(Instruction::MakeClosure(bytecode_function));
+            self.compile_const(Val::BytecodeFunction(handle));
         }
         Ok(())
     }
@@ -550,10 +563,12 @@ mod tests {
 
     #[test]
     fn lookup_parameter_emits_lookup_local() {
-        let ast = Ast::parse_in(ModuleId::USER, "b", &mut Heap::default()).unwrap();
+        let mut heap = Heap::default();
+        let ast = Ast::parse_in(ModuleId::USER, "b", &mut heap).unwrap();
         let instructions = Compiler::new(
             ModuleId::USER,
             &mut HashMap::new(),
+            &mut heap,
             vec![symbol!("a"), symbol!("b")],
         )
         .compile_to_instructions(&ast)
@@ -566,10 +581,12 @@ mod tests {
 
     #[test]
     fn lookup_non_parameter_emits_lookup_global() {
-        let ast = Ast::parse_in(ModuleId::USER, "+", &mut Heap::default()).unwrap();
+        let mut heap = Heap::default();
+        let ast = Ast::parse_in(ModuleId::USER, "+", &mut heap).unwrap();
         let instructions = Compiler::new(
             ModuleId::USER,
             &mut HashMap::new(),
+            &mut heap,
             vec![symbol!("a"), symbol!("b")],
         )
         .compile_to_instructions(&ast)
@@ -592,10 +609,12 @@ mod tests {
 
     #[test]
     fn duplicate_parameter_lookup_binds_to_innermost_local() {
-        let expr = Ast::parse_in(ModuleId::USER, "a", &mut Heap::default()).unwrap();
+        let mut heap = Heap::default();
+        let expr = Ast::parse_in(ModuleId::USER, "a", &mut heap).unwrap();
         let instructions = Compiler::new(
             ModuleId::USER,
             &mut HashMap::new(),
+            &mut heap,
             vec![symbol!("a"), symbol!("b"), symbol!("a")],
         )
         .compile_to_instructions(&expr)
@@ -608,8 +627,9 @@ mod tests {
 
     #[test]
     fn constant_at_tail_emits_push_and_return() {
-        let expr = Ast::parse_in(ModuleId::USER, "42", &mut Heap::default()).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let mut heap = Heap::default();
+        let expr = Ast::parse_in(ModuleId::USER, "42", &mut heap).unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -620,8 +640,9 @@ mod tests {
 
     #[test]
     fn empty_begin_emits_nil_constant() {
-        let expr = Ast::parse_in(ModuleId::USER, "(begin)", &mut Heap::default()).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let mut heap = Heap::default();
+        let expr = Ast::parse_in(ModuleId::USER, "(begin)", &mut heap).unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -643,9 +664,10 @@ mod tests {
                 ast(AstKind::Const(Val::Int(3))),
             ]))],
         });
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr)
-            .unwrap();
+        let instructions =
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut Heap::default())
+                .compile_to_instructions(&expr)
+                .unwrap();
         assert_eq!(
             instructions,
             vec![
@@ -662,25 +684,26 @@ mod tests {
 
     #[test]
     fn and_compiles_short_circuit_jumps() {
-        let empty = Ast::parse_in(ModuleId::USER, "(and)", &mut Heap::default()).unwrap();
+        let mut heap = Heap::default();
+        let empty = Ast::parse_in(ModuleId::USER, "(and)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile_to_instructions(&empty)
                 .unwrap(),
             vec![Instruction::PushConst(Val::Bool(true)), Instruction::Return]
         );
 
-        let single = Ast::parse_in(ModuleId::USER, "(and 1)", &mut Heap::default()).unwrap();
+        let single = Ast::parse_in(ModuleId::USER, "(and 1)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile_to_instructions(&single)
                 .unwrap(),
             vec![Instruction::PushConst(Val::Int(1)), Instruction::Return]
         );
 
-        let tail = Ast::parse_in(ModuleId::USER, "(and 1 2 3)", &mut Heap::default()).unwrap();
+        let tail = Ast::parse_in(ModuleId::USER, "(and 1 2 3)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile_to_instructions(&tail)
                 .unwrap(),
             vec![
@@ -693,10 +716,9 @@ mod tests {
             ]
         );
 
-        let non_tail =
-            Ast::parse_in(ModuleId::USER, "(+ (and 1 2))", &mut Heap::default()).unwrap();
+        let non_tail = Ast::parse_in(ModuleId::USER, "(+ (and 1 2))", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile_to_instructions(&non_tail)
                 .unwrap(),
             vec![
@@ -712,9 +734,10 @@ mod tests {
 
     #[test]
     fn or_compiles_short_circuit_jumps() {
-        let empty = Ast::parse_in(ModuleId::USER, "(or)", &mut Heap::default()).unwrap();
+        let mut heap = Heap::default();
+        let empty = Ast::parse_in(ModuleId::USER, "(or)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile_to_instructions(&empty)
                 .unwrap(),
             vec![
@@ -723,17 +746,17 @@ mod tests {
             ]
         );
 
-        let single = Ast::parse_in(ModuleId::USER, "(or 1)", &mut Heap::default()).unwrap();
+        let single = Ast::parse_in(ModuleId::USER, "(or 1)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile_to_instructions(&single)
                 .unwrap(),
             vec![Instruction::PushConst(Val::Int(1)), Instruction::Return]
         );
 
-        let tail = Ast::parse_in(ModuleId::USER, "(or #false 2 3)", &mut Heap::default()).unwrap();
+        let tail = Ast::parse_in(ModuleId::USER, "(or #false 2 3)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile_to_instructions(&tail)
                 .unwrap(),
             vec![
@@ -746,10 +769,9 @@ mod tests {
             ]
         );
 
-        let non_tail =
-            Ast::parse_in(ModuleId::USER, "(+ (or #false 2))", &mut Heap::default()).unwrap();
+        let non_tail = Ast::parse_in(ModuleId::USER, "(+ (or #false 2))", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile_to_instructions(&non_tail)
                 .unwrap(),
             vec![
@@ -765,8 +787,9 @@ mod tests {
 
     #[test]
     fn if_without_else_defaults_else_branch_to_nil() {
-        let expr = Ast::parse_in(ModuleId::USER, "(if #true 1)", &mut Heap::default()).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let mut heap = Heap::default();
+        let expr = Ast::parse_in(ModuleId::USER, "(if #true 1)", &mut heap).unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -784,8 +807,9 @@ mod tests {
 
     #[test]
     fn tail_if_emits_return_in_both_branches_without_trailing_jump() {
-        let expr = Ast::parse_in(ModuleId::USER, "(if #true 1 2)", &mut Heap::default()).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let mut heap = Heap::default();
+        let expr = Ast::parse_in(ModuleId::USER, "(if #true 1 2)", &mut heap).unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -803,9 +827,9 @@ mod tests {
 
     #[test]
     fn non_tail_if_jumps_over_else_branch_after_then() {
-        let expr =
-            Ast::parse_in(ModuleId::USER, "(+ (if #true 1 2))", &mut Heap::default()).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let mut heap = Heap::default();
+        let expr = Ast::parse_in(ModuleId::USER, "(+ (if #true 1 2))", &mut heap).unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -825,8 +849,9 @@ mod tests {
 
     #[test]
     fn call_emits_func_then_args_then_eval() {
-        let expr = Ast::parse_in(ModuleId::USER, "(+ 1 2)", &mut Heap::default()).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let mut heap = Heap::default();
+        let expr = Ast::parse_in(ModuleId::USER, "(+ 1 2)", &mut heap).unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -843,99 +868,103 @@ mod tests {
 
     #[test]
     fn lambda_compiles_body_with_its_own_parameters() {
-        let expr = Ast::parse_in(
-            ModuleId::USER,
-            "(lambda (x y) (+ x y))",
-            &mut Heap::default(),
-        )
-        .unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let mut heap = Heap::default();
+        let expr = Ast::parse_in(ModuleId::USER, "(lambda (x y) (+ x y))", &mut heap).unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
+        let [
+            Instruction::PushConst(Val::BytecodeFunction(handle)),
+            Instruction::Return,
+        ] = instructions.as_slice()
+        else {
+            panic!("expected PushConst(BytecodeFunction), got {instructions:?}");
+        };
         assert_eq!(
-            instructions,
-            vec![
-                Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunctionBuilder {
-                        parameters: vec![symbol!("x"), symbol!("y")],
-                        instructions: vec![
-                            Instruction::Lookup(ModuleId::GLOBAL, symbol!("+")),
-                            Instruction::LookupLocal(0),
-                            Instruction::LookupLocal(1),
-                            Instruction::Eval(2),
-                            Instruction::Return,
-                        ],
-                        ..Default::default()
-                    }
-                    .build()
-                    .into(),
-                )),
-                Instruction::Return,
-            ]
+            heap.bytecode_functions.get(*handle).unwrap(),
+            &BytecodeFunctionBuilder {
+                parameters: vec![symbol!("x"), symbol!("y")],
+                instructions: vec![
+                    Instruction::Lookup(ModuleId::GLOBAL, symbol!("+")),
+                    Instruction::LookupLocal(0),
+                    Instruction::LookupLocal(1),
+                    Instruction::Eval(2),
+                    Instruction::Return,
+                ],
+                ..Default::default()
+            }
+            .build()
         );
     }
 
     #[test]
     fn lambda_inherits_module_from_enclosing_compiler() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(lambda (x) (lambda (y) (+ z y)))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
         let module = ModuleId::file("examples/math.tl");
-        let instructions = Compiler::for_module(module.clone(), &mut HashMap::new())
+        let instructions = Compiler::for_module(module.clone(), &mut HashMap::new(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
+        let [
+            Instruction::PushConst(Val::BytecodeFunction(outer_handle)),
+            Instruction::Return,
+        ] = instructions.as_slice()
+        else {
+            panic!("expected outer bytecode function, got {instructions:?}");
+        };
+        let outer = heap.bytecode_functions.get(*outer_handle).unwrap();
+        assert_eq!(outer.module(), &module);
+        let [
+            Instruction::PushConst(Val::BytecodeFunction(inner_handle)),
+            Instruction::Return,
+        ] = outer.instructions().as_ref()
+        else {
+            panic!(
+                "expected inner bytecode function, got {:?}",
+                outer.instructions()
+            );
+        };
         assert_eq!(
-            instructions,
-            vec![
-                Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunctionBuilder {
-                        module: module.clone(),
-                        parameters: vec![symbol!("x")],
-                        instructions: vec![
-                            Instruction::PushConst(Val::BytecodeFunction(
-                                BytecodeFunctionBuilder {
-                                    module: module.clone(),
-                                    parameters: vec![symbol!("y")],
-                                    instructions: vec![
-                                        Instruction::Lookup(ModuleId::GLOBAL, symbol!("+")),
-                                        Instruction::Lookup(ModuleId::GLOBAL, symbol!("z")),
-                                        Instruction::LookupLocal(0),
-                                        Instruction::Eval(2),
-                                        Instruction::Return,
-                                    ],
-                                    ..Default::default()
-                                }
-                                .build()
-                                .into(),
-                            )),
-                            Instruction::Return,
-                        ],
-                        ..Default::default()
-                    }
-                    .build()
-                    .into(),
-                )),
-                Instruction::Return,
-            ]
+            heap.bytecode_functions.get(*inner_handle).unwrap(),
+            &BytecodeFunctionBuilder {
+                module,
+                parameters: vec![symbol!("y")],
+                instructions: vec![
+                    Instruction::Lookup(ModuleId::GLOBAL, symbol!("+")),
+                    Instruction::Lookup(ModuleId::GLOBAL, symbol!("z")),
+                    Instruction::LookupLocal(0),
+                    Instruction::Eval(2),
+                    Instruction::Return,
+                ],
+                ..Default::default()
+            }
+            .build()
         );
     }
 
-    fn collect_closures(bytecode: &BytecodeFunction) -> Vec<(Option<Symbol>, Vec<UpvalueSource>)> {
+    fn collect_closures(
+        bytecode: &BytecodeFunction,
+        heap: &Heap,
+    ) -> Vec<(Option<Symbol>, Vec<UpvalueSource>)> {
         let mut closures = Vec::new();
         for instr in bytecode.instructions().iter() {
             match instr {
-                Instruction::PushConst(Val::BytecodeFunction(f)) => {
+                Instruction::PushConst(Val::BytecodeFunction(handle)) => {
+                    let f = heap.bytecode_functions.get(*handle).unwrap();
                     assert!(
                         f.captures().is_empty(),
                         "non-closure BytecodeFunction should not have captures"
                     );
-                    closures.extend(collect_closures(f));
+                    closures.extend(collect_closures(f, heap));
                 }
-                Instruction::MakeClosure(f) => {
-                    closures.extend(collect_closures(f));
+                Instruction::MakeClosure(handle) => {
+                    let f = heap.bytecode_functions.get(*handle).unwrap();
+                    closures.extend(collect_closures(f, heap));
                     closures.push((f.name().cloned(), f.captures().to_vec()));
                 }
                 _ => {}
@@ -946,17 +975,18 @@ mod tests {
 
     #[test]
     fn capturing_lambda_emits_make_closure_and_lookup_upvalue() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(lambda (x y) (lambda (z) (+ y x y z)))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         let [
-            Instruction::PushConst(Val::BytecodeFunction(outer)),
+            Instruction::PushConst(Val::BytecodeFunction(outer_handle)),
             Instruction::Return,
         ] = bytecode.instructions().as_ref()
         else {
@@ -965,13 +995,16 @@ mod tests {
                 bytecode.instructions()
             );
         };
-        let [Instruction::MakeClosure(inner), Instruction::Return] = outer.instructions().as_ref()
+        let outer = heap.bytecode_functions.get(*outer_handle).unwrap();
+        let [Instruction::MakeClosure(inner_handle), Instruction::Return] =
+            outer.instructions().as_ref()
         else {
             panic!(
                 "expected MakeClosure in outer body: {:?}",
                 outer.instructions()
             );
         };
+        let inner = heap.bytecode_functions.get(*inner_handle).unwrap();
         assert_eq!(
             inner.captures(),
             &[UpvalueSource::Local(1), UpvalueSource::Local(0)]
@@ -992,51 +1025,54 @@ mod tests {
 
     #[test]
     fn lambda_capturing_outer_parameter_identifies_local_capture() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(lambda (x) (lambda (y) (+ x y)))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }
 
     #[test]
     fn lambda_capturing_multiple_parameters_records_indices_and_deduplicates() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(lambda (x y z) (lambda () (+ z x z)))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![(None, vec![UpvalueSource::Local(2), UpvalueSource::Local(0)])]
         );
     }
 
     #[test]
     fn nested_closures_propagate_captures_through_intermediate_lambdas() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(lambda (a) (lambda (b) (lambda (c) (+ a b c))))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![
                 (
                     None,
@@ -1053,12 +1089,13 @@ mod tests {
             "(lambda (a) (lambda (b) (+ a ((lambda (c) (+ a b c)) 1))))",
             "(lambda (a) (lambda (b) (+ ((lambda (c) (+ a b c)) 1) a)))",
         ] {
-            let expr = Ast::parse_in(ModuleId::USER, source, &mut Heap::default()).unwrap();
-            let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            let mut heap = Heap::default();
+            let expr = Ast::parse_in(ModuleId::USER, source, &mut heap).unwrap();
+            let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile(&expr)
                 .unwrap();
             assert_eq!(
-                collect_closures(&bytecode),
+                collect_closures(&bytecode, &heap),
                 vec![
                     (
                         None,
@@ -1073,17 +1110,18 @@ mod tests {
 
     #[test]
     fn deeply_nested_closure_propagates_through_multiple_empty_intermediate_lambdas() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(lambda (a) (lambda () (lambda () (lambda () a))))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![
                 (None, vec![UpvalueSource::Capture(0)]),
                 (None, vec![UpvalueSource::Capture(0)]),
@@ -1094,99 +1132,100 @@ mod tests {
 
     #[test]
     fn shadowed_parameter_is_not_captured_from_outer_lambda() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(lambda (x) (lambda (x) (+ x 1)))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert!(
-            collect_closures(&bytecode).is_empty(),
+            collect_closures(&bytecode, &heap).is_empty(),
             "shadowed parameter should not produce a closure"
         );
 
         let three_level = Ast::parse_in(
             ModuleId::USER,
             "(lambda (x) (lambda (x) (lambda () x)))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&three_level)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }
 
     #[test]
     fn duplicate_outer_parameter_captures_innermost_slot() {
-        let expr = Ast::parse_in(
-            ModuleId::USER,
-            "(lambda (x x) (lambda () x))",
-            &mut Heap::default(),
-        )
-        .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let mut heap = Heap::default();
+        let expr =
+            Ast::parse_in(ModuleId::USER, "(lambda (x x) (lambda () x))", &mut heap).unwrap();
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![(None, vec![UpvalueSource::Local(1)])]
         );
     }
 
     #[test]
     fn outer_parameter_shadows_module_global_for_capture() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(define x 10) (lambda (x) (lambda () x))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }
 
     #[test]
     fn qualified_lookup_does_not_capture_same_named_outer_parameter() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             r#"(import "lib/math.tl" as x) (lambda (x) (lambda () x.y))"#,
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert!(
-            collect_closures(&bytecode).is_empty(),
+            collect_closures(&bytecode, &heap).is_empty(),
             "qualified module lookup should not capture outer parameter"
         );
     }
 
     #[test]
     fn named_inner_lambda_and_sibling_closures_record_each_closure() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(define (outer x y) (define (get-x) x) (list get-x (lambda () y)))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![
                 (Some(symbol!("get-x")), vec![UpvalueSource::Local(0)]),
                 (None, vec![UpvalueSource::Local(1)]),
@@ -1206,12 +1245,13 @@ mod tests {
             "(lambda (x) (lambda () (x 1)))",
             "(lambda (x) (lambda () (define y x)))",
         ] {
-            let expr = Ast::parse_in(ModuleId::USER, source, &mut Heap::default()).unwrap();
-            let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+            let mut heap = Heap::default();
+            let expr = Ast::parse_in(ModuleId::USER, source, &mut heap).unwrap();
+            let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
                 .compile(&expr)
                 .unwrap();
             assert_eq!(
-                collect_closures(&bytecode),
+                collect_closures(&bytecode, &heap),
                 vec![(None, vec![UpvalueSource::Local(0)])],
                 "{source}"
             );
@@ -1220,18 +1260,19 @@ mod tests {
 
     #[test]
     fn file_module_with_closure_emits_make_closure() {
+        let mut heap = Heap::default();
         let file_mod = ModuleId::file("lib/closure.tl");
         let expr = Ast::parse_in(
             file_mod.clone(),
             "(define (adder x) (lambda (y) (+ x y)))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(file_mod, &mut HashMap::new())
+        let bytecode = Compiler::for_module(file_mod, &mut HashMap::new(), &mut heap)
             .compile_module(&expr)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }
@@ -1242,9 +1283,10 @@ mod tests {
             name: symbol!("x"),
             value: Box::new(ast(AstKind::Const(Val::Int(1)))),
         });
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
-            .compile_to_instructions(&expr)
-            .unwrap();
+        let instructions =
+            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut Heap::default())
+                .compile_to_instructions(&expr)
+                .unwrap();
         assert_eq!(
             instructions,
             vec![
@@ -1263,14 +1305,14 @@ mod tests {
         let module_id = ModuleId::file("examples/new_mod.tl");
         assert!(!modules.contains_key(&module_id));
 
-        Compiler::for_module(module_id.clone(), &mut modules);
+        Compiler::for_module(module_id.clone(), &mut modules, &mut heap);
         assert!(modules.contains_key(&module_id));
 
         modules
             .get_mut(&module_id)
             .unwrap()
             .insert(existing, Val::Int(7));
-        Compiler::for_module(module_id.clone(), &mut modules);
+        Compiler::for_module(module_id.clone(), &mut modules, &mut heap);
         assert_eq!(
             modules.get(&module_id).unwrap().get(&existing),
             Some(&Val::Int(7))
@@ -1279,15 +1321,16 @@ mod tests {
 
     #[test]
     fn import_sets_alias_on_current_module_and_returns_nil() {
+        let mut heap = Heap::default();
         let mut modules = HashMap::new();
         let current = ModuleId::internal(symbol!("user"));
         let expr = Ast::parse_in(
             current.clone(),
             r#"(import "path/to/file.tl" as f)"#,
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(current.clone(), &mut modules)
+        let instructions = Compiler::for_module(current.clone(), &mut modules, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
@@ -1307,15 +1350,16 @@ mod tests {
 
     #[test]
     fn import_returns_module_not_found_if_current_module_missing() {
+        let mut heap = Heap::default();
         let mut modules = HashMap::new();
         let current = ModuleId::internal(symbol!("user"));
         let expr = Ast::parse_in(
             current.clone(),
             r#"(import "path/to/file.tl" as f)"#,
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let compiler = Compiler::for_module(current.clone(), &mut modules);
+        let compiler = Compiler::for_module(current.clone(), &mut modules, &mut heap);
         compiler.modules.remove(&current);
 
         assert_eq!(
@@ -1340,7 +1384,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        Compiler::for_module(current.clone(), &mut modules)
+        Compiler::for_module(current.clone(), &mut modules, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
@@ -1352,26 +1396,28 @@ mod tests {
 
     #[test]
     fn lookup_uses_current_module_for_defined_symbols_including_forward_refs() {
+        let mut heap = Heap::default();
         let mut modules = HashMap::new();
         let current = ModuleId::file("examples/app.tl");
         let expr = Ast::parse_in(
             current.clone(),
             "(define f (lambda () g)) (define g 42) g",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(current.clone(), &mut modules)
+        let instructions = Compiler::for_module(current.clone(), &mut modules, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
         assert_eq!(instructions.last(), Some(&Instruction::Return));
         assert!(instructions.contains(&Instruction::Lookup(current.clone(), symbol!("g"))));
-        let Val::BytecodeFunction(f) = (match &instructions[0] {
+        let Val::BytecodeFunction(f_handle) = (match &instructions[0] {
             Instruction::PushConst(val) => val,
             other => panic!("expected PushConst, got {other:?}"),
         }) else {
             panic!("expected BytecodeFunction");
         };
+        let f = heap.bytecode_functions.get(*f_handle).unwrap();
         assert_eq!(
             f.instructions().as_ref(),
             &[
@@ -1383,15 +1429,16 @@ mod tests {
 
     #[test]
     fn lookup_resolves_module_alias_via_imports() {
+        let mut heap = Heap::default();
         let mut modules = HashMap::new();
         let current = ModuleId::USER;
         let expr = Ast::parse_in(
             current.clone(),
             r#"(import "lib/math.tl" as m) m.add"#,
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(current, &mut modules)
+        let instructions = Compiler::for_module(current, &mut modules, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
@@ -1408,11 +1455,12 @@ mod tests {
 
     #[test]
     fn lookup_with_unknown_module_alias_returns_error() {
+        let mut heap = Heap::default();
         let mut modules = HashMap::new();
         let current = ModuleId::USER;
-        let expr = Ast::parse_in(current.clone(), "unknown.fn", &mut Heap::default()).unwrap();
-        let res =
-            Compiler::for_module(current.clone(), &mut modules).compile_to_instructions(&expr);
+        let expr = Ast::parse_in(current.clone(), "unknown.fn", &mut heap).unwrap();
+        let res = Compiler::for_module(current.clone(), &mut modules, &mut heap)
+            .compile_to_instructions(&expr);
 
         assert_eq!(
             res,
@@ -1425,24 +1473,26 @@ mod tests {
 
     #[test]
     fn import_after_lookup_is_resolved_by_initial_pass() {
+        let mut heap = Heap::default();
         let mut modules = HashMap::new();
         let current = ModuleId::USER;
         let expr = Ast::parse_in(
             current.clone(),
             r#"(define f (lambda () m.add)) (import "lib/math.tl" as m)"#,
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(current, &mut modules)
+        let instructions = Compiler::for_module(current, &mut modules, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
-        let Val::BytecodeFunction(f) = (match &instructions[0] {
+        let Val::BytecodeFunction(f_handle) = (match &instructions[0] {
             Instruction::PushConst(val) => val,
             other => panic!("expected PushConst, got {other:?}"),
         }) else {
             panic!("expected BytecodeFunction");
         };
+        let f = heap.bytecode_functions.get(*f_handle).unwrap();
         assert_eq!(
             f.instructions().as_ref(),
             &[
@@ -1463,10 +1513,11 @@ mod tests {
             r#"(and (import "lib/math.tl"))"#,
             r#"(or (import "lib/math.tl"))"#,
         ] {
+            let mut heap = Heap::default();
             let mut modules = HashMap::new();
-            let expr = Ast::parse_in(ModuleId::USER, source, &mut Heap::default()).unwrap();
-            let res =
-                Compiler::for_module(ModuleId::USER, &mut modules).compile_to_instructions(&expr);
+            let expr = Ast::parse_in(ModuleId::USER, source, &mut heap).unwrap();
+            let res = Compiler::for_module(ModuleId::USER, &mut modules, &mut heap)
+                .compile_to_instructions(&expr);
             assert_eq!(res, Err(CompilerError::ImportNotAtTopLevel), "{source}");
         }
 
@@ -1475,17 +1526,17 @@ mod tests {
             alias: symbol!("math"),
         })]));
         let mut modules = HashMap::new();
-        let res = Compiler::for_module(ModuleId::USER, &mut modules)
+        let res = Compiler::for_module(ModuleId::USER, &mut modules, &mut Heap::default())
             .compile_to_instructions(&begin_import);
         assert_eq!(res, Err(CompilerError::ImportNotAtTopLevel));
     }
 
     #[test]
     fn compile_module_emits_mark_loaded_for_file_modules_only() {
+        let mut heap = Heap::default();
         let file_mod = ModuleId::file("lib/math.tl");
-        let file_expr =
-            Ast::parse_in(file_mod.clone(), "(if #true 1 2)", &mut Heap::default()).unwrap();
-        let file_func = Compiler::for_module(file_mod.clone(), &mut HashMap::new())
+        let file_expr = Ast::parse_in(file_mod.clone(), "(if #true 1 2)", &mut heap).unwrap();
+        let file_func = Compiler::for_module(file_mod.clone(), &mut HashMap::new(), &mut heap)
             .compile_module(&file_expr)
             .unwrap();
         assert_eq!(
@@ -1501,9 +1552,8 @@ mod tests {
             ]
         );
 
-        let internal_expr =
-            Ast::parse_in(ModuleId::USER, "(if #true 1 2)", &mut Heap::default()).unwrap();
-        let internal_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let internal_expr = Ast::parse_in(ModuleId::USER, "(if #true 1 2)", &mut heap).unwrap();
+        let internal_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile_module(&internal_expr)
             .unwrap();
         assert!(
@@ -1516,13 +1566,9 @@ mod tests {
 
     #[test]
     fn let_compiles_bindings_and_sets_locals_count() {
-        let expr = Ast::parse_in(
-            ModuleId::USER,
-            "(let ((x 1) (y 2)) (+ x y))",
-            &mut Heap::default(),
-        )
-        .unwrap();
-        let func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let mut heap = Heap::default();
+        let expr = Ast::parse_in(ModuleId::USER, "(let ((x 1) (y 2)) (+ x y))", &mut heap).unwrap();
+        let func = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(func.locals_count(), 2);
@@ -1541,13 +1587,8 @@ mod tests {
             ]
         );
 
-        let non_tail = Ast::parse_in(
-            ModuleId::USER,
-            "(+ 1 (let ((x 2)) x))",
-            &mut Heap::default(),
-        )
-        .unwrap();
-        let non_tail_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let non_tail = Ast::parse_in(ModuleId::USER, "(+ 1 (let ((x 2)) x))", &mut heap).unwrap();
+        let non_tail_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&non_tail)
             .unwrap();
         assert_eq!(non_tail_func.locals_count(), 1);
@@ -1564,9 +1605,8 @@ mod tests {
             ]
         );
 
-        let empty_body =
-            Ast::parse_in(ModuleId::USER, "(let ((x 1)))", &mut Heap::default()).unwrap();
-        let empty_body_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let empty_body = Ast::parse_in(ModuleId::USER, "(let ((x 1)))", &mut heap).unwrap();
+        let empty_body_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&empty_body)
             .unwrap();
         assert_eq!(empty_body_func.locals_count(), 1);
@@ -1583,87 +1623,86 @@ mod tests {
 
     #[test]
     fn let_offsets_locals_after_parameters_and_handles_shadowing() {
+        let mut heap = Heap::default();
         let expr = Ast::parse_in(
             ModuleId::USER,
             "(lambda (a) (+ (let ((b 1) (a (+ a b))) a) a))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
+        let [
+            Instruction::PushConst(Val::BytecodeFunction(handle)),
+            Instruction::Return,
+        ] = instructions.as_slice()
+        else {
+            panic!("expected bytecode function, got {instructions:?}");
+        };
         assert_eq!(
-            instructions,
-            vec![
-                Instruction::PushConst(Val::BytecodeFunction(
-                    BytecodeFunctionBuilder {
-                        parameters: vec![symbol!("a")],
-                        locals_count: 2,
-                        instructions: vec![
-                            Instruction::Lookup(ModuleId::GLOBAL, symbol!("+")),
-                            Instruction::PushConst(Val::Int(1)),
-                            Instruction::SetLocal(1),
-                            Instruction::Lookup(ModuleId::GLOBAL, symbol!("+")),
-                            Instruction::LookupLocal(0),
-                            Instruction::LookupLocal(1),
-                            Instruction::Eval(2),
-                            Instruction::SetLocal(2),
-                            Instruction::LookupLocal(2),
-                            Instruction::LookupLocal(0),
-                            Instruction::Eval(2),
-                            Instruction::Return,
-                        ],
-                        ..Default::default()
-                    }
-                    .build()
-                    .into(),
-                )),
-                Instruction::Return,
-            ]
+            heap.bytecode_functions.get(*handle).unwrap(),
+            &BytecodeFunctionBuilder {
+                parameters: vec![symbol!("a")],
+                locals_count: 2,
+                instructions: vec![
+                    Instruction::Lookup(ModuleId::GLOBAL, symbol!("+")),
+                    Instruction::PushConst(Val::Int(1)),
+                    Instruction::SetLocal(1),
+                    Instruction::Lookup(ModuleId::GLOBAL, symbol!("+")),
+                    Instruction::LookupLocal(0),
+                    Instruction::LookupLocal(1),
+                    Instruction::Eval(2),
+                    Instruction::SetLocal(2),
+                    Instruction::LookupLocal(2),
+                    Instruction::LookupLocal(0),
+                    Instruction::Eval(2),
+                    Instruction::Return,
+                ],
+                ..Default::default()
+            }
+            .build()
         );
     }
 
     #[test]
     fn lambda_capturing_let_binding_identifies_local_capture() {
+        let mut heap = Heap::default();
         let param_and_let = Ast::parse_in(
             ModuleId::USER,
             "(lambda (a) (let ((b 1)) (lambda () (+ a b))))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&param_and_let)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![(None, vec![UpvalueSource::Local(0), UpvalueSource::Local(1)])]
         );
 
         let shadowed = Ast::parse_in(
             ModuleId::USER,
             "(lambda (a) (let ((a 1)) (lambda () a)))",
-            &mut Heap::default(),
+            &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&shadowed)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![(None, vec![UpvalueSource::Local(1)])]
         );
 
-        let top_level = Ast::parse_in(
-            ModuleId::USER,
-            "(let ((x 1)) (lambda () x))",
-            &mut Heap::default(),
-        )
-        .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new())
+        let top_level =
+            Ast::parse_in(ModuleId::USER, "(let ((x 1)) (lambda () x))", &mut heap).unwrap();
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
             .compile(&top_level)
             .unwrap();
         assert_eq!(
-            collect_closures(&bytecode),
+            collect_closures(&bytecode, &heap),
             vec![(None, vec![UpvalueSource::Local(0)])]
         );
     }

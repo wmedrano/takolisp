@@ -6,7 +6,7 @@ use std::{
 
 use smol_str::SmolStr;
 
-use crate::val::{Pair, SymbolTable, Val};
+use crate::val::{Pair, SymbolTable, Val, function::BytecodeFunction};
 
 /// Managed storage for heap-allocated VM objects.
 #[derive(Clone, Debug, Default)]
@@ -15,6 +15,7 @@ pub struct Heap {
     pub strings: Slab<SmolStr>,
     pub pairs: Slab<Pair>,
     pub vecs: Slab<Vec<Val>>,
+    pub bytecode_functions: Slab<BytecodeFunction>,
 }
 
 /// Contiguous storage for objects addressed by [`Handle<T>`].

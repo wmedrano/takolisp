@@ -28,7 +28,7 @@ pub enum Val {
     Pair(Handle<Pair>),
     Vec(Handle<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
-    BytecodeFunction(Shared<BytecodeFunction>),
+    BytecodeFunction(Handle<BytecodeFunction>),
     ClosureFunction(Shared<ClosureFunction>),
 }
 
@@ -261,22 +261,32 @@ impl Val {
                     write!(f, "#<native-fn {}>", func.name())
                 }
             }
-            Val::BytecodeFunction(func) => match func.name() {
-                Some(name) => {
-                    f.write_str("#<fn ")?;
-                    fmt_symbol(f, name, symbols)?;
-                    f.write_str(">")
+            Val::BytecodeFunction(handle) => {
+                match heap.and_then(|heap| heap.bytecode_functions.get(*handle).ok()) {
+                    Some(func) => match func.name() {
+                        Some(name) => {
+                            f.write_str("#<fn ")?;
+                            fmt_symbol(f, name, symbols)?;
+                            f.write_str(">")
+                        }
+                        None => f.write_str("#<fn>"),
+                    },
+                    None => write!(f, "#<fn#{}>", handle.index()),
                 }
-                None => f.write_str("#<fn>"),
-            },
-            Val::ClosureFunction(func) => match func.bytecode.name() {
-                Some(name) => {
-                    f.write_str("#<fn* ")?;
-                    fmt_symbol(f, name, symbols)?;
-                    f.write_str(">")
+            }
+            Val::ClosureFunction(func) => {
+                match heap.and_then(|heap| heap.bytecode_functions.get(func.bytecode).ok()) {
+                    Some(bytecode) => match bytecode.name() {
+                        Some(name) => {
+                            f.write_str("#<fn* ")?;
+                            fmt_symbol(f, name, symbols)?;
+                            f.write_str(">")
+                        }
+                        None => f.write_str("#<fn*>"),
+                    },
+                    None => write!(f, "#<fn*#{}>", func.bytecode.index()),
                 }
-                None => f.write_str("#<fn*>"),
-            },
+            }
         }
     }
 
@@ -354,7 +364,10 @@ impl Val {
                 }
             }
             Val::NativeFunction(func) => f.debug_tuple("NativeFunction").field(func).finish(),
-            Val::BytecodeFunction(func) => f.debug_tuple("BytecodeFunction").field(func).finish(),
+            Val::BytecodeFunction(handle) => match heap.bytecode_functions.get(*handle) {
+                Ok(func) => f.debug_tuple("BytecodeFunction").field(func).finish(),
+                Err(_) => f.debug_tuple("BytecodeFunction").field(handle).finish(),
+            },
             Val::ClosureFunction(func) => f.debug_tuple("ClosureFunction").field(func).finish(),
         }
     }
@@ -493,40 +506,58 @@ mod tests {
             "#<native-fn add>"
         );
 
-        let named_fn = BytecodeFunctionBuilder {
-            module: ModuleId::internal(symbol!("test")),
-            name: Some(symbol!("add")),
-            ..Default::default()
-        }
-        .build();
+        let named_fn = vm
+            .heap_mut()
+            .bytecode_functions
+            .insert(
+                BytecodeFunctionBuilder {
+                    module: ModuleId::internal(symbol!("test")),
+                    name: Some(symbol!("add")),
+                    ..Default::default()
+                }
+                .build(),
+            )
+            .unwrap();
         assert_eq!(
-            Val::BytecodeFunction(named_fn.into())
+            Val::BytecodeFunction(named_fn)
                 .formatted(vm.heap())
                 .to_string(),
             "#<fn add>"
         );
 
         let long_name = vm.heap_mut().symbols.intern("a-very-long-function-name");
-        let long_named_fn = BytecodeFunctionBuilder {
-            module: ModuleId::internal(symbol!("test")),
-            name: Some(long_name),
-            ..Default::default()
-        }
-        .build();
+        let long_named_fn = vm
+            .heap_mut()
+            .bytecode_functions
+            .insert(
+                BytecodeFunctionBuilder {
+                    module: ModuleId::internal(symbol!("test")),
+                    name: Some(long_name),
+                    ..Default::default()
+                }
+                .build(),
+            )
+            .unwrap();
         assert_eq!(
-            Val::BytecodeFunction(long_named_fn.into())
+            Val::BytecodeFunction(long_named_fn)
                 .formatted(vm.heap())
                 .to_string(),
             "#<fn a-very-long-function-name>"
         );
 
-        let anon_fn = BytecodeFunctionBuilder {
-            module: ModuleId::internal(symbol!("test")),
-            ..Default::default()
-        }
-        .build();
+        let anon_fn = vm
+            .heap_mut()
+            .bytecode_functions
+            .insert(
+                BytecodeFunctionBuilder {
+                    module: ModuleId::internal(symbol!("test")),
+                    ..Default::default()
+                }
+                .build(),
+            )
+            .unwrap();
         assert_eq!(
-            Val::BytecodeFunction(anon_fn.into())
+            Val::BytecodeFunction(anon_fn)
                 .formatted(vm.heap())
                 .to_string(),
             "#<fn>"
@@ -541,6 +572,21 @@ mod tests {
             .eval_str("((lambda (x) (lambda (y) (+ x y))) 1)")
             .unwrap();
         assert_eq!(anon_closure.formatted(vm.heap()).to_string(), "#<fn*>");
+
+        let empty_heap = Heap::default();
+        assert_eq!(
+            Val::BytecodeFunction(named_fn)
+                .formatted(&empty_heap)
+                .to_string(),
+            "#<fn#0>"
+        );
+        assert_eq!(
+            format!(
+                "{:?}",
+                Val::BytecodeFunction(named_fn).formatted(&empty_heap)
+            ),
+            "BytecodeFunction(Handle(#0:0))"
+        );
     }
 
     #[test]
@@ -697,18 +743,21 @@ mod tests {
         assert_eq!(heap.pairs.get(*pb).unwrap().car, Val::Int(10));
 
         let f1 = Val::BytecodeFunction(
-            BytecodeFunctionBuilder {
-                module: ModuleId::internal(symbol!("test")),
-                name: Some(symbol!("f")),
-                ..Default::default()
-            }
-            .build()
-            .into(),
+            heap.bytecode_functions
+                .insert(
+                    BytecodeFunctionBuilder {
+                        module: ModuleId::internal(symbol!("test")),
+                        name: Some(symbol!("f")),
+                        ..Default::default()
+                    }
+                    .build(),
+                )
+                .unwrap(),
         );
         let f2 = f1.clone();
         let (Val::BytecodeFunction(fa), Val::BytecodeFunction(fb)) = (&f1, &f2) else {
             unreachable!();
         };
-        assert!(Shared::ptr_eq(fa, fb));
+        assert_eq!(fa, fb);
     }
 }

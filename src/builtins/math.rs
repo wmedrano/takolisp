@@ -332,6 +332,14 @@ fn vals_equal_atom(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKin
             let rhs = heap.strings.get(*b)?;
             Ok(lhs == rhs)
         }
+        (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => {
+            heap.bytecode_functions.get(*a)?;
+            if a == b {
+                return Ok(true);
+            }
+            heap.bytecode_functions.get(*b)?;
+            Ok(false)
+        }
         _ => Ok(lhs == rhs),
     }
 }
@@ -440,7 +448,7 @@ fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         (Val::Pair(a), Val::Pair(b)) => a == b,
         (Val::Vec(a), Val::Vec(b)) => a == b,
         (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
-        (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => Shared::ptr_eq(a, b),
+        (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => a == b,
         (Val::ClosureFunction(a), Val::ClosureFunction(b)) => Shared::ptr_eq(a, b),
         _ => false,
     };
