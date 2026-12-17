@@ -18,9 +18,9 @@ use crate::{
 
 #[derive(Default)]
 pub struct Vm {
-    modules: HashMap<ModuleId, Module>,
-    heap: Heap,
-    stack: Vec<Val>,
+    pub(crate) modules: HashMap<ModuleId, Module>,
+    pub(crate) heap: Heap,
+    pub(crate) stack: Vec<Val>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -183,31 +183,35 @@ impl Vm {
             std::mem::take(&mut call_frame.open_upvalues)
                 .close(&self.stack, &mut self.heap.upvalues);
         }
-        if let Err(mut err) = res {
-            let mut frames = Vec::with_capacity(call_frames.len());
-            for frame in call_frames.drain(..).rev() {
-                if frame.kind != FrameKind::EvalTrampoline {
-                    frames.push(StackFrame {
-                        func: frame.func_val,
-                    });
-                }
-                if frame.kind == FrameKind::ModuleImport {
-                    self.module_or_init(&frame.module_id)
-                        .set_load_state(LoadState::Unloaded);
-                    if let ModuleId::File(path) = frame.module_id {
-                        err = VmErrorKind::ModuleLoadError {
-                            path,
-                            error: Box::new(err),
-                        };
+        let res = match res {
+            Ok(val) => Ok(val),
+            Err(mut err) => {
+                let mut frames = Vec::with_capacity(call_frames.len());
+                for frame in call_frames.drain(..).rev() {
+                    if frame.kind != FrameKind::EvalTrampoline {
+                        frames.push(StackFrame {
+                            func: frame.func_val,
+                        });
+                    }
+                    if frame.kind == FrameKind::ModuleImport {
+                        self.module_or_init(&frame.module_id)
+                            .set_load_state(LoadState::Unloaded);
+                        if let ModuleId::File(path) = frame.module_id {
+                            err = VmErrorKind::ModuleLoadError {
+                                path,
+                                error: Box::new(err),
+                            };
+                        }
                     }
                 }
+                Err(VmError {
+                    kind: err,
+                    stack_trace: StackTrace::new(frames),
+                })
             }
-            return Err(VmError {
-                kind: err,
-                stack_trace: StackTrace::new(frames),
-            });
-        }
-        res.map_err(Into::into)
+        };
+        self.stack.clear();
+        res
     }
 
     fn run_loop(&mut self, call_frames: &mut Vec<CallFrame>) -> Result<Val, VmErrorKind> {
@@ -248,7 +252,7 @@ impl Vm {
                         .modules
                         .get(module)
                         .ok_or_else(|| VmErrorKind::ModuleNotFound(module.clone()))?;
-                    let val = *mod_ref
+                    let val = mod_ref
                         .get(sym)
                         .filter(|v| !matches!(v, Val::Undefined))
                         .ok_or_else(|| VmErrorKind::SymbolNotFound {
@@ -1145,7 +1149,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(define x 42)"), Ok(Val::Nil));
         let user_module = vm.module(&ModuleId::internal(symbol!("user"))).unwrap();
-        assert_eq!(user_module.get(&symbol!("x")), Some(&Val::Int(42)));
+        assert_eq!(user_module.get(&symbol!("x")), Some(Val::Int(42)));
     }
 
     #[test]
@@ -1212,7 +1216,7 @@ mod tests {
         assert_eq!(vm.eval(setter_and_adder, [Val::Int(23)]), Ok(Val::Int(123)));
         assert_eq!(
             vm.module(&math_mod).unwrap().get(&symbol!("saved")),
-            Some(&Val::Int(123))
+            Some(Val::Int(123))
         );
         assert_eq!(
             vm.module(&ModuleId::internal(symbol!("user")))
@@ -1231,13 +1235,13 @@ mod tests {
         );
         assert_eq!(
             vm.module(&math_mod).unwrap().get(&symbol!("saved")),
-            Some(&Val::Int(105))
+            Some(Val::Int(105))
         );
         assert_eq!(
             vm.module(&ModuleId::internal(symbol!("user")))
                 .unwrap()
                 .get(&symbol!("after")),
-            Some(&Val::Int(105))
+            Some(Val::Int(105))
         );
     }
 
@@ -1457,7 +1461,7 @@ mod tests {
         assert_eq!(res, Ok(Val::Int(42)));
         let module = vm.module(&file_mod).unwrap();
         assert!(module.is_loaded());
-        assert_eq!(module.get(&symbol!("answer")), Some(&Val::Int(42)));
+        assert_eq!(module.get(&symbol!("answer")), Some(Val::Int(42)));
     }
 
     #[test]
@@ -1654,7 +1658,7 @@ mod tests {
         let other_mod = ModuleId::internal(symbol!("other"));
         vm.eval_str_in(other_mod.clone(), "(define (boom) (/ 1 0))")
             .unwrap();
-        let boom = *vm
+        let boom = vm
             .module(&other_mod)
             .unwrap()
             .get(&symbol!("boom"))

@@ -568,7 +568,7 @@ mod tests {
         vm.eval_str_in(math_mod.clone(), "(define (boom) (/ 1 0))")
             .unwrap();
         let boom_sym = symbol!("boom");
-        let boom = *vm.module(&math_mod).unwrap().get(&boom_sym).unwrap();
+        let boom = vm.module(&math_mod).unwrap().get(&boom_sym).unwrap();
         vm.module_or_init(&crate::ModuleId::USER)
             .insert(boom_sym, boom);
 

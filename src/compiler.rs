@@ -1315,7 +1315,7 @@ mod tests {
         Compiler::for_module(module_id.clone(), &mut modules, &mut heap);
         assert_eq!(
             modules.get(&module_id).unwrap().get(&existing),
-            Some(&Val::Int(7))
+            Some(Val::Int(7))
         );
     }
 
@@ -1389,9 +1389,9 @@ mod tests {
             .unwrap();
 
         let user_mod = modules.get(&current).unwrap();
-        assert_eq!(user_mod.get(&existing), Some(&Val::Int(99)));
-        assert_eq!(user_mod.get(&symbol!("fresh")), Some(&Val::Undefined));
-        assert_eq!(user_mod.get(&symbol!("nested")), Some(&Val::Undefined));
+        assert_eq!(user_mod.get(&existing), Some(Val::Int(99)));
+        assert_eq!(user_mod.get(&symbol!("fresh")), Some(Val::Undefined));
+        assert_eq!(user_mod.get(&symbol!("nested")), Some(Val::Undefined));
     }
 
     #[test]

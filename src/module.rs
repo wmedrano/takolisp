@@ -124,8 +124,8 @@ impl Module {
         self.load_state = load_state;
     }
 
-    pub fn get(&self, symbol: &Symbol) -> Option<&Val> {
-        self.globals.get(symbol)
+    pub fn get(&self, symbol: &Symbol) -> Option<Val> {
+        self.globals.get(symbol).copied()
     }
 
     pub fn insert(&mut self, symbol: Symbol, val: Val) -> Option<Val> {
@@ -143,6 +143,10 @@ impl Module {
     pub fn import(&mut self, symbol: Symbol, module: ModuleId) -> Option<ModuleId> {
         self.imports.insert(symbol, module)
     }
+
+    pub fn values(&self) -> impl Iterator<Item = Val> {
+        self.globals.values().copied()
+    }
 }
 
 #[cfg(test)]
@@ -156,9 +160,9 @@ mod tests {
         let x = symbol!("x");
         assert_eq!(module.get(&x), None);
         assert_eq!(module.insert(x, Val::Int(42)), None);
-        assert_eq!(module.get(&x), Some(&Val::Int(42)));
+        assert_eq!(module.get(&x), Some(Val::Int(42)));
         assert_eq!(module.insert(x, Val::Int(99)), Some(Val::Int(42)));
-        assert_eq!(module.get(&x), Some(&Val::Int(99)));
+        assert_eq!(module.get(&x), Some(Val::Int(99)));
     }
 
     #[test]

@@ -13,7 +13,7 @@ pub struct Slab<T> {
 #[derive(Clone, Debug)]
 struct Entry<T> {
     generation: u32,
-    value: T,
+    value: Option<T>,
 }
 
 /// Error returned by [`Slab::get`] and [`Slab::get_mut`] when a handle is invalid or stale.
@@ -27,24 +27,25 @@ pub struct SlabOverflow;
 impl<T> Slab<T> {
     #[inline]
     pub fn insert(&mut self, obj: T) -> Result<Handle<T>, SlabOverflow> {
-        let index = u32::try_from(self.entries.len()).map_err(|_| {
+        let idx = u32::try_from(self.entries.len()).map_err(|_| {
             std::hint::cold_path();
             SlabOverflow
         })?;
         let generation = 0;
         self.entries.push(Entry {
             generation,
-            value: obj,
+            value: Some(obj),
         });
-        Ok(Handle::new(index, generation))
+        Ok(Handle::new(idx, generation))
     }
 
     #[inline]
     pub fn get(&self, handle: Handle<T>) -> Result<&T, InvalidHandle> {
         if let Some(entry) = self.entries.get(handle.index as usize)
+            && let Some(obj) = entry.value.as_ref()
             && entry.generation == handle.generation
         {
-            Ok(&entry.value)
+            Ok(obj)
         } else {
             std::hint::cold_path();
             Err(InvalidHandle)
@@ -54,9 +55,10 @@ impl<T> Slab<T> {
     #[inline]
     pub fn get_mut(&mut self, handle: Handle<T>) -> Result<&mut T, InvalidHandle> {
         if let Some(entry) = self.entries.get_mut(handle.index as usize)
+            && let Some(obj) = entry.value.as_mut()
             && entry.generation == handle.generation
         {
-            Ok(&mut entry.value)
+            Ok(obj)
         } else {
             std::hint::cold_path();
             Err(InvalidHandle)
@@ -67,7 +69,25 @@ impl<T> Slab<T> {
         self.entries
             .iter()
             .enumerate()
-            .map(|(index, entry)| (Handle::new(index as u32, entry.generation), &entry.value))
+            .flat_map(|(idx, entry)| {
+                entry.value.as_ref().map(|obj| (Handle::new(idx as u32, entry.generation), obj))
+            })
+    }
+
+    pub fn slots_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn retain(&mut self, keep_pred: impl Fn(Handle<T>) -> bool) {
+        for (idx, entry) in self.entries.iter_mut().enumerate() {
+            if entry.value.is_some() {
+                let handle = Handle::new(idx as u32, entry.generation);
+                if !keep_pred(handle) {
+                    entry.value.take();
+                    entry.generation = entry.generation.wrapping_add(1);
+                }
+            }
+        }
     }
 }
 

@@ -8,6 +8,8 @@ pub mod collections;
 pub mod compiler;
 /// Takolisp error types.
 pub mod error;
+/// Garbage collector.
+pub mod gc;
 /// Managed heap storage for VM objects.
 pub mod heap;
 /// Module identity and global symbol storage.
