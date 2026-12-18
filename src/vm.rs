@@ -1890,4 +1890,34 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn quote_returns_unevaluated_symbol() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("'foo"), Ok(Val::Symbol(symbol!("foo"))));
+        assert_eq!(vm.eval_str("(quote foo)"), Ok(Val::Symbol(symbol!("foo"))));
+        assert_eq!(vm.eval_str("(= (type-of 1) 'int)"), Ok(Val::Bool(true)));
+    }
+
+    #[test]
+    fn quote_returns_unevaluated_list() {
+        let mut vm = Vm::new();
+        assert_eq!(vm.eval_str("'()"), Ok(Val::Nil));
+        let list = vm.eval_str("'(+ 1 2)").unwrap();
+        assert_eq!(list.formatted(vm.heap()).to_string(), "(+ 1 2)");
+        assert_eq!(vm.eval_str("(car '(a b c))"), Ok(Val::Symbol(symbol!("a"))));
+        assert_eq!(
+            vm.eval_str("(= '(1 2 3) (list 1 2 3))"),
+            Ok(Val::Bool(true))
+        );
+    }
+
+    #[test]
+    fn nested_quote_returns_quote_form() {
+        let mut vm = Vm::new();
+        let nested = vm.eval_str("''x").unwrap();
+        assert_eq!(nested.formatted(vm.heap()).to_string(), "(quote x)");
+        let inner = vm.eval_str("'(a 'b)").unwrap();
+        assert_eq!(inner.formatted(vm.heap()).to_string(), "(a (quote b))");
+    }
 }

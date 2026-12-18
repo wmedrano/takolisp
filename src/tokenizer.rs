@@ -15,6 +15,7 @@ pub struct Token {
 pub enum TokenKind {
     OpenParen,
     CloseParen,
+    Quote,
     Identifier,
     String,
     UnterminatedString,
@@ -92,8 +93,14 @@ impl<'a> Tokenizer<'a> {
                 self.position += leading_ch.len_utf8();
                 Some(TokenKind::CloseParen)
             }
+            '\'' => {
+                self.position += leading_ch.len_utf8();
+                Some(TokenKind::Quote)
+            }
             _ => {
-                self.eat_until(|ch| ch.is_whitespace() || matches!(ch, '(' | ')' | '"' | ';'));
+                self.eat_until(|ch| {
+                    ch.is_whitespace() || matches!(ch, '(' | ')' | '"' | ';' | '\'')
+                });
                 Some(TokenKind::Identifier)
             }
         }
@@ -280,6 +287,68 @@ mod tests {
                 (TokenKind::Identifier, "1"),
                 (TokenKind::Identifier, "2"),
                 (TokenKind::CloseParen, ")"),
+            ]
+        );
+    }
+
+    #[test]
+    fn single_quote_is_single_token() {
+        assert_eq!(
+            tokenize("' 'foo ''(a b)"),
+            vec![
+                (TokenKind::Quote, "'"),
+                (TokenKind::Quote, "'"),
+                (TokenKind::Identifier, "foo"),
+                (TokenKind::Quote, "'"),
+                (TokenKind::Quote, "'"),
+                (TokenKind::OpenParen, "("),
+                (TokenKind::Identifier, "a"),
+                (TokenKind::Identifier, "b"),
+                (TokenKind::CloseParen, ")"),
+            ]
+        );
+    }
+
+    #[test]
+    fn single_quote_delimits_identifiers_and_adjacent_tokens() {
+        assert_eq!(
+            tokenize(r#"a'b "hi"'x (a)'b"#),
+            vec![
+                (TokenKind::Identifier, "a"),
+                (TokenKind::Quote, "'"),
+                (TokenKind::Identifier, "b"),
+                (TokenKind::String, r#""hi""#),
+                (TokenKind::Quote, "'"),
+                (TokenKind::Identifier, "x"),
+                (TokenKind::OpenParen, "("),
+                (TokenKind::Identifier, "a"),
+                (TokenKind::CloseParen, ")"),
+                (TokenKind::Quote, "'"),
+                (TokenKind::Identifier, "b"),
+            ]
+        );
+    }
+
+    #[test]
+    fn single_quote_inside_string_is_not_quote_token() {
+        assert_eq!(
+            tokenize(r#""a ' b" 'x"#),
+            vec![
+                (TokenKind::String, r#""a ' b""#),
+                (TokenKind::Quote, "'"),
+                (TokenKind::Identifier, "x"),
+            ]
+        );
+    }
+
+    #[test]
+    fn single_quote_inside_comment_is_not_quote_token() {
+        assert_eq!(
+            tokenize("; 'ignored\n'x"),
+            vec![
+                (TokenKind::Comment, "; 'ignored"),
+                (TokenKind::Quote, "'"),
+                (TokenKind::Identifier, "x"),
             ]
         );
     }

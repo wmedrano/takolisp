@@ -95,11 +95,16 @@ impl Ast {
                 module_alias: None,
                 name: *name,
             },
-            SExprKind::QualifiedIdent(Some((alias, name))) => AstKind::Lookup {
+            SExprKind::QualifiedIdent {
+                qualified: Some((alias, name)),
+                ..
+            } => AstKind::Lookup {
                 module_alias: Some(*alias),
                 name: *name,
             },
-            SExprKind::QualifiedIdent(None) => {
+            SExprKind::QualifiedIdent {
+                qualified: None, ..
+            } => {
                 return Err(AstBuilderError {
                     kind: AstBuilderErrorKind::InvalidLookup,
                     span: expr.span,
@@ -153,6 +158,9 @@ impl AstKind {
                         }
                         s if s == Symbol::OR => {
                             return Self::parse_or(rest, module, heap);
+                        }
+                        s if s == Symbol::QUOTE => {
+                            return Self::parse_quote(rest, span, heap);
                         }
                         _ => {}
                     }
@@ -221,7 +229,7 @@ impl AstKind {
                     }),
                 })
             }
-            SExprKind::QualifiedIdent(_) | SExprKind::Const(_) => Err(AstBuilderError {
+            SExprKind::QualifiedIdent { .. } | SExprKind::Const(_) => Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidDefineTarget,
                 span: target.span,
             }),
@@ -480,6 +488,45 @@ impl AstKind {
             alias,
         })
     }
+
+    fn parse_quote(
+        args: &[SExpr],
+        span: Span,
+        heap: &mut Heap,
+    ) -> Result<AstKind, AstBuilderError> {
+        let [datum] = args else {
+            return Err(AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidArgCount {
+                    expected: "1",
+                    actual: args.len(),
+                },
+                span,
+            });
+        };
+        Ok(AstKind::Const(Self::sexpr_to_val(datum, heap)?))
+    }
+
+    fn sexpr_to_val(expr: &SExpr, heap: &mut Heap) -> Result<Val, AstBuilderError> {
+        match &expr.kind {
+            SExprKind::Ident(sym) | SExprKind::QualifiedIdent { raw: sym, .. } => {
+                Ok(Val::Symbol(*sym))
+            }
+            SExprKind::Const(val) => Ok(*val),
+            SExprKind::List(items) => {
+                let vals = items
+                    .iter()
+                    .map(|item| Self::sexpr_to_val(item, heap))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Val::list(&mut heap.pairs, vals).map_err(|_| {
+                    std::hint::cold_path();
+                    AstBuilderError {
+                        kind: AstBuilderErrorKind::HeapOverflow,
+                        span: expr.span,
+                    }
+                })
+            }
+        }
+    }
 }
 
 struct SExpr {
@@ -489,7 +536,10 @@ struct SExpr {
 
 enum SExprKind {
     Ident(Symbol),
-    QualifiedIdent(Option<(Symbol, Symbol)>),
+    QualifiedIdent {
+        raw: Symbol,
+        qualified: Option<(Symbol, Symbol)>,
+    },
     Const(Val),
     List(Vec<SExpr>),
 }
@@ -532,6 +582,7 @@ pub enum AstBuilderErrorKind {
     UnclosedParen,
     UnterminatedString,
     InvalidEscape,
+    UnterminatedQuote,
     EmptyExpression,
     InvalidArgCount {
         expected: &'static str,
@@ -554,6 +605,7 @@ impl std::fmt::Display for AstBuilderErrorKind {
             Self::UnclosedParen => f.write_str("unclosed `(`"),
             Self::UnterminatedString => f.write_str("unterminated string"),
             Self::InvalidEscape => f.write_str("invalid string escape"),
+            Self::UnterminatedQuote => f.write_str("unterminated quote"),
             Self::EmptyExpression => f.write_str("empty expression `()`"),
             Self::InvalidArgCount { expected, actual } => {
                 write!(f, "expected {expected} arguments but got {actual}")
@@ -637,13 +689,16 @@ impl Reader for AstBuilder<'_> {
             Atom::Identifier(ident) => match ident.split_once(QUALIFIER) {
                 None => SExprKind::Ident(self.heap.symbols.intern(ident)),
                 Some((alias, name)) => {
-                    if alias.is_empty() || name.is_empty() || name.contains(QUALIFIER) {
-                        SExprKind::QualifiedIdent(None)
-                    } else {
-                        let alias = self.heap.symbols.intern(alias);
-                        let name = self.heap.symbols.intern(name);
-                        SExprKind::QualifiedIdent(Some((alias, name)))
-                    }
+                    let raw = self.heap.symbols.intern(ident);
+                    let qualified =
+                        if alias.is_empty() || name.is_empty() || name.contains(QUALIFIER) {
+                            None
+                        } else {
+                            let alias = self.heap.symbols.intern(alias);
+                            let name = self.heap.symbols.intern(name);
+                            Some((alias, name))
+                        };
+                    SExprKind::QualifiedIdent { raw, qualified }
                 }
             },
             other => SExprKind::Const(other.to_val(self.heap).map_err(|_| {
@@ -674,6 +729,7 @@ impl Reader for AstBuilder<'_> {
             ReaderErrorKind::UnclosedParen => AstBuilderErrorKind::UnclosedParen,
             ReaderErrorKind::UnterminatedString => AstBuilderErrorKind::UnterminatedString,
             ReaderErrorKind::InvalidEscape => AstBuilderErrorKind::InvalidEscape,
+            ReaderErrorKind::UnterminatedQuote => AstBuilderErrorKind::UnterminatedQuote,
             ReaderErrorKind::HeapOverflow => AstBuilderErrorKind::HeapOverflow,
         };
         AstBuilderError {
@@ -1581,6 +1637,137 @@ mod tests {
                         },
                     },
                 ]),
+            })
+        );
+    }
+
+    #[test]
+    fn quote_shorthand_parses_symbol_and_literals_as_const() {
+        let mut heap = Heap::default();
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "'foo", &mut heap),
+            Ok(Ast {
+                kind: AstKind::Const(Val::Symbol(symbol!("foo"))),
+                span: (0..4).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "'42", &mut heap),
+            Ok(Ast {
+                kind: AstKind::Const(Val::Int(42)),
+                span: (0..3).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "'#true", &mut heap),
+            Ok(Ast {
+                kind: AstKind::Const(Val::Bool(true)),
+                span: (0..6).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "'()", &mut heap),
+            Ok(Ast {
+                kind: AstKind::Const(Val::Nil),
+                span: (0..3).into(),
+            })
+        );
+        let ast = Ast::parse_in(ModuleId::USER, r#"'"hi""#, &mut heap).unwrap();
+        assert_eq!(ast.span, (0..5).into());
+        let AstKind::Const(Val::String(s)) = ast.kind else {
+            panic!("expected string const");
+        };
+        assert_eq!(heap.strings.get(s).map(|s| s.as_str()), Ok("hi"));
+    }
+
+    #[test]
+    fn quote_special_form_parses_as_const() {
+        let mut heap = Heap::default();
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(quote foo)", &mut heap),
+            Ok(Ast {
+                kind: AstKind::Const(Val::Symbol(symbol!("foo"))),
+                span: (0..11).into(),
+            })
+        );
+        let ast = Ast::parse_in(ModuleId::USER, "(quote (1 2))", &mut heap).unwrap();
+        assert_eq!(ast.span, (0..13).into());
+        let AstKind::Const(val) = ast.kind else {
+            panic!("expected const");
+        };
+        assert_eq!(val.formatted(&heap).to_string(), "(1 2)");
+    }
+
+    #[test]
+    fn quoted_list_preserves_nested_datums_and_keywords() {
+        let mut heap = Heap::default();
+        let ast =
+            Ast::parse_in(ModuleId::USER, r#"'(define (x 1) () "hi" 'y)"#, &mut heap).unwrap();
+        assert_eq!(ast.span, (0..26).into());
+        let AstKind::Const(val) = ast.kind else {
+            panic!("expected const");
+        };
+        assert_eq!(
+            val.formatted(&heap).to_string(),
+            r#"(define (x 1) nil "hi" (quote y))"#
+        );
+
+        let nested = Ast::parse_in(ModuleId::USER, "''x", &mut heap).unwrap();
+        assert_eq!(nested.span, (0..3).into());
+        let AstKind::Const(val) = nested.kind else {
+            panic!("expected const");
+        };
+        assert_eq!(val.formatted(&heap).to_string(), "(quote x)");
+    }
+
+    #[test]
+    fn quoted_dotted_identifiers_preserve_raw_symbols() {
+        let mut heap = Heap::default();
+        for name in ["a.b", "a..b", ".foo", "foo.", "..."] {
+            let source = format!("'{name}");
+            let expected = heap.symbols.intern(name);
+            assert_eq!(
+                Ast::parse_in(ModuleId::USER, &source, &mut heap),
+                Ok(Ast {
+                    kind: AstKind::Const(Val::Symbol(expected)),
+                    span: (0..source.len()).into(),
+                }),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn quote_wrong_arg_count_is_error() {
+        for (source, actual) in [("(quote)", 0), ("(quote a b)", 2)] {
+            assert_eq!(
+                Ast::parse_in(ModuleId::USER, source, &mut Heap::default()),
+                Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidArgCount {
+                        expected: "1",
+                        actual,
+                    },
+                    span: (0..source.len()).into(),
+                }),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn unterminated_quote_returns_error() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, " '", &mut Heap::default()),
+            Err(AstBuilderError {
+                kind: AstBuilderErrorKind::UnterminatedQuote,
+                span: (1..2).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(a '", &mut Heap::default()),
+            Err(AstBuilderError {
+                kind: AstBuilderErrorKind::UnterminatedQuote,
+                span: (3..4).into(),
             })
         );
     }

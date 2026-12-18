@@ -80,6 +80,7 @@ impl Symbol {
     pub const BEGIN: Symbol = symbol!("begin");
     pub const AND: Symbol = symbol!("and");
     pub const OR: Symbol = symbol!("or");
+    pub const QUOTE: Symbol = symbol!("quote");
 
     // Type names returned by `type-of`
     pub const NIL: Symbol = symbol!("nil");

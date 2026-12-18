@@ -20,6 +20,7 @@ pub enum ReaderErrorKind {
     UnclosedParen,
     UnterminatedString,
     InvalidEscape,
+    UnterminatedQuote,
     HeapOverflow,
 }
 
@@ -215,47 +216,61 @@ impl<'a, R: Reader> Iterator for ReaderIter<'a, R> {
     }
 }
 
+enum OpenFrame {
+    List(Span),
+    Quote(Span),
+}
+
 impl<'a, R: Reader> ReaderIter<'a, R> {
     fn read_next(&mut self) -> Result<Option<R::Value>, R::Err> {
         self.reader.reset();
-        let mut open_paren_spans: Vec<Span> = Vec::new();
+        let mut open_frames: Vec<OpenFrame> = Vec::new();
         loop {
             let Some(token) = self.tokenizer.next() else {
-                match open_paren_spans.pop() {
-                    Some(span) => {
-                        return Err(self.reader.error(
-                            ReaderErrorKind::UnclosedParen,
-                            Token {
-                                kind: TokenKind::OpenParen,
-                                span,
-                            },
-                        ));
-                    }
-                    None => return Ok(None),
+                return match open_frames.pop() {
+                    Some(OpenFrame::List(span)) => Err(self.reader.error(
+                        ReaderErrorKind::UnclosedParen,
+                        Token {
+                            kind: TokenKind::OpenParen,
+                            span,
+                        },
+                    )),
+                    Some(OpenFrame::Quote(span)) => Err(self.reader.error(
+                        ReaderErrorKind::UnterminatedQuote,
+                        Token {
+                            kind: TokenKind::Quote,
+                            span,
+                        },
+                    )),
+                    None => Ok(None),
                 };
             };
-            let maybe_atom = match token.kind {
+            let expr_completed = match token.kind {
                 TokenKind::OpenParen => {
                     self.reader.start_list(token)?;
-                    open_paren_spans.push(token.span);
-                    None
+                    open_frames.push(OpenFrame::List(token.span));
+                    false
                 }
                 TokenKind::CloseParen => {
-                    if open_paren_spans.pop().is_none() {
+                    if !matches!(open_frames.pop(), Some(OpenFrame::List(_))) {
                         return Err(self
                             .reader
                             .error(ReaderErrorKind::UnexpectedCloseParen, token));
                     }
                     self.reader.end_list(token)?;
-                    if open_paren_spans.is_empty() {
-                        return self.reader.finalize();
-                    }
-                    None
+                    true
+                }
+                TokenKind::Quote => {
+                    self.reader.start_list(token)?;
+                    self.reader.visit_atom(Atom::Identifier("quote"), token)?;
+                    open_frames.push(OpenFrame::Quote(token.span));
+                    false
                 }
                 TokenKind::String => {
                     let atom = Atom::parse_string(self.tokenizer.source(token.span))
                         .map_err(|kind| self.reader.error(kind, token))?;
-                    Some(atom)
+                    self.reader.visit_atom(atom, token)?;
+                    true
                 }
                 TokenKind::UnterminatedString => {
                     return Err(self
@@ -264,13 +279,18 @@ impl<'a, R: Reader> ReaderIter<'a, R> {
                 }
                 TokenKind::Identifier => {
                     let source = self.tokenizer.source(token.span);
-                    Some(Atom::parse_identifier(source))
+                    self.reader
+                        .visit_atom(Atom::parse_identifier(source), token)?;
+                    true
                 }
-                TokenKind::Comment => None,
+                TokenKind::Comment => false,
             };
-            if let Some(atom) = maybe_atom {
-                self.reader.visit_atom(atom, token)?;
-                if open_paren_spans.is_empty() {
+            if expr_completed {
+                while matches!(open_frames.last(), Some(OpenFrame::Quote(_))) {
+                    open_frames.pop();
+                    self.reader.end_list(token)?;
+                }
+                if open_frames.is_empty() {
                     return self.reader.finalize();
                 }
             }
@@ -585,6 +605,107 @@ mod tests {
     fn unclosed_paren_followed_by_comment_is_error() {
         assert_eq!(
             read_one(" (1 2 ; )"),
+            Some(Err(ValReadError {
+                kind: ReaderErrorKind::UnclosedParen,
+                span: (1..2).into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn quoted_atom_desugars_to_quote_list() {
+        let mut heap = Heap::default();
+        for (source, expected) in [
+            ("'foo", "(quote foo)"),
+            ("'42", "(quote 42)"),
+            ("'#true", "(quote #true)"),
+            (r#"'"hi""#, r#"(quote "hi")"#),
+        ] {
+            let val = read_one_with(source, &mut heap).unwrap().unwrap();
+            assert_eq!(val.formatted(&heap).to_string(), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn quoted_list_desugars_to_quote_list() {
+        let mut heap = Heap::default();
+        let val = read_one_with("'(a b (c))", &mut heap).unwrap().unwrap();
+        assert_eq!(val.formatted(&heap).to_string(), "(quote (a b (c)))");
+
+        let empty = read_one_with("'()", &mut heap).unwrap().unwrap();
+        assert_eq!(empty.formatted(&heap).to_string(), "(quote nil)");
+    }
+
+    #[test]
+    fn nested_quotes_desugar_to_nested_quote_lists() {
+        let mut heap = Heap::default();
+        for (source, expected) in [
+            ("''x", "(quote (quote x))"),
+            ("'(a 'b)", "(quote (a (quote b)))"),
+            ("('a 'b)", "((quote a) (quote b))"),
+        ] {
+            let val = read_one_with(source, &mut heap).unwrap().unwrap();
+            assert_eq!(val.formatted(&heap).to_string(), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn quote_skips_whitespace_and_comments_before_datum() {
+        let mut heap = Heap::default();
+        let val = read_one_with("' ; comment\n (1 2)", &mut heap)
+            .unwrap()
+            .unwrap();
+        assert_eq!(val.formatted(&heap).to_string(), "(quote (1 2))");
+    }
+
+    #[test]
+    fn adjacent_quoted_expressions_return_separate_values() {
+        let mut heap = Heap::default();
+        let values: Vec<_> = ValReader::new(&mut heap).iter("'a'b c'd").collect();
+        let formatted: Vec<_> = values
+            .into_iter()
+            .map(|res| res.unwrap().formatted(&heap).to_string())
+            .collect();
+        assert_eq!(formatted, vec!["(quote a)", "(quote b)", "c", "(quote d)"]);
+    }
+
+    #[test]
+    fn dangling_quote_at_eof_reports_unterminated_quote() {
+        for (source, span) in [
+            (" '", 1..2),
+            (" ''", 2..3),
+            ("(a '", 3..4),
+            ("' ; comment", 0..1),
+        ] {
+            assert_eq!(
+                read_one(source),
+                Some(Err(ValReadError {
+                    kind: ReaderErrorKind::UnterminatedQuote,
+                    span: span.into(),
+                })),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn quote_followed_by_close_paren_reports_unexpected_close_paren() {
+        for (source, span) in [("')", 1..2), ("(a ')", 4..5)] {
+            assert_eq!(
+                read_one(source),
+                Some(Err(ValReadError {
+                    kind: ReaderErrorKind::UnexpectedCloseParen,
+                    span: span.into(),
+                })),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn unclosed_list_inside_quote_reports_unclosed_paren() {
+        assert_eq!(
+            read_one("'(1 2"),
             Some(Err(ValReadError {
                 kind: ReaderErrorKind::UnclosedParen,
                 span: (1..2).into(),
