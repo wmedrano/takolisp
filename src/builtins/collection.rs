@@ -10,7 +10,7 @@ use crate::{
 pub static LEN_FN: NativeFunction = NativeFunction::new(
     "len",
     len_fn,
-    "(len coll)\nReturn the number of elements in a list or vec, or characters in a string.",
+    "(len coll)\nReturn the number of elements in a list or vec, or UTF-8 bytes in a string.",
 );
 pub static EMPTY_FN: NativeFunction = NativeFunction::new(
     "empty?",
@@ -35,7 +35,7 @@ pub static REST_FN: NativeFunction = NativeFunction::new(
 pub static NTH_FN: NativeFunction = NativeFunction::new(
     "nth",
     nth_fn,
-    "(nth coll index)\nReturn the 0-based element of a list or vec, or single-character string at index.",
+    "(nth coll index)\nReturn the 0-based element of a list or vec, or single-character string at UTF-8 byte offset index.",
 );
 pub static CONCAT_FN: NativeFunction = NativeFunction::new(
     "concat",
@@ -97,7 +97,7 @@ fn len_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             len
         }
         Val::Vec(handle) => heap.vecs.get(*handle)?.len(),
-        Val::String(handle) => heap.strings.get(*handle)?.chars().count(),
+        Val::String(handle) => heap.strings.get(*handle)?.len(),
         _ => {
             return Err(VmErrorKind::InvalidType {
                 expected: "list, vec, or string",
@@ -232,17 +232,23 @@ fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         }
         Val::String(handle) => {
             let s = heap.strings.get(*handle)?;
-            if let Ok(idx) = usize::try_from(index)
-                && let Some(ch) = s.chars().nth(idx)
-            {
-                let mut buf = [0u8; 4];
-                let ch_str = SmolStr::new(ch.encode_utf8(&mut buf));
-                return Ok(Val::String(heap.strings.insert(ch_str)?));
-            }
-            Err(VmErrorKind::IndexOutOfBounds {
-                index,
-                len: s.chars().count(),
-            })
+            let idx = checked_index(index, s.len())?;
+            let Some(tail) = s.get(idx..) else {
+                std::hint::cold_path();
+                return Err(VmErrorKind::InvalidValue {
+                    expected: "UTF-8 character boundary",
+                    actual: Val::Int(index),
+                });
+            };
+            let ch = tail.chars().next().ok_or_else(|| {
+                std::hint::cold_path();
+                VmErrorKind::IndexOutOfBounds {
+                    index,
+                    len: s.len(),
+                }
+            })?;
+            let ch_str = SmolStr::new(&tail[..ch.len_utf8()]);
+            Ok(Val::String(heap.strings.insert(ch_str)?))
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "list, vec, or string",
@@ -284,14 +290,14 @@ mod tests {
     use crate::{Vm, error::assert_vm_err};
 
     #[test]
-    fn collection_length_counts_list_vec_and_unicode_string_elements() {
+    fn collection_length_counts_list_vec_elements_and_utf8_string_bytes() {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(len (list))"), Ok(Val::Int(0)));
         assert_eq!(vm.eval_str("(len (list 1 2 3))"), Ok(Val::Int(3)));
         assert_eq!(vm.eval_str("(len (vec))"), Ok(Val::Int(0)));
         assert_eq!(vm.eval_str("(len (vec 1 2 3))"), Ok(Val::Int(3)));
         assert_eq!(vm.eval_str(r#"(len "")"#), Ok(Val::Int(0)));
-        assert_eq!(vm.eval_str(r#"(len "héllo 🐙")"#), Ok(Val::Int(7)));
+        assert_eq!(vm.eval_str(r#"(len "héllo 🐙")"#), Ok(Val::Int(11)));
     }
 
     #[test]
@@ -448,7 +454,7 @@ mod tests {
             panic!("expected string");
         };
         assert_eq!(vm.heap().strings.get(ch).map(SmolStr::as_str), Ok("é"));
-        let Val::String(ch) = vm.eval_str(r#"(nth "héllo 🐙" 6)"#).unwrap() else {
+        let Val::String(ch) = vm.eval_str(r#"(nth "héllo 🐙" 7)"#).unwrap() else {
             panic!("expected string");
         };
         assert_eq!(vm.heap().strings.get(ch).map(SmolStr::as_str), Ok("🐙"));
@@ -480,6 +486,29 @@ mod tests {
         assert_vm_err!(
             vm.eval_str(r#"(nth "ab" 2)"#),
             VmErrorKind::IndexOutOfBounds { index: 2, len: 2 }
+        );
+        assert_vm_err!(
+            vm.eval_str(r#"(nth "héllo 🐙" 11)"#),
+            VmErrorKind::IndexOutOfBounds { index: 11, len: 11 }
+        );
+    }
+
+    #[test]
+    fn nth_with_non_char_boundary_byte_offset_returns_invalid_value_error() {
+        let mut vm = Vm::new();
+        assert_vm_err!(
+            vm.eval_str(r#"(nth "héllo 🐙" 2)"#),
+            VmErrorKind::InvalidValue {
+                expected: "UTF-8 character boundary",
+                actual: Val::Int(2),
+            }
+        );
+        assert_vm_err!(
+            vm.eval_str(r#"(nth "héllo 🐙" 8)"#),
+            VmErrorKind::InvalidValue {
+                expected: "UTF-8 character boundary",
+                actual: Val::Int(8),
+            }
         );
     }
 

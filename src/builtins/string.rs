@@ -10,7 +10,7 @@ use crate::{
 pub static STR_SLICE_FN: NativeFunction = NativeFunction::new(
     "str-slice",
     str_slice_fn,
-    "(str-slice s start [end])\nReturn the substring of s from character index start to end (defaulting to the end of s).",
+    "(str-slice s start [end])\nReturn the substring of s from UTF-8 byte offset start to end (defaulting to the end of s).",
 );
 pub static STR_SPLIT_FN: NativeFunction = NativeFunction::new(
     "str-split",
@@ -50,23 +50,40 @@ fn str_slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let start = start_val.try_as_int()?;
     let end = end_val.map(Val::try_as_int).transpose()?;
 
-    let char_len = s.chars().count();
-    let start_idx = checked_slice_bound(start, char_len)?;
+    let byte_len = s.len();
+    let start_idx = checked_slice_bound(start, byte_len)?;
     let end_idx = match end {
-        Some(end) => checked_slice_bound(end, char_len)?,
-        None => char_len,
+        Some(end) => checked_slice_bound(end, byte_len)?,
+        None => byte_len,
     };
 
     if start_idx > end_idx {
+        std::hint::cold_path();
         return Err(VmErrorKind::InvalidValue {
             expected: "start <= end",
             actual: Val::Int(start),
         });
     }
 
-    let start_byte = s.char_indices().nth(start_idx).map_or(s.len(), |(b, _)| b);
-    let end_byte = s.char_indices().nth(end_idx).map_or(s.len(), |(b, _)| b);
-    let slice = SmolStr::new(&s[start_byte..end_byte]);
+    if !s.is_char_boundary(start_idx) {
+        std::hint::cold_path();
+        return Err(VmErrorKind::InvalidValue {
+            expected: "UTF-8 character boundary",
+            actual: Val::Int(start),
+        });
+    }
+
+    if let Some(end) = end
+        && !s.is_char_boundary(end_idx)
+    {
+        std::hint::cold_path();
+        return Err(VmErrorKind::InvalidValue {
+            expected: "UTF-8 character boundary",
+            actual: Val::Int(end),
+        });
+    }
+
+    let slice = SmolStr::new(&s[start_idx..end_idx]);
     Ok(Val::String(heap.strings.insert(slice)?))
 }
 
@@ -131,15 +148,17 @@ mod tests {
     }
 
     #[test]
-    fn string_slice_extracts_char_indexed_substring() {
+    fn string_slice_extracts_byte_indexed_substring() {
         let mut vm = Vm::new();
         assert_eq!(eval_string(&mut vm, r#"(str-slice "hello" 1 4)"#), "ell");
         assert_eq!(eval_string(&mut vm, r#"(str-slice "hello" 2)"#), "llo");
         assert_eq!(eval_string(&mut vm, r#"(str-slice "hello" 5 5)"#), "");
         assert_eq!(
-            eval_string(&mut vm, r#"(str-slice "héllo 🐙" 1 7)"#),
+            eval_string(&mut vm, r#"(str-slice "héllo 🐙" 1 11)"#),
             "éllo 🐙"
         );
+        assert_eq!(eval_string(&mut vm, r#"(str-slice "héllo 🐙" 1 3)"#), "é");
+        assert_eq!(eval_string(&mut vm, r#"(str-slice "héllo 🐙" 7)"#), "🐙");
     }
 
     #[test]
@@ -152,6 +171,36 @@ mod tests {
         assert_vm_err!(
             vm.eval_str(r#"(str-slice "hello" 0 6)"#),
             VmErrorKind::IndexOutOfBounds { index: 6, len: 5 }
+        );
+        assert_vm_err!(
+            vm.eval_str(r#"(str-slice "héllo 🐙" 0 12)"#),
+            VmErrorKind::IndexOutOfBounds { index: 12, len: 11 }
+        );
+    }
+
+    #[test]
+    fn string_slice_with_non_char_boundary_returns_invalid_value_error() {
+        let mut vm = Vm::new();
+        assert_vm_err!(
+            vm.eval_str(r#"(str-slice "héllo 🐙" 2)"#),
+            VmErrorKind::InvalidValue {
+                expected: "UTF-8 character boundary",
+                actual: Val::Int(2),
+            }
+        );
+        assert_vm_err!(
+            vm.eval_str(r#"(str-slice "héllo 🐙" 0 2)"#),
+            VmErrorKind::InvalidValue {
+                expected: "UTF-8 character boundary",
+                actual: Val::Int(2),
+            }
+        );
+        assert_vm_err!(
+            vm.eval_str(r#"(str-slice "héllo 🐙" 0 8)"#),
+            VmErrorKind::InvalidValue {
+                expected: "UTF-8 character boundary",
+                actual: Val::Int(8),
+            }
         );
     }
 
