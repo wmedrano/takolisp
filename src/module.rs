@@ -5,6 +5,8 @@ use std::{
 
 use crate::val::{Symbol, SymbolTable, Val};
 
+// TODO: Refactor `ModuleId` to avoid exposing raw normalized filesystem paths
+// (for example, to runtime introspection APIs such as `meta.modules`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ModuleId {
     Internal(Symbol),
@@ -35,6 +37,7 @@ impl std::fmt::Display for ModuleId {
 
 impl ModuleId {
     pub const GLOBAL: Self = Self::Internal(Symbol::GLOBAL);
+    pub const META: Self = Self::Internal(Symbol::META);
     pub const USER: Self = Self::Internal(Symbol::USER);
 
     pub fn internal(name: impl Into<Symbol>) -> Self {
@@ -146,6 +149,13 @@ impl Module {
 
     pub fn import(&mut self, symbol: Symbol, module: ModuleId) -> Option<ModuleId> {
         self.imports.insert(symbol, module)
+    }
+
+    pub fn bindings(&self) -> impl Iterator<Item = (Symbol, Val)> {
+        self.globals
+            .iter()
+            .filter(|(_, val)| !matches!(val, Val::Undefined))
+            .map(|(&sym, &val)| (sym, val))
     }
 
     pub fn values(&self) -> impl Iterator<Item = Val> {
@@ -292,5 +302,20 @@ mod tests {
         file_mod.set_load_state(LoadState::Unloaded);
         assert_eq!(file_mod.load_state(), LoadState::Unloaded);
         assert!(!file_mod.is_loaded());
+    }
+
+    #[test]
+    fn bindings_yields_only_defined_globals() {
+        let mut module = Module::new(ModuleId::USER);
+        let a = symbol!("a");
+        let b = symbol!("b");
+        let c = symbol!("c");
+        module.insert(a, Val::Int(1));
+        module.insert(b, Val::Nil);
+        module.insert(c, Val::Undefined);
+
+        let mut bindings: Vec<(Symbol, Val)> = module.bindings().collect();
+        bindings.sort_by_key(|(sym, _)| sym.to_string());
+        assert_eq!(bindings, vec![(a, Val::Int(1)), (b, Val::Nil)]);
     }
 }

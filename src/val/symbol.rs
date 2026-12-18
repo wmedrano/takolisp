@@ -96,6 +96,7 @@ impl Symbol {
 
     // Built-in module names
     pub(crate) const GLOBAL: Symbol = symbol!("global");
+    pub(crate) const META: Symbol = symbol!("meta");
     pub(crate) const USER: Symbol = symbol!("user");
 }
 
@@ -184,6 +185,8 @@ impl std::fmt::Debug for Symbol {
 const MAX_INLINE_LEN: usize = 7;
 
 const STATIC_SYMBOLS: &[&str] = &[
+    "bindings",
+    "docstring",
     "set-car!",
     "set-cdr!",
     "str-contains?",
@@ -332,6 +335,8 @@ mod tests {
         let mut table = SymbolTable::new();
         let empty = SymbolTable::new();
         for name in [
+            "bindings",
+            "docstring",
             "set-car!",
             "set-cdr!",
             "str-contains?",

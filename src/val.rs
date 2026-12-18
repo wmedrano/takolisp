@@ -141,6 +141,20 @@ impl Val {
     }
 
     #[inline]
+    pub(crate) fn try_as_symbol(&self) -> Result<Symbol, VmErrorKind> {
+        match self {
+            Val::Symbol(sym) => Ok(*sym),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "symbol",
+                    actual: *self,
+                })
+            }
+        }
+    }
+
+    #[inline]
     pub(crate) fn try_as_vec_mut<'a>(
         &self,
         vecs: &'a mut Slab<Vec<Val>>,

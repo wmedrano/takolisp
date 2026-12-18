@@ -54,6 +54,9 @@ impl Vm {
         let mut global_module = Module::new(ModuleId::GLOBAL);
         builtins::register(&mut global_module, &mut vm.heap);
         vm.heap.modules.insert(ModuleId::GLOBAL, global_module);
+        let mut meta_module = Module::new(ModuleId::META);
+        builtins::meta::register(&mut meta_module, &mut vm.heap);
+        vm.heap.modules.insert(ModuleId::META, meta_module);
         vm.module_or_init(&ModuleId::USER);
         vm
     }

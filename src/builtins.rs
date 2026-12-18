@@ -7,6 +7,7 @@ use crate::{
 mod collection;
 mod io;
 mod math;
+pub mod meta;
 mod pair;
 mod string;
 mod types;
@@ -122,13 +123,13 @@ pub(crate) fn write_val_unquoted(out: &mut impl std::fmt::Write, heap: &Heap, va
 mod tests {
     use smol_str::SmolStr;
 
-    use crate::val::Symbol;
+    use crate::{symbol, val::Symbol};
 
     use super::*;
 
     #[test]
     fn all_builtins_have_matching_docstrings() {
-        for &func in BUILTINS {
+        for &func in BUILTINS.iter().chain(meta::BUILTINS) {
             let name = func.name();
             assert!(!name.is_empty(), "builtin has an empty name");
             let doc = func.docstring();
@@ -149,7 +150,7 @@ mod tests {
 
     #[test]
     fn all_builtins_do_not_require_heap_allocation() {
-        for func in BUILTINS {
+        for func in BUILTINS.iter().chain(meta::BUILTINS) {
             let name = func.name();
             let sym = Symbol::try_inline(name)
                 .unwrap_or_else(|| panic!("builtin `{name}` should fit inline or static"));
@@ -204,6 +205,14 @@ mod tests {
         );
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            meta::BINDINGS_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            meta::DOCSTRING_FN.eval(&mut heap, &[foreign, Val::Symbol(symbol!("x"))]),
             Err(VmErrorKind::InvalidHandle)
         );
     }
@@ -294,6 +303,27 @@ mod tests {
         );
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[foreign_closure, foreign_closure]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            meta::DOCSTRING_FN.eval(&mut heap, std::slice::from_ref(&foreign_fn)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            meta::DOCSTRING_FN.eval(&mut heap, std::slice::from_ref(&foreign_closure)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+
+        let dangling_closure = Val::ClosureFunction(
+            heap.closure_functions
+                .insert(ClosureFunction {
+                    bytecode: bytecode_handle,
+                    upvalues: Box::default(),
+                })
+                .unwrap(),
+        );
+        assert_eq!(
+            meta::DOCSTRING_FN.eval(&mut heap, std::slice::from_ref(&dangling_closure)),
             Err(VmErrorKind::InvalidHandle)
         );
     }
