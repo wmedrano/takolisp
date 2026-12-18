@@ -215,10 +215,16 @@ impl<'a> Compiler<'a> {
                 if !is_top_level {
                     return Err(CompilerError::ImportNotAtTopLevel);
                 }
+                if !self.modules.contains_key(&self.module) {
+                    return Err(CompilerError::ModuleNotFound(self.module.clone()));
+                }
+                if matches!(module, ModuleId::Internal(_)) && !self.modules.contains_key(module) {
+                    return Err(CompilerError::ModuleNotFound(module.clone()));
+                }
                 let current_module = self
                     .modules
                     .get_mut(&self.module)
-                    .ok_or_else(|| CompilerError::ModuleNotFound(self.module.clone()))?;
+                    .expect("checked module exists");
                 match current_module.get_import(alias) {
                     Some(existing) if existing == module => {}
                     None => {
@@ -344,7 +350,9 @@ impl<'a> Compiler<'a> {
             } => self.compile_lambda(*name, parameters.clone(), body)?,
             AstKind::Let { bindings, body } => return self.compile_let(bindings, body, tail_call),
             AstKind::Import { module, .. } => {
-                self.push(Instruction::EnsureLoaded(module.clone()));
+                if matches!(module, ModuleId::File(_)) {
+                    self.push(Instruction::EnsureLoaded(module.clone()));
+                }
                 self.compile_const(Val::Nil);
             }
         }
@@ -1441,6 +1449,44 @@ mod tests {
     }
 
     #[test]
+    fn internal_import_sets_alias_and_returns_nil_without_ensure_loaded() {
+        let mut heap = Heap::default();
+        let math_id = ModuleId::internal(symbol!("math"));
+        let mut modules = HashMap::from([(math_id.clone(), Module::new(math_id.clone()))]);
+        let current = ModuleId::USER;
+        let expr = Ast::parse_in(current.clone(), "(import math as m)", &mut heap).unwrap();
+        let instructions = Compiler::for_module(current.clone(), &mut modules, &mut heap)
+            .compile_to_instructions(&expr)
+            .unwrap();
+
+        assert_eq!(
+            modules.get(&current).unwrap().get_import(&symbol!("m")),
+            Some(&math_id)
+        );
+        assert_eq!(
+            instructions,
+            vec![Instruction::PushConst(Val::Nil), Instruction::Return]
+        );
+    }
+
+    #[test]
+    fn internal_import_of_missing_module_returns_module_not_found() {
+        let mut heap = Heap::default();
+        let mut modules = HashMap::new();
+        let current = ModuleId::USER;
+        let expr = Ast::parse_in(current.clone(), "(import missing)", &mut heap).unwrap();
+        let res =
+            Compiler::for_module(current, &mut modules, &mut heap).compile_to_instructions(&expr);
+
+        assert_eq!(
+            res,
+            Err(CompilerError::ModuleNotFound(ModuleId::internal(symbol!(
+                "missing"
+            ))))
+        );
+    }
+
+    #[test]
     fn import_returns_module_not_found_if_current_module_missing() {
         let mut heap = Heap::default();
         let mut modules = HashMap::new();
@@ -1595,6 +1641,27 @@ mod tests {
     }
 
     #[test]
+    fn lookup_resolves_internal_module_alias_via_imports() {
+        let mut heap = Heap::default();
+        let math_id = ModuleId::internal(symbol!("math"));
+        let mut modules = HashMap::from([(math_id.clone(), Module::new(math_id.clone()))]);
+        let current = ModuleId::USER;
+        let expr = Ast::parse_in(current.clone(), "(import math as m) m.add", &mut heap).unwrap();
+        let instructions = Compiler::for_module(current, &mut modules, &mut heap)
+            .compile_to_instructions(&expr)
+            .unwrap();
+
+        assert_eq!(
+            instructions,
+            vec![
+                Instruction::PushConst(Val::Nil),
+                Instruction::Lookup(math_id, symbol!("add")),
+                Instruction::Return,
+            ]
+        );
+    }
+
+    #[test]
     fn non_top_level_import_returns_error() {
         for source in [
             r#"(if #true (import "lib/math.tl"))"#,
@@ -1604,6 +1671,7 @@ mod tests {
             r#"(begin (import "lib/math.tl"))"#,
             r#"(and (import "lib/math.tl"))"#,
             r#"(or (import "lib/math.tl"))"#,
+            "(if #true (import math))",
         ] {
             let mut heap = Heap::default();
             let mut modules = HashMap::new();

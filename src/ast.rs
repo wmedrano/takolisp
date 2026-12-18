@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use crate::{
     Heap, ModuleId,
     reader::{Atom, Reader, ReaderErrorKind},
@@ -410,16 +412,16 @@ impl AstKind {
         module: &ModuleId,
         heap: &mut Heap,
     ) -> Result<AstKind, AstBuilderError> {
-        let (path_expr, alias_expr) = match args {
-            [path] => (path, None),
-            [path, as_kw, alias] => {
+        let (target_expr, alias_expr) = match args {
+            [target] => (target, None),
+            [target, as_kw, alias] => {
                 if !matches!(as_kw.kind, SExprKind::Ident(kw) if kw == Symbol::AS) {
                     return Err(AstBuilderError {
                         kind: AstBuilderErrorKind::InvalidImport,
                         span: as_kw.span,
                     });
                 }
-                (path, Some(alias))
+                (target, Some(alias))
             }
             _ => {
                 return Err(AstBuilderError {
@@ -432,55 +434,65 @@ impl AstKind {
             }
         };
 
-        let SExprKind::Const(Val::String(path_handle)) = &path_expr.kind else {
-            return Err(AstBuilderError {
-                kind: AstBuilderErrorKind::InvalidImport,
-                span: path_expr.span,
-            });
-        };
-        let path = heap
-            .strings
-            .get(*path_handle)
-            .map_err(|_| AstBuilderError {
-                kind: AstBuilderErrorKind::InvalidHandle,
-                span: path_expr.span,
-            })?
-            .clone();
-
-        let alias = match alias_expr {
-            Some(expr) => {
-                let SExprKind::Ident(alias) = expr.kind else {
-                    return Err(AstBuilderError {
-                        kind: AstBuilderErrorKind::InvalidImport,
-                        span: expr.span,
-                    });
-                };
-                alias
-            }
-            None => {
-                let Some(stem) = std::path::Path::new(path.as_str())
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .filter(|s| !s.is_empty())
-                else {
-                    return Err(AstBuilderError {
-                        kind: AstBuilderErrorKind::InvalidImport,
-                        span: path_expr.span,
-                    });
-                };
-                heap.symbols.intern(stem)
-            }
+        let parse_explicit_alias = |alias_expr: Option<&SExpr>| match alias_expr {
+            Some(expr) => match expr.kind {
+                SExprKind::Ident(alias) => Ok(Some(alias)),
+                _ => Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidImport,
+                    span: expr.span,
+                }),
+            },
+            None => Ok(None),
         };
 
-        let import_path = std::path::Path::new(path.as_str());
-        let resolved_module = match module {
-            ModuleId::File(current_file) if import_path.is_relative() => {
-                match current_file.parent() {
-                    Some(parent) => ModuleId::file(parent.join(import_path)),
-                    None => ModuleId::file(import_path),
-                }
+        let (resolved_module, alias) = match &target_expr.kind {
+            SExprKind::Ident(name) => {
+                let alias = parse_explicit_alias(alias_expr)?.unwrap_or(*name);
+                (ModuleId::internal(*name), alias)
             }
-            _ => ModuleId::file(import_path),
+            SExprKind::Const(Val::String(path_handle)) => {
+                let path = heap
+                    .strings
+                    .get(*path_handle)
+                    .map_err(|_| AstBuilderError {
+                        kind: AstBuilderErrorKind::InvalidHandle,
+                        span: target_expr.span,
+                    })?
+                    .clone();
+                let import_path = Path::new(path.as_str());
+                let alias = match parse_explicit_alias(alias_expr)? {
+                    Some(alias) => alias,
+                    None => {
+                        let Some(stem) = import_path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| !s.is_empty())
+                        else {
+                            return Err(AstBuilderError {
+                                kind: AstBuilderErrorKind::InvalidImport,
+                                span: target_expr.span,
+                            });
+                        };
+                        heap.symbols.intern(stem)
+                    }
+                };
+                let resolved_module = match module {
+                    ModuleId::File(current_file) if import_path.is_relative() => {
+                        match current_file.parent() {
+                            Some(parent) => ModuleId::file(parent.join(import_path)),
+                            None => ModuleId::file(import_path),
+                        }
+                    }
+                    _ => ModuleId::file(import_path),
+                };
+                (resolved_module, alias)
+            }
+            _ => {
+                return Err(AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidImport,
+                    span: target_expr.span,
+                });
+            }
         };
 
         Ok(AstKind::Import {
@@ -614,7 +626,7 @@ impl std::fmt::Display for AstBuilderErrorKind {
             Self::InvalidLetBindings => f.write_str("invalid let bindings"),
             Self::InvalidDefineTarget => f.write_str("invalid define target"),
             Self::InvalidImport => {
-                f.write_str("invalid import, expected (import \"path\" [as alias])")
+                f.write_str("invalid import, expected (import \"path\"|module [as alias])")
             }
             Self::InvalidLookup => f.write_str("invalid qualified lookup, expected alias.name"),
             Self::HeapOverflow => f.write_str("heap overflow"),
@@ -1426,6 +1438,48 @@ mod tests {
     }
 
     #[test]
+    fn import_symbol_parses_internal_module_with_default_alias() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(import math)", &mut Heap::default()),
+            Ok(Ast {
+                kind: AstKind::Import {
+                    module: ModuleId::internal(symbol!("math")),
+                    alias: symbol!("math"),
+                },
+                span: (0..13).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(
+                ModuleId::file("dir/sub/main.tl"),
+                "(import math)",
+                &mut Heap::default(),
+            ),
+            Ok(Ast {
+                kind: AstKind::Import {
+                    module: ModuleId::internal(symbol!("math")),
+                    alias: symbol!("math"),
+                },
+                span: (0..13).into(),
+            })
+        );
+    }
+
+    #[test]
+    fn import_symbol_with_explicit_alias_parses_internal_module() {
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(import math as m)", &mut Heap::default()),
+            Ok(Ast {
+                kind: AstKind::Import {
+                    module: ModuleId::internal(symbol!("math")),
+                    alias: symbol!("m"),
+                },
+                span: (0..18).into(),
+            })
+        );
+    }
+
+    #[test]
     fn import_with_wrong_arg_count_returns_invalid_arg_count() {
         assert_eq!(
             Ast::parse_in(ModuleId::USER, "(import)", &mut Heap::default()),
@@ -1451,15 +1505,32 @@ mod tests {
                 span: (0..28).into(),
             })
         );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(import math m)", &mut Heap::default()),
+            Err(AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidArgCount {
+                    expected: "1 or 3",
+                    actual: 2,
+                },
+                span: (0..15).into(),
+            })
+        );
     }
 
     #[test]
     fn import_with_invalid_path_or_alias_returns_invalid_import() {
         assert_eq!(
-            Ast::parse_in(ModuleId::USER, "(import file)", &mut Heap::default()),
+            Ast::parse_in(ModuleId::USER, "(import 123)", &mut Heap::default()),
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidImport,
-                span: (8..12).into(),
+                span: (8..11).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(import a.b)", &mut Heap::default()),
+            Err(AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidImport,
+                span: (8..11).into(),
             })
         );
         assert_eq!(
@@ -1482,6 +1553,13 @@ mod tests {
             Err(AstBuilderError {
                 kind: AstBuilderErrorKind::InvalidImport,
                 span: (29..30).into(),
+            })
+        );
+        assert_eq!(
+            Ast::parse_in(ModuleId::USER, "(import math as a.b)", &mut Heap::default()),
+            Err(AstBuilderError {
+                kind: AstBuilderErrorKind::InvalidImport,
+                span: (16..19).into(),
             })
         );
         assert_eq!(

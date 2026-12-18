@@ -1488,6 +1488,111 @@ mod tests {
     }
 
     #[test]
+    fn internal_import_allows_qualified_lookup_with_default_alias() {
+        let mut vm = Vm::new();
+        let math_mod = ModuleId::internal(symbol!("math"));
+        vm.eval_str_in(math_mod, "(define inc (lambda (x) (+ x 1)))")
+            .unwrap();
+
+        assert_eq!(vm.eval_str("(import math) (math.inc 41)"), Ok(Val::Int(42)));
+    }
+
+    #[test]
+    fn internal_import_allows_qualified_lookup_with_explicit_alias() {
+        let mut vm = Vm::new();
+        let math_mod = ModuleId::internal(symbol!("math"));
+        vm.eval_str_in(math_mod, "(define inc (lambda (x) (+ x 1)))")
+            .unwrap();
+
+        assert_eq!(
+            vm.eval_str("(import math as m) (m.inc 41)"),
+            Ok(Val::Int(42))
+        );
+    }
+
+    #[test]
+    fn internal_import_allows_importing_global_module() {
+        let mut vm = Vm::new();
+        assert_eq!(
+            vm.eval_str("(import global as g) (define + 10) (g.+ + 5)"),
+            Ok(Val::Int(15))
+        );
+    }
+
+    #[test]
+    fn internal_import_of_missing_module_returns_module_not_found() {
+        let mut vm = Vm::new();
+        assert_vm_err!(
+            vm.eval_str("(import missing)"),
+            VmErrorKind::ModuleNotFound(ModuleId::internal(symbol!("missing")))
+        );
+
+        let err = vm.eval_str("(import nonexistent_module)").unwrap_err();
+        assert_eq!(
+            err.formatted(&vm).to_string(),
+            "module not found: nonexistent_module"
+        );
+    }
+
+    #[test]
+    fn reimporting_same_internal_module_under_same_alias_is_allowed() {
+        let mut vm = Vm::new();
+        let math_mod = ModuleId::internal(symbol!("math"));
+        vm.eval_str_in(math_mod, "(define inc (lambda (x) (+ x 1)))")
+            .unwrap();
+
+        assert_eq!(vm.eval_str("(import math as m)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(import math as m) (m.inc 1)"), Ok(Val::Int(2)));
+    }
+
+    #[test]
+    fn importing_different_internal_module_under_existing_alias_is_error() {
+        let mut vm = Vm::new();
+        let math_mod = ModuleId::internal(symbol!("math"));
+        let other_mod = ModuleId::internal(symbol!("other"));
+        vm.eval_str_in(math_mod.clone(), "(define inc (lambda (x) (+ x 1)))")
+            .unwrap();
+        vm.eval_str_in(other_mod.clone(), "(define inc (lambda (x) (+ x 2)))")
+            .unwrap();
+
+        vm.eval_str("(import math as m)").unwrap();
+        assert_vm_err!(
+            vm.eval_str("(import other as m)"),
+            VmErrorKind::ImportAliasConflict {
+                alias: symbol!("m"),
+                existing: math_mod,
+                new: other_mod,
+            }
+        );
+        assert_eq!(
+            vm.eval_str("(m.inc 1)"),
+            Ok(Val::Int(2)),
+            "original alias is preserved"
+        );
+    }
+
+    #[test]
+    fn file_module_can_import_internal_module() {
+        let mut vm = Vm::new();
+        let math_mod = ModuleId::internal(symbol!("math"));
+        vm.eval_str_in(math_mod, "(define inc (lambda (x) (+ x 1)))")
+            .unwrap();
+
+        let path = std::env::temp_dir().join(format!(
+            "takolisp_file_imports_internal_test_{}.tl",
+            std::process::id()
+        ));
+        std::fs::write(&path, "(import math as m) (define res (m.inc 41))").unwrap();
+        let import_src = format!(
+            r#"(import "{}" as app) app.res"#,
+            path.display().to_string().replace('\\', "\\\\")
+        );
+        let result = vm.eval_str(&import_src);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(result, Ok(Val::Int(42)));
+    }
+
+    #[test]
     fn evaluating_invalid_syntax_returns_parse_error() {
         let mut vm = Vm::new();
         assert_vm_err!(vm.eval_str(".foo"), matches VmErrorKind::ParseError { .. });
