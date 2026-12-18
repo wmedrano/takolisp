@@ -36,6 +36,7 @@ impl std::fmt::Display for ModuleId {
 }
 
 impl ModuleId {
+    pub const FS: Self = Self::Internal(Symbol::FS);
     pub const GLOBAL: Self = Self::Internal(Symbol::GLOBAL);
     pub const META: Self = Self::Internal(Symbol::META);
     pub const USER: Self = Self::Internal(Symbol::USER);

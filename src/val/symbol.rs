@@ -95,6 +95,7 @@ impl Symbol {
     pub const FN: Symbol = symbol!("fn");
 
     // Built-in module names
+    pub(crate) const FS: Symbol = symbol!("fs");
     pub(crate) const GLOBAL: Symbol = symbol!("global");
     pub(crate) const META: Symbol = symbol!("meta");
     pub(crate) const USER: Symbol = symbol!("user");

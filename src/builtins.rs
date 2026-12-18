@@ -5,6 +5,7 @@ use crate::{
 };
 
 mod collection;
+pub mod fs;
 mod io;
 mod math;
 pub mod meta;
@@ -129,7 +130,7 @@ mod tests {
 
     #[test]
     fn all_builtins_have_matching_docstrings() {
-        for &func in BUILTINS.iter().chain(meta::BUILTINS) {
+        for &func in BUILTINS.iter().chain(fs::BUILTINS).chain(meta::BUILTINS) {
             let name = func.name();
             assert!(!name.is_empty(), "builtin has an empty name");
             let doc = func.docstring();
@@ -150,7 +151,7 @@ mod tests {
 
     #[test]
     fn all_builtins_do_not_require_heap_allocation() {
-        for func in BUILTINS.iter().chain(meta::BUILTINS) {
+        for func in BUILTINS.iter().chain(fs::BUILTINS).chain(meta::BUILTINS) {
             let name = func.name();
             let sym = Symbol::try_inline(name)
                 .unwrap_or_else(|| panic!("builtin `{name}` should fit inline or static"));
@@ -213,6 +214,21 @@ mod tests {
         );
         assert_eq!(
             meta::DOCSTRING_FN.eval(&mut heap, &[foreign, Val::Symbol(symbol!("x"))]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            fs::READ_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+
+        let valid = Val::String(heap.strings.insert(SmolStr::new("ok")).unwrap());
+        let foreign_after = Val::String(other_heap.strings.insert(SmolStr::new("other")).unwrap());
+        assert_eq!(
+            fs::WRITE_FN.eval(&mut heap, &[foreign_after, valid]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            fs::WRITE_FN.eval(&mut heap, &[valid, foreign_after]),
             Err(VmErrorKind::InvalidHandle)
         );
     }

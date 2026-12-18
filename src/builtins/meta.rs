@@ -262,7 +262,10 @@ mod tests {
     fn modules_on_fresh_vm_returns_sorted_builtin_modules() {
         let mut vm = Vm::new();
         let mods = vm.eval_str("(import meta) (meta.modules)").unwrap();
-        assert_eq!(mods.formatted(vm.heap()).to_string(), "(global meta user)");
+        assert_eq!(
+            mods.formatted(vm.heap()).to_string(),
+            "(fs global meta user)"
+        );
     }
 
     #[test]
@@ -290,7 +293,7 @@ mod tests {
 
         let mods = res.unwrap();
         let expected_list = format!(
-            "(alpha global meta user zeta {:?} {:?})",
+            "(alpha fs global meta user zeta {:?} {:?})",
             path_a.to_string_lossy(),
             path_b.to_string_lossy()
         );
@@ -659,7 +662,10 @@ mod tests {
         vm.eval_str_in(ModuleId::file("lib/unloaded.tl"), "(define x 1)")
             .unwrap();
         let mods = vm.eval_str("(import meta) (meta.modules)").unwrap();
-        assert_eq!(mods.formatted(vm.heap()).to_string(), "(global meta user)");
+        assert_eq!(
+            mods.formatted(vm.heap()).to_string(),
+            "(fs global meta user)"
+        );
     }
 
     #[test]
@@ -676,7 +682,10 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         assert_vm_err!(import_res, matches VmErrorKind::ModuleLoadError { .. });
-        assert_eq!(mods.formatted(vm.heap()).to_string(), "(global meta user)");
+        assert_eq!(
+            mods.formatted(vm.heap()).to_string(),
+            "(fs global meta user)"
+        );
     }
 
     #[test]
@@ -736,10 +745,13 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
 
-        assert_eq!(seen.formatted(vm.heap()).to_string(), "(global meta user)");
+        assert_eq!(
+            seen.formatted(vm.heap()).to_string(),
+            "(fs global meta user)"
+        );
         assert_eq!(
             after.formatted(vm.heap()).to_string(),
-            format!("(global meta user {:?})", path.to_string_lossy())
+            format!("(fs global meta user {:?})", path.to_string_lossy())
         );
     }
 

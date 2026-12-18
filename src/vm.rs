@@ -51,6 +51,9 @@ pub(crate) struct CallFrame {
 impl Vm {
     pub fn new() -> Vm {
         let mut vm = Vm::default();
+        let mut fs_module = Module::new(ModuleId::FS);
+        builtins::fs::register(&mut fs_module, &mut vm.heap);
+        vm.heap.modules.insert(ModuleId::FS, fs_module);
         let mut global_module = Module::new(ModuleId::GLOBAL);
         builtins::register(&mut global_module, &mut vm.heap);
         vm.heap.modules.insert(ModuleId::GLOBAL, global_module);

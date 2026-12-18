@@ -353,6 +353,10 @@ pub enum IoError {
         path: std::path::PathBuf,
         kind: std::io::ErrorKind,
     },
+    WriteFile {
+        path: std::path::PathBuf,
+        kind: std::io::ErrorKind,
+    },
     WriteStdout(std::io::ErrorKind),
 }
 
@@ -367,6 +371,9 @@ impl std::fmt::Display for IoError {
         match self {
             IoError::ReadFile { path, kind } => {
                 write!(f, "could not read {}: {kind}", path.display())
+            }
+            IoError::WriteFile { path, kind } => {
+                write!(f, "could not write {}: {kind}", path.display())
             }
             IoError::WriteStdout(kind) => write!(f, "could not write to stdout: {kind}"),
         }
@@ -584,6 +591,18 @@ mod tests {
         assert_eq!(
             VmErrorKind::IoError(IoError::WriteStdout(std::io::ErrorKind::BrokenPipe)).to_string(),
             "could not write to stdout: broken pipe"
+        );
+    }
+
+    #[test]
+    fn io_write_file_error_displays_path_and_os_reason() {
+        assert_eq!(
+            VmErrorKind::IoError(IoError::WriteFile {
+                path: std::path::PathBuf::from("out.md"),
+                kind: std::io::ErrorKind::PermissionDenied,
+            })
+            .to_string(),
+            "could not write out.md: permission denied"
         );
     }
 
