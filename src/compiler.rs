@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use crate::{
     Heap, Module, ModuleId, SlabOverflow,
     ast::{Ast, AstKind},
@@ -112,35 +110,24 @@ impl FunctionScope {
 
 pub struct Compiler<'a> {
     module: ModuleId,
-    modules: &'a mut HashMap<ModuleId, Module>,
     heap: &'a mut Heap,
     scopes: Vec<FunctionScope>,
 }
 
 impl<'a> Compiler<'a> {
-    pub fn new(
-        module: ModuleId,
-        modules: &'a mut HashMap<ModuleId, Module>,
-        heap: &'a mut Heap,
-        parameters: Vec<Symbol>,
-    ) -> Compiler<'a> {
-        modules
+    pub fn new(module: ModuleId, heap: &'a mut Heap, parameters: Vec<Symbol>) -> Compiler<'a> {
+        heap.modules
             .entry(module.clone())
             .or_insert_with(|| Module::new(module.clone()));
         Compiler {
             module,
-            modules,
             heap,
             scopes: vec![FunctionScope::new(parameters)],
         }
     }
 
-    pub fn for_module(
-        module: ModuleId,
-        modules: &'a mut HashMap<ModuleId, Module>,
-        heap: &'a mut Heap,
-    ) -> Compiler<'a> {
-        Self::new(module, modules, heap, Vec::new())
+    pub fn for_module(module: ModuleId, heap: &'a mut Heap) -> Compiler<'a> {
+        Self::new(module, heap, Vec::new())
     }
 
     fn current_scope(&self) -> &FunctionScope {
@@ -203,6 +190,7 @@ impl<'a> Compiler<'a> {
         match &ast.kind {
             AstKind::Define { name, value } => {
                 let current_module = self
+                    .heap
                     .modules
                     .get_mut(&self.module)
                     .ok_or_else(|| CompilerError::ModuleNotFound(self.module.clone()))?;
@@ -215,13 +203,16 @@ impl<'a> Compiler<'a> {
                 if !is_top_level {
                     return Err(CompilerError::ImportNotAtTopLevel);
                 }
-                if !self.modules.contains_key(&self.module) {
+                if !self.heap.modules.contains_key(&self.module) {
                     return Err(CompilerError::ModuleNotFound(self.module.clone()));
                 }
-                if matches!(module, ModuleId::Internal(_)) && !self.modules.contains_key(module) {
+                if matches!(module, ModuleId::Internal(_))
+                    && !self.heap.modules.contains_key(module)
+                {
                     return Err(CompilerError::ModuleNotFound(module.clone()));
                 }
                 let current_module = self
+                    .heap
                     .modules
                     .get_mut(&self.module)
                     .expect("checked module exists");
@@ -379,6 +370,7 @@ impl<'a> Compiler<'a> {
         // 1. Lookup from module
         if let Some(alias) = module_alias {
             let current_module = self
+                .heap
                 .modules
                 .get(&self.module)
                 .ok_or_else(|| CompilerError::ModuleNotFound(self.module.clone()))?;
@@ -408,12 +400,14 @@ impl<'a> Compiler<'a> {
 
         // 4. Module lookup: local module, fallback to global if defined there, otherwise local module.
         let current_module = self
+            .heap
             .modules
             .get(&self.module)
             .ok_or_else(|| CompilerError::ModuleNotFound(self.module.clone()))?;
         let target_module = if current_module.get(ident).is_some() {
             self.module.clone()
         } else if self
+            .heap
             .modules
             .get(&ModuleId::GLOBAL)
             .is_some_and(|global| global.get(ident).is_some())
@@ -579,14 +573,10 @@ mod tests {
     fn lookup_parameter_emits_lookup_local() {
         let mut heap = Heap::default();
         let ast = Ast::parse_in(ModuleId::USER, "b", &mut heap).unwrap();
-        let instructions = Compiler::new(
-            ModuleId::USER,
-            &mut HashMap::new(),
-            &mut heap,
-            vec![symbol!("a"), symbol!("b")],
-        )
-        .compile_to_instructions(&ast)
-        .unwrap();
+        let instructions =
+            Compiler::new(ModuleId::USER, &mut heap, vec![symbol!("a"), symbol!("b")])
+                .compile_to_instructions(&ast)
+                .unwrap();
         assert_eq!(
             instructions,
             vec![Instruction::LookupLocal(1), Instruction::Return]
@@ -596,19 +586,15 @@ mod tests {
     #[test]
     fn lookup_defined_only_in_global_module_emits_global_lookup() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::from([(
+        heap.modules.insert(
             ModuleId::GLOBAL,
             Module::with_values(ModuleId::GLOBAL, [(symbol!("+"), Val::Int(0))]),
-        )]);
+        );
         let ast = Ast::parse_in(ModuleId::USER, "+", &mut heap).unwrap();
-        let instructions = Compiler::new(
-            ModuleId::USER,
-            &mut modules,
-            &mut heap,
-            vec![symbol!("a"), symbol!("b")],
-        )
-        .compile_to_instructions(&ast)
-        .unwrap();
+        let instructions =
+            Compiler::new(ModuleId::USER, &mut heap, vec![symbol!("a"), symbol!("b")])
+                .compile_to_instructions(&ast)
+                .unwrap();
         assert_eq!(
             instructions,
             vec![
@@ -621,18 +607,16 @@ mod tests {
     #[test]
     fn lookup_defined_in_local_and_global_module_emits_local_lookup() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::from([
-            (
-                ModuleId::GLOBAL,
-                Module::with_values(ModuleId::GLOBAL, [(symbol!("+"), Val::Int(0))]),
-            ),
-            (
-                ModuleId::USER,
-                Module::with_values(ModuleId::USER, [(symbol!("+"), Val::Int(1))]),
-            ),
-        ]);
+        heap.modules.insert(
+            ModuleId::GLOBAL,
+            Module::with_values(ModuleId::GLOBAL, [(symbol!("+"), Val::Int(0))]),
+        );
+        heap.modules.insert(
+            ModuleId::USER,
+            Module::with_values(ModuleId::USER, [(symbol!("+"), Val::Int(1))]),
+        );
         let ast = Ast::parse_in(ModuleId::USER, "+", &mut heap).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut modules, &mut heap)
+        let instructions = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_to_instructions(&ast)
             .unwrap();
         assert_eq!(
@@ -647,16 +631,13 @@ mod tests {
     #[test]
     fn lookup_undefined_symbol_emits_local_lookup() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::from([(ModuleId::GLOBAL, Module::new(ModuleId::GLOBAL))]);
+        heap.modules
+            .insert(ModuleId::GLOBAL, Module::new(ModuleId::GLOBAL));
         let ast = Ast::parse_in(ModuleId::USER, "x", &mut heap).unwrap();
-        let instructions = Compiler::new(
-            ModuleId::USER,
-            &mut modules,
-            &mut heap,
-            vec![symbol!("a"), symbol!("b")],
-        )
-        .compile_to_instructions(&ast)
-        .unwrap();
+        let instructions =
+            Compiler::new(ModuleId::USER, &mut heap, vec![symbol!("a"), symbol!("b")])
+                .compile_to_instructions(&ast)
+                .unwrap();
         assert_eq!(
             instructions,
             vec![
@@ -679,7 +660,6 @@ mod tests {
         let expr = Ast::parse_in(ModuleId::USER, "a", &mut heap).unwrap();
         let instructions = Compiler::new(
             ModuleId::USER,
-            &mut HashMap::new(),
             &mut heap,
             vec![symbol!("a"), symbol!("b"), symbol!("a")],
         )
@@ -695,7 +675,7 @@ mod tests {
     fn constant_at_tail_emits_push_and_return() {
         let mut heap = Heap::default();
         let expr = Ast::parse_in(ModuleId::USER, "42", &mut heap).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let instructions = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -708,7 +688,7 @@ mod tests {
     fn empty_begin_emits_nil_constant() {
         let mut heap = Heap::default();
         let expr = Ast::parse_in(ModuleId::USER, "(begin)", &mut heap).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let instructions = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -730,10 +710,9 @@ mod tests {
                 ast(AstKind::Const(Val::Int(3))),
             ]))],
         });
-        let instructions =
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut Heap::default())
-                .compile_to_instructions(&expr)
-                .unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut Heap::default())
+            .compile_to_instructions(&expr)
+            .unwrap();
         assert_eq!(
             instructions,
             vec![
@@ -753,7 +732,7 @@ mod tests {
         let mut heap = Heap::default();
         let empty = Ast::parse_in(ModuleId::USER, "(and)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile_to_instructions(&empty)
                 .unwrap(),
             vec![Instruction::PushConst(Val::Bool(true)), Instruction::Return]
@@ -765,7 +744,7 @@ mod tests {
         let mut heap = Heap::default();
         let single = Ast::parse_in(ModuleId::USER, "(and 1)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile_to_instructions(&single)
                 .unwrap(),
             vec![Instruction::PushConst(Val::Int(1)), Instruction::Return]
@@ -777,7 +756,7 @@ mod tests {
         let mut heap = Heap::default();
         let tail = Ast::parse_in(ModuleId::USER, "(and 1 2 3)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile_to_instructions(&tail)
                 .unwrap(),
             vec![
@@ -796,7 +775,7 @@ mod tests {
         let mut heap = Heap::default();
         let non_tail = Ast::parse_in(ModuleId::USER, "(+ (and 1 2))", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile_to_instructions(&non_tail)
                 .unwrap(),
             vec![
@@ -815,7 +794,7 @@ mod tests {
         let mut heap = Heap::default();
         let empty = Ast::parse_in(ModuleId::USER, "(or)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile_to_instructions(&empty)
                 .unwrap(),
             vec![
@@ -830,7 +809,7 @@ mod tests {
         let mut heap = Heap::default();
         let single = Ast::parse_in(ModuleId::USER, "(or 1)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile_to_instructions(&single)
                 .unwrap(),
             vec![Instruction::PushConst(Val::Int(1)), Instruction::Return]
@@ -842,7 +821,7 @@ mod tests {
         let mut heap = Heap::default();
         let tail = Ast::parse_in(ModuleId::USER, "(or #false 2 3)", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile_to_instructions(&tail)
                 .unwrap(),
             vec![
@@ -861,7 +840,7 @@ mod tests {
         let mut heap = Heap::default();
         let non_tail = Ast::parse_in(ModuleId::USER, "(+ (or #false 2))", &mut heap).unwrap();
         assert_eq!(
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile_to_instructions(&non_tail)
                 .unwrap(),
             vec![
@@ -879,7 +858,7 @@ mod tests {
     fn if_without_else_defaults_else_branch_to_nil() {
         let mut heap = Heap::default();
         let expr = Ast::parse_in(ModuleId::USER, "(if #true 1)", &mut heap).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let instructions = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -899,7 +878,7 @@ mod tests {
     fn tail_if_emits_return_in_both_branches_without_trailing_jump() {
         let mut heap = Heap::default();
         let expr = Ast::parse_in(ModuleId::USER, "(if #true 1 2)", &mut heap).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let instructions = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -919,7 +898,7 @@ mod tests {
     fn non_tail_if_jumps_over_else_branch_after_then() {
         let mut heap = Heap::default();
         let expr = Ast::parse_in(ModuleId::USER, "(+ (if #true 1 2))", &mut heap).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let instructions = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -941,7 +920,7 @@ mod tests {
     fn call_emits_func_then_args_then_eval() {
         let mut heap = Heap::default();
         let expr = Ast::parse_in(ModuleId::USER, "(+ 1 2)", &mut heap).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let instructions = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         assert_eq!(
@@ -960,7 +939,7 @@ mod tests {
     fn lambda_compiles_body_with_its_own_parameters() {
         let mut heap = Heap::default();
         let expr = Ast::parse_in(ModuleId::USER, "(lambda (x y) (+ x y))", &mut heap).unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let instructions = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         let [
@@ -997,7 +976,7 @@ mod tests {
         )
         .unwrap();
         let module = ModuleId::file("examples/math.tl");
-        let instructions = Compiler::for_module(module.clone(), &mut HashMap::new(), &mut heap)
+        let instructions = Compiler::for_module(module.clone(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         let [
@@ -1072,7 +1051,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         let [
@@ -1122,7 +1101,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
@@ -1140,7 +1119,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
@@ -1158,7 +1137,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
@@ -1181,7 +1160,7 @@ mod tests {
         ] {
             let mut heap = Heap::default();
             let expr = Ast::parse_in(ModuleId::USER, source, &mut heap).unwrap();
-            let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile(&expr)
                 .unwrap();
             assert_eq!(
@@ -1207,7 +1186,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
@@ -1229,7 +1208,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert!(
@@ -1247,7 +1226,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&three_level)
             .unwrap();
         assert_eq!(
@@ -1261,7 +1240,7 @@ mod tests {
         let mut heap = Heap::default();
         let expr =
             Ast::parse_in(ModuleId::USER, "(lambda (x x) (lambda () x))", &mut heap).unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
@@ -1279,7 +1258,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
@@ -1297,7 +1276,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert!(
@@ -1315,7 +1294,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(
@@ -1341,7 +1320,7 @@ mod tests {
         ] {
             let mut heap = Heap::default();
             let expr = Ast::parse_in(ModuleId::USER, source, &mut heap).unwrap();
-            let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+            let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
                 .compile(&expr)
                 .unwrap();
             assert_eq!(
@@ -1362,7 +1341,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(file_mod, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(file_mod, &mut heap)
             .compile_module(&expr)
             .unwrap();
         assert_eq!(
@@ -1377,10 +1356,9 @@ mod tests {
             name: symbol!("x"),
             value: Box::new(ast(AstKind::Const(Val::Int(1)))),
         });
-        let instructions =
-            Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut Heap::default())
-                .compile_to_instructions(&expr)
-                .unwrap();
+        let instructions = Compiler::for_module(ModuleId::USER, &mut Heap::default())
+            .compile_to_instructions(&expr)
+            .unwrap();
         assert_eq!(
             instructions,
             vec![
@@ -1394,12 +1372,11 @@ mod tests {
     #[test]
     fn compiling_in_missing_module_creates_module_entry() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::new();
         let module_id = ModuleId::file("examples/new_mod.tl");
-        assert!(!modules.contains_key(&module_id));
+        assert!(!heap.modules.contains_key(&module_id));
 
-        Compiler::for_module(module_id.clone(), &mut modules, &mut heap);
-        assert!(modules.contains_key(&module_id));
+        Compiler::for_module(module_id.clone(), &mut heap);
+        assert!(heap.modules.contains_key(&module_id));
     }
 
     #[test]
@@ -1407,14 +1384,14 @@ mod tests {
         let mut heap = Heap::default();
         let existing = heap.symbols.intern("existing");
         let module_id = ModuleId::file("examples/new_mod.tl");
-        let mut modules = HashMap::from([(
+        heap.modules.insert(
             module_id.clone(),
             Module::with_values(module_id.clone(), [(existing, Val::Int(7))]),
-        )]);
+        );
 
-        Compiler::for_module(module_id.clone(), &mut modules, &mut heap);
+        Compiler::for_module(module_id.clone(), &mut heap);
         assert_eq!(
-            modules.get(&module_id).unwrap().get(&existing),
+            heap.modules.get(&module_id).unwrap().get(&existing),
             Some(Val::Int(7))
         );
     }
@@ -1422,7 +1399,6 @@ mod tests {
     #[test]
     fn import_sets_alias_on_current_module_and_returns_nil() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::new();
         let current = ModuleId::internal(symbol!("user"));
         let expr = Ast::parse_in(
             current.clone(),
@@ -1430,12 +1406,15 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(current.clone(), &mut modules, &mut heap)
+        let instructions = Compiler::for_module(current.clone(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
         assert_eq!(
-            modules.get(&current).unwrap().get_import(&symbol!("f")),
+            heap.modules
+                .get(&current)
+                .unwrap()
+                .get_import(&symbol!("f")),
             Some(&ModuleId::file("path/to/file.tl"))
         );
         assert_eq!(
@@ -1452,15 +1431,19 @@ mod tests {
     fn internal_import_sets_alias_and_returns_nil_without_ensure_loaded() {
         let mut heap = Heap::default();
         let math_id = ModuleId::internal(symbol!("math"));
-        let mut modules = HashMap::from([(math_id.clone(), Module::new(math_id.clone()))]);
+        heap.modules
+            .insert(math_id.clone(), Module::new(math_id.clone()));
         let current = ModuleId::USER;
         let expr = Ast::parse_in(current.clone(), "(import math as m)", &mut heap).unwrap();
-        let instructions = Compiler::for_module(current.clone(), &mut modules, &mut heap)
+        let instructions = Compiler::for_module(current.clone(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
         assert_eq!(
-            modules.get(&current).unwrap().get_import(&symbol!("m")),
+            heap.modules
+                .get(&current)
+                .unwrap()
+                .get_import(&symbol!("m")),
             Some(&math_id)
         );
         assert_eq!(
@@ -1472,11 +1455,9 @@ mod tests {
     #[test]
     fn internal_import_of_missing_module_returns_module_not_found() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::new();
         let current = ModuleId::USER;
         let expr = Ast::parse_in(current.clone(), "(import missing)", &mut heap).unwrap();
-        let res =
-            Compiler::for_module(current, &mut modules, &mut heap).compile_to_instructions(&expr);
+        let res = Compiler::for_module(current, &mut heap).compile_to_instructions(&expr);
 
         assert_eq!(
             res,
@@ -1489,7 +1470,6 @@ mod tests {
     #[test]
     fn import_returns_module_not_found_if_current_module_missing() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::new();
         let current = ModuleId::internal(symbol!("user"));
         let expr = Ast::parse_in(
             current.clone(),
@@ -1497,8 +1477,8 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let compiler = Compiler::for_module(current.clone(), &mut modules, &mut heap);
-        compiler.modules.remove(&current);
+        let compiler = Compiler::for_module(current.clone(), &mut heap);
+        compiler.heap.modules.remove(&current);
 
         assert_eq!(
             compiler.compile_to_instructions(&expr),
@@ -1511,10 +1491,10 @@ mod tests {
         let mut heap = Heap::default();
         let existing = heap.symbols.intern("existing");
         let current = ModuleId::USER;
-        let mut modules = HashMap::from([(
+        heap.modules.insert(
             current.clone(),
             Module::with_values(current.clone(), [(existing, Val::Int(99))]),
-        )]);
+        );
 
         let expr = Ast::parse_in(
             current.clone(),
@@ -1522,11 +1502,11 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        Compiler::for_module(current.clone(), &mut modules, &mut heap)
+        Compiler::for_module(current.clone(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
-        let user_mod = modules.get(&current).unwrap();
+        let user_mod = heap.modules.get(&current).unwrap();
         assert_eq!(user_mod.get(&existing), Some(Val::Int(99)));
         assert_eq!(user_mod.get(&symbol!("fresh")), Some(Val::Undefined));
         assert_eq!(user_mod.get(&symbol!("nested")), Some(Val::Undefined));
@@ -1535,7 +1515,6 @@ mod tests {
     #[test]
     fn lookup_uses_current_module_for_defined_symbols_including_forward_refs() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::new();
         let current = ModuleId::file("examples/app.tl");
         let expr = Ast::parse_in(
             current.clone(),
@@ -1543,7 +1522,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(current.clone(), &mut modules, &mut heap)
+        let instructions = Compiler::for_module(current.clone(), &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
@@ -1568,7 +1547,6 @@ mod tests {
     #[test]
     fn lookup_resolves_module_alias_via_imports() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::new();
         let current = ModuleId::USER;
         let expr = Ast::parse_in(
             current.clone(),
@@ -1576,7 +1554,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(current, &mut modules, &mut heap)
+        let instructions = Compiler::for_module(current, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
@@ -1594,11 +1572,9 @@ mod tests {
     #[test]
     fn lookup_with_unknown_module_alias_returns_error() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::new();
         let current = ModuleId::USER;
         let expr = Ast::parse_in(current.clone(), "unknown.fn", &mut heap).unwrap();
-        let res = Compiler::for_module(current.clone(), &mut modules, &mut heap)
-            .compile_to_instructions(&expr);
+        let res = Compiler::for_module(current.clone(), &mut heap).compile_to_instructions(&expr);
 
         assert_eq!(
             res,
@@ -1612,7 +1588,6 @@ mod tests {
     #[test]
     fn import_after_lookup_is_resolved_by_initial_pass() {
         let mut heap = Heap::default();
-        let mut modules = HashMap::new();
         let current = ModuleId::USER;
         let expr = Ast::parse_in(
             current.clone(),
@@ -1620,7 +1595,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(current, &mut modules, &mut heap)
+        let instructions = Compiler::for_module(current, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
@@ -1644,10 +1619,11 @@ mod tests {
     fn lookup_resolves_internal_module_alias_via_imports() {
         let mut heap = Heap::default();
         let math_id = ModuleId::internal(symbol!("math"));
-        let mut modules = HashMap::from([(math_id.clone(), Module::new(math_id.clone()))]);
+        heap.modules
+            .insert(math_id.clone(), Module::new(math_id.clone()));
         let current = ModuleId::USER;
         let expr = Ast::parse_in(current.clone(), "(import math as m) m.add", &mut heap).unwrap();
-        let instructions = Compiler::for_module(current, &mut modules, &mut heap)
+        let instructions = Compiler::for_module(current, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
 
@@ -1674,10 +1650,9 @@ mod tests {
             "(if #true (import math))",
         ] {
             let mut heap = Heap::default();
-            let mut modules = HashMap::new();
             let expr = Ast::parse_in(ModuleId::USER, source, &mut heap).unwrap();
-            let res = Compiler::for_module(ModuleId::USER, &mut modules, &mut heap)
-                .compile_to_instructions(&expr);
+            let res =
+                Compiler::for_module(ModuleId::USER, &mut heap).compile_to_instructions(&expr);
             assert_eq!(res, Err(CompilerError::ImportNotAtTopLevel), "{source}");
         }
 
@@ -1685,8 +1660,7 @@ mod tests {
             module: ModuleId::file("lib/math.tl"),
             alias: symbol!("math"),
         })]));
-        let mut modules = HashMap::new();
-        let res = Compiler::for_module(ModuleId::USER, &mut modules, &mut Heap::default())
+        let res = Compiler::for_module(ModuleId::USER, &mut Heap::default())
             .compile_to_instructions(&begin_import);
         assert_eq!(res, Err(CompilerError::ImportNotAtTopLevel));
     }
@@ -1696,7 +1670,7 @@ mod tests {
         let mut heap = Heap::default();
         let file_mod = ModuleId::file("lib/math.tl");
         let file_expr = Ast::parse_in(file_mod.clone(), "(if #true 1 2)", &mut heap).unwrap();
-        let file_func = Compiler::for_module(file_mod.clone(), &mut HashMap::new(), &mut heap)
+        let file_func = Compiler::for_module(file_mod.clone(), &mut heap)
             .compile_module(&file_expr)
             .unwrap();
         assert_eq!(
@@ -1717,7 +1691,7 @@ mod tests {
     fn internal_module_compilation_omits_mark_loaded() {
         let mut heap = Heap::default();
         let internal_expr = Ast::parse_in(ModuleId::USER, "(if #true 1 2)", &mut heap).unwrap();
-        let internal_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let internal_func = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_module(&internal_expr)
             .unwrap();
         assert!(
@@ -1732,7 +1706,7 @@ mod tests {
     fn tail_let_compiles_bindings_and_sets_locals_count() {
         let mut heap = Heap::default();
         let expr = Ast::parse_in(ModuleId::USER, "(let ((x 1) (y 2)) (+ x y))", &mut heap).unwrap();
-        let func = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let func = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&expr)
             .unwrap();
         assert_eq!(func.locals_count(), 2);
@@ -1756,7 +1730,7 @@ mod tests {
     fn non_tail_let_leaves_body_result_on_stack() {
         let mut heap = Heap::default();
         let non_tail = Ast::parse_in(ModuleId::USER, "(+ 1 (let ((x 2)) x))", &mut heap).unwrap();
-        let non_tail_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let non_tail_func = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&non_tail)
             .unwrap();
         assert_eq!(non_tail_func.locals_count(), 1);
@@ -1778,7 +1752,7 @@ mod tests {
     fn empty_body_let_emits_nil_constant() {
         let mut heap = Heap::default();
         let empty_body = Ast::parse_in(ModuleId::USER, "(let ((x 1)))", &mut heap).unwrap();
-        let empty_body_func = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let empty_body_func = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&empty_body)
             .unwrap();
         assert_eq!(empty_body_func.locals_count(), 1);
@@ -1802,7 +1776,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let instructions = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let instructions = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile_to_instructions(&expr)
             .unwrap();
         let [
@@ -1846,7 +1820,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&param_and_let)
             .unwrap();
         assert_eq!(
@@ -1864,7 +1838,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&shadowed)
             .unwrap();
         assert_eq!(
@@ -1878,7 +1852,7 @@ mod tests {
         let mut heap = Heap::default();
         let top_level =
             Ast::parse_in(ModuleId::USER, "(let ((x 1)) (lambda () x))", &mut heap).unwrap();
-        let bytecode = Compiler::for_module(ModuleId::USER, &mut HashMap::new(), &mut heap)
+        let bytecode = Compiler::for_module(ModuleId::USER, &mut heap)
             .compile(&top_level)
             .unwrap();
         assert_eq!(

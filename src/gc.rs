@@ -23,7 +23,7 @@ impl<'a> GarbageCollector<'a> {
     pub fn new(vm: &'a mut Vm) -> Self {
         let heap = &mut vm.heap;
         let mut state = MarkState::new(heap);
-        for module in vm.modules.values() {
+        for module in heap.modules.values() {
             for val in module.values() {
                 state.mark(heap, val);
             }

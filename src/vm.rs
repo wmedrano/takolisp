@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use smol_str::SmolStr;
 
@@ -18,7 +18,6 @@ use crate::{
 
 #[derive(Default)]
 pub struct Vm {
-    pub(crate) modules: HashMap<ModuleId, Module>,
     pub(crate) heap: Heap,
     pub(crate) stack: Vec<Val>,
 }
@@ -54,7 +53,7 @@ impl Vm {
         let mut vm = Vm::default();
         let mut global_module = Module::new(ModuleId::GLOBAL);
         builtins::register(&mut global_module, &mut vm.heap);
-        vm.modules.insert(ModuleId::GLOBAL, global_module);
+        vm.heap.modules.insert(ModuleId::GLOBAL, global_module);
         vm.module_or_init(&ModuleId::USER);
         vm
     }
@@ -68,11 +67,12 @@ impl Vm {
     }
 
     pub fn module(&self, id: &ModuleId) -> Option<&Module> {
-        self.modules.get(id)
+        self.heap.modules.get(id)
     }
 
     pub(crate) fn module_or_init(&mut self, id: &ModuleId) -> &mut Module {
-        self.modules
+        self.heap
+            .modules
             .entry(id.clone())
             .or_insert_with(|| Module::new(id.clone()))
     }
@@ -135,7 +135,7 @@ impl Vm {
         self.module_or_init(&module_id);
         let ast = Ast::parse_in(module_id.clone(), &source, &mut self.heap)
             .map_err(|error| VmErrorKind::ParseError { source, error })?;
-        let compiler = Compiler::for_module(module_id, &mut self.modules, &mut self.heap);
+        let compiler = Compiler::for_module(module_id, &mut self.heap);
         let bytecode = if as_module {
             compiler.compile_module(&ast)?
         } else {
@@ -231,7 +231,8 @@ impl Vm {
                         std::hint::cold_path();
                         VmErrorKind::StackUnderflow
                     })?);
-                    self.modules
+                    self.heap
+                        .modules
                         .get_mut(&call_frame.module_id)
                         .ok_or_else(|| VmErrorKind::ModuleNotFound(call_frame.module_id.clone()))?
                         .insert(*sym, val);
@@ -249,6 +250,7 @@ impl Vm {
                 }
                 Instruction::Lookup(module, sym) => {
                     let mod_ref = self
+                        .heap
                         .modules
                         .get(module)
                         .ok_or_else(|| VmErrorKind::ModuleNotFound(module.clone()))?;
@@ -342,7 +344,8 @@ impl Vm {
                     self.stack.push(Val::ClosureFunction(handle));
                 }
                 Instruction::MarkLoaded(module) => {
-                    self.modules
+                    self.heap
+                        .modules
                         .get_mut(module)
                         .ok_or_else(|| VmErrorKind::ModuleNotFound(module.clone()))?
                         .set_load_state(LoadState::Loaded);
@@ -1433,7 +1436,8 @@ mod tests {
             vm.eval_str_in(math_mod.clone(), "(define inc (lambda (x) (+ x 1)))"),
             Ok(Val::Nil)
         );
-        vm.modules
+        vm.heap
+            .modules
             .get_mut(&math_mod)
             .unwrap()
             .set_load_state(LoadState::Loaded);
@@ -1450,7 +1454,8 @@ mod tests {
             let id = ModuleId::file(*path);
             vm.eval_str_in(id.clone(), "(define inc (lambda (x) (+ x 1)))")
                 .unwrap();
-            vm.modules
+            vm.heap
+                .modules
                 .get_mut(&id)
                 .unwrap()
                 .set_load_state(LoadState::Loaded);

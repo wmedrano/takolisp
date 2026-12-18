@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use smol_str::SmolStr;
 
 use crate::{
+    Module, ModuleId,
     collections::Slab,
     upvalue::Upvalue,
     val::{
@@ -19,4 +22,5 @@ pub struct Heap {
     pub bytecode_functions: Slab<BytecodeFunction>,
     pub closure_functions: Slab<ClosureFunction>,
     pub(crate) upvalues: Slab<Upvalue>,
+    pub modules: HashMap<ModuleId, Module>,
 }
