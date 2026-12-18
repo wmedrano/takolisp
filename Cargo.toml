@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 annotate-snippets = "0.12.18"
+clap = { version = "4.6.10", features = ["derive"] }
 rustyline = "19.0.0"
 smol_str = "0.3.7"
 
