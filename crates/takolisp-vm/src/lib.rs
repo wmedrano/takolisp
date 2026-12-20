@@ -27,5 +27,5 @@ pub mod vm;
 
 pub use collections::{Handle, InvalidHandle, Slab, SlabOverflow};
 pub use heap::Heap;
-pub use module::{Module, ModuleId};
+pub use module::{Module, ModuleId, Slot};
 pub use vm::Vm;

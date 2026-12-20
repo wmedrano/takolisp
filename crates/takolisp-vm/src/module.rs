@@ -82,20 +82,30 @@ pub enum LoadState {
     Loaded,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Slot(usize);
+
+impl Slot {
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Module {
     id: ModuleId,
     load_state: LoadState,
-    values: HashMap<Symbol, Option<Val>>,
+    symbols: HashMap<Symbol, Slot>,
+    slots: Vec<Option<Val>>,
     imports: HashMap<Symbol, ModuleId>,
 }
 
 impl Module {
     pub fn new(id: ModuleId) -> Self {
-        Self::with_values(id, [])
-    }
-
-    pub fn with_values(id: ModuleId, values: impl IntoIterator<Item = (Symbol, Val)>) -> Self {
         let load_state = match id {
             ModuleId::Internal(_) => LoadState::Loaded,
             ModuleId::File(_) => LoadState::Unloaded,
@@ -103,12 +113,18 @@ impl Module {
         Self {
             id,
             load_state,
-            values: values
-                .into_iter()
-                .map(|(sym, val)| (sym, Some(val)))
-                .collect(),
+            symbols: HashMap::new(),
+            slots: Vec::new(),
             imports: HashMap::new(),
         }
+    }
+
+    pub fn with_values(id: ModuleId, values: impl IntoIterator<Item = (Symbol, Val)>) -> Self {
+        let mut module = Self::new(id);
+        for (sym, val) in values {
+            module.insert(sym, val);
+        }
+        module
     }
 
     pub fn internal(name: impl Into<Symbol>) -> Self {
@@ -135,24 +151,57 @@ impl Module {
         self.load_state = load_state;
     }
 
-    pub fn declare(&mut self, symbol: Symbol) {
-        self.values.entry(symbol).or_insert(None);
+    pub fn declare(&mut self, symbol: Symbol) -> Slot {
+        *self.symbols.entry(symbol).or_insert_with(|| {
+            let slot = Slot(self.slots.len());
+            self.slots.push(None);
+            slot
+        })
     }
 
     pub fn is_declared(&self, symbol: Symbol) -> bool {
-        self.values.contains_key(&symbol)
+        self.symbols.contains_key(&symbol)
+    }
+
+    pub fn slot(&self, symbol: Symbol) -> Option<Slot> {
+        self.symbols.get(&symbol).copied()
+    }
+
+    pub fn symbol_for_slot(&self, slot: Slot) -> Option<Symbol> {
+        self.symbols
+            .iter()
+            .find_map(|(&sym, &s)| (s == slot).then_some(sym))
     }
 
     pub fn get(&self, symbol: Symbol) -> Option<Val> {
-        self.values.get(&symbol).copied().flatten()
+        let slot = *self.symbols.get(&symbol)?;
+        self.slots[slot.0]
     }
 
     pub fn get_mut(&mut self, symbol: Symbol) -> Option<&mut Val> {
-        self.values.get_mut(&symbol)?.as_mut()
+        let slot = *self.symbols.get(&symbol)?;
+        self.slots[slot.0].as_mut()
+    }
+
+    pub fn get_slot(&self, slot: Slot) -> Option<Val> {
+        self.slots.get(slot.0).copied().flatten()
+    }
+
+    pub fn get_slot_mut(&mut self, slot: Slot) -> Option<&mut Val> {
+        self.slots.get_mut(slot.0)?.as_mut()
+    }
+
+    pub fn define_slot(&mut self, slot: Slot, val: Val) -> bool {
+        let Some(dst) = self.slots.get_mut(slot.0) else {
+            return false;
+        };
+        *dst = Some(val);
+        true
     }
 
     pub fn insert(&mut self, symbol: Symbol, val: Val) -> Option<Val> {
-        self.values.insert(symbol, Some(val)).flatten()
+        let slot = self.declare(symbol);
+        self.slots[slot.0].replace(val)
     }
 
     pub fn imports(&self) -> &HashMap<Symbol, ModuleId> {
@@ -168,13 +217,13 @@ impl Module {
     }
 
     pub fn bindings(&self) -> impl Iterator<Item = (Symbol, Val)> {
-        self.values
+        self.symbols
             .iter()
-            .filter_map(|(&sym, &val)| val.map(|val| (sym, val)))
+            .filter_map(|(&sym, &slot)| self.slots[slot.0].map(|val| (sym, val)))
     }
 
     pub fn values(&self) -> impl Iterator<Item = Val> {
-        self.values.values().copied().flatten()
+        self.slots.iter().copied().flatten()
     }
 }
 
@@ -369,5 +418,62 @@ mod tests {
 
         assert_eq!(module.insert(x, Val::Int(7)), None);
         assert_eq!(module.get(x), Some(Val::Int(7)));
+    }
+
+    #[test]
+    fn declare_assigns_stable_slot_and_maps_symbol_bidirectionally() {
+        let mut module = Module::new(ModuleId::USER);
+        let x = symbol!("x");
+        let y = symbol!("y");
+
+        let slot_x = module.declare(x);
+        let slot_y = module.declare(y);
+
+        assert_ne!(slot_x, slot_y);
+        assert_eq!(module.declare(x), slot_x);
+        assert_eq!(module.slot(x), Some(slot_x));
+        assert_eq!(module.slot(y), Some(slot_y));
+        assert_eq!(module.symbol_for_slot(slot_x), Some(x));
+        assert_eq!(module.symbol_for_slot(slot_y), Some(y));
+        assert_eq!(module.slot(symbol!("missing")), None);
+        assert_eq!(module.symbol_for_slot(Slot::new(99)), None);
+    }
+
+    #[test]
+    fn slot_accessors_read_write_and_define_values_by_slot() {
+        let mut module = Module::new(ModuleId::USER);
+        let x = symbol!("x");
+        let slot = module.declare(x);
+
+        assert_eq!(module.get_slot(slot), None);
+        assert_eq!(module.get_slot_mut(slot), None);
+        assert!(module.define_slot(slot, Val::Int(10)));
+        assert_eq!(module.get_slot(slot), Some(Val::Int(10)));
+        assert_eq!(module.get(x), Some(Val::Int(10)));
+
+        *module.get_slot_mut(slot).unwrap() = Val::Int(20);
+        assert_eq!(module.get_slot(slot), Some(Val::Int(20)));
+        assert_eq!(module.get(x), Some(Val::Int(20)));
+    }
+
+    #[test]
+    fn out_of_bounds_slot_accessors_return_none_or_false() {
+        let mut module = Module::new(ModuleId::USER);
+        let oob = Slot::new(42);
+
+        assert_eq!(module.get_slot(oob), None);
+        assert_eq!(module.get_slot_mut(oob), None);
+        assert!(!module.define_slot(oob, Val::Int(1)));
+    }
+
+    #[test]
+    fn with_values_with_duplicate_symbol_reuses_same_slot() {
+        let x = symbol!("x");
+        let module = Module::with_values(ModuleId::USER, [(x, Val::Int(1)), (x, Val::Int(2))]);
+
+        let slot = module.slot(x).unwrap();
+        assert_eq!(slot.index(), 0);
+        assert_eq!(module.get_slot(slot), Some(Val::Int(2)));
+        assert_eq!(module.values().collect::<Vec<_>>(), vec![Val::Int(2)]);
     }
 }
