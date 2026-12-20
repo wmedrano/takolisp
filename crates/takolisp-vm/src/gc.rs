@@ -252,7 +252,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        InvalidHandle, ModuleId, symbol,
+        InvalidHandle, ModuleId, Slot, symbol,
         val::function::{BytecodeFunctionBuilder, Instruction},
     };
 
@@ -505,7 +505,7 @@ mod tests {
             &mut vm,
             vec![
                 Instruction::PushConst(Val::String(outer_const)),
-                Instruction::Define(symbol!("x")),
+                Instruction::Define(Slot::new(0)),
                 Instruction::MakeClosure(inner_bc),
                 Instruction::Eval(0),
                 Instruction::Return,

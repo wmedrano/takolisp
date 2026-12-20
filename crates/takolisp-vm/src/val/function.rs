@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::{
-    Handle, Heap, ModuleId, Slab,
+    Handle, Heap, ModuleId, Slab, Slot,
     error::VmErrorKind,
     upvalue::{Upvalue, UpvalueSource},
     val::{Symbol, Val},
@@ -192,10 +192,10 @@ impl BytecodeFunctionBuilder {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Instruction {
     PushConst(Val),
-    Define(Symbol),
-    Set(Symbol),
+    Define(Slot),
+    Set(Slot),
     SetLocal(usize),
-    Lookup(ModuleId, Symbol),
+    Lookup(ModuleId, Slot),
     LookupLocal(usize),
     LookupUpvalue(usize),
     SetUpvalue(usize),

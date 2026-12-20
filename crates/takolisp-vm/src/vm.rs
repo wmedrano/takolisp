@@ -234,40 +234,48 @@ impl Vm {
             call_frame.instruction_idx += 1;
             match instruction {
                 Instruction::PushConst(val) => self.stack.push(*val),
-                Instruction::Define(sym) => {
+                Instruction::Define(slot) => {
                     let val = std::mem::take(self.stack.last_mut().ok_or_else(|| {
                         std::hint::cold_path();
                         VmErrorKind::StackUnderflow
                     })?);
-                    self.heap
+                    let defined = self
+                        .heap
                         .modules
                         .get_mut(&call_frame.module_id)
                         .ok_or_else(|| VmErrorKind::ModuleNotFound(call_frame.module_id.clone()))?
-                        .insert(*sym, val);
+                        .define_slot(*slot, val);
+                    if !defined {
+                        std::hint::cold_path();
+                        return Err(VmErrorKind::InvalidBytecode);
+                    }
                 }
-                Instruction::Set(sym) => {
+                Instruction::Set(slot) => {
                     let stack_top = self.stack.last_mut().ok_or_else(|| {
                         std::hint::cold_path();
                         VmErrorKind::StackUnderflow
                     })?;
                     let val = std::mem::replace(stack_top, Val::Nil);
-                    let dst = self
+                    let module = self
                         .heap
                         .modules
                         .get_mut(&call_frame.module_id)
                         .ok_or_else(|| {
                             std::hint::cold_path();
                             VmErrorKind::ModuleNotFound(call_frame.module_id.clone())
-                        })?
-                        .get_mut(*sym)
-                        .ok_or_else(|| {
-                            std::hint::cold_path();
-                            VmErrorKind::SymbolNotFound {
-                                module: call_frame.module_id.clone(),
-                                name: *sym,
-                            }
                         })?;
-                    *dst = val;
+                    if let Some(dst) = module.get_slot_mut(*slot) {
+                        *dst = val;
+                    } else {
+                        std::hint::cold_path();
+                        return Err(match module.symbol_for_slot(*slot) {
+                            Some(name) => VmErrorKind::SymbolNotFound {
+                                module: call_frame.module_id.clone(),
+                                name,
+                            },
+                            None => VmErrorKind::InvalidBytecode,
+                        });
+                    }
                 }
                 Instruction::SetLocal(idx) => {
                     let val = self.stack.pop().ok_or_else(|| {
@@ -280,18 +288,22 @@ impl Vm {
                         VmErrorKind::StackUnderflow
                     })? = val;
                 }
-                Instruction::Lookup(module_id, sym) => {
+                Instruction::Lookup(module_id, slot) => {
                     let module = self
                         .heap
                         .modules
                         .get(module_id)
                         .ok_or_else(|| VmErrorKind::ModuleNotFound(module_id.clone()))?;
-                    let val = module
-                        .get(*sym)
-                        .ok_or_else(|| VmErrorKind::SymbolNotFound {
-                            module: module_id.clone(),
-                            name: *sym,
-                        })?;
+                    let Some(val) = module.get_slot(*slot) else {
+                        std::hint::cold_path();
+                        return Err(match module.symbol_for_slot(*slot) {
+                            Some(name) => VmErrorKind::SymbolNotFound {
+                                module: module_id.clone(),
+                                name,
+                            },
+                            None => VmErrorKind::InvalidBytecode,
+                        });
+                    };
                     self.stack.push(val);
                 }
                 Instruction::LookupLocal(idx) => {
@@ -578,7 +590,7 @@ mod tests {
     use std::assert_matches;
 
     use super::*;
-    use crate::{error::assert_vm_err, symbol, val::function::BytecodeFunctionBuilder};
+    use crate::{Slot, error::assert_vm_err, symbol, val::function::BytecodeFunctionBuilder};
 
     #[test]
     fn nested_function_calls_return_evaluated_result() {
@@ -1511,7 +1523,7 @@ mod tests {
                         module: missing_mod.clone(),
                         instructions: vec![
                             Instruction::PushConst(Val::Int(42)),
-                            Instruction::Define(symbol!("x")),
+                            Instruction::Define(Slot::new(0)),
                             Instruction::PushConst(Val::Nil),
                             Instruction::Return,
                         ],
@@ -2387,5 +2399,56 @@ mod tests {
                 name: symbol!("b"),
             }
         );
+    }
+
+    #[test]
+    fn failed_set_on_builtin_name_does_not_shadow_global_lookup() {
+        let mut vm = Vm::new();
+        assert_vm_err!(
+            vm.eval_str("(set! + 1)"),
+            VmErrorKind::SymbolNotFound {
+                module: ModuleId::USER,
+                name: symbol!("+"),
+            }
+        );
+        assert_eq!(vm.eval_str("(+ 1 2)"), Ok(Val::Int(3)));
+    }
+
+    #[test]
+    fn out_of_bounds_slot_in_define_set_and_lookup_returns_invalid_bytecode() {
+        let mut vm = Vm::new();
+        let oob = Slot::new(99);
+        let cases = [
+            vec![
+                Instruction::PushConst(Val::Int(1)),
+                Instruction::Define(oob),
+                Instruction::Return,
+            ],
+            vec![
+                Instruction::PushConst(Val::Int(1)),
+                Instruction::Set(oob),
+                Instruction::Return,
+            ],
+            vec![
+                Instruction::Lookup(ModuleId::USER, oob),
+                Instruction::Return,
+            ],
+        ];
+        for instructions in cases {
+            let func = Val::BytecodeFunction(
+                vm.heap_mut()
+                    .bytecode_functions
+                    .insert(
+                        BytecodeFunctionBuilder {
+                            module: ModuleId::USER,
+                            instructions,
+                            ..Default::default()
+                        }
+                        .build(),
+                    )
+                    .unwrap(),
+            );
+            assert_vm_err!(vm.eval(func, []), VmErrorKind::InvalidBytecode);
+        }
     }
 }
