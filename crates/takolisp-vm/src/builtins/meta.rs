@@ -71,13 +71,10 @@ fn docstring_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 .get(&module_id)
                 .filter(|module| module.is_loaded())
                 .ok_or_else(|| VmErrorKind::ModuleNotFound(module_id.clone()))?;
-            let val = module
-                .get(name)
-                .filter(|val| !matches!(val, Val::Undefined))
-                .ok_or(VmErrorKind::SymbolNotFound {
-                    module: module_id,
-                    name,
-                })?;
+            let val = module.get(name).ok_or(VmErrorKind::SymbolNotFound {
+                module: module_id,
+                name,
+            })?;
             function_docstring(heap, &val)?
         }
         _ => return Err(VmErrorKind::TooManyArguments),

@@ -195,9 +195,7 @@ impl<'a> Compiler<'a> {
                     .modules
                     .get_mut(&self.module)
                     .ok_or_else(|| CompilerError::ModuleNotFound(self.module.clone()))?;
-                if current_module.get(*name).is_none() {
-                    current_module.insert(*name, Val::Undefined);
-                }
+                current_module.declare(*name);
             }
             AstKind::Set { name: _, value } => {
                 self.prepare_module(value, false)?;
@@ -444,13 +442,13 @@ impl<'a> Compiler<'a> {
             .modules
             .get(&self.module)
             .ok_or_else(|| CompilerError::ModuleNotFound(self.module.clone()))?;
-        let target_module = if current_module.get(name).is_some() {
+        let target_module = if current_module.is_declared(name) {
             self.module.clone()
         } else if self
             .heap
             .modules
             .get(&ModuleId::GLOBAL)
-            .is_some_and(|global| global.get(name).is_some())
+            .is_some_and(|global| global.is_declared(name))
         {
             ModuleId::GLOBAL
         } else {
@@ -1673,7 +1671,7 @@ mod tests {
     }
 
     #[test]
-    fn initial_pass_sets_undefined_defines_without_overwriting_existing() {
+    fn initial_pass_declares_defines_without_overwriting_existing() {
         let mut heap = Heap::default();
         let existing = heap.symbols.intern("existing");
         let current = ModuleId::USER;
@@ -1694,7 +1692,8 @@ mod tests {
 
         let user_mod = heap.modules.get(&current).unwrap();
         assert_eq!(user_mod.get(existing), Some(Val::Int(99)));
-        assert_eq!(user_mod.get(symbol!("fresh")), Some(Val::Undefined));
+        assert!(user_mod.is_declared(symbol!("fresh")));
+        assert_eq!(user_mod.get(symbol!("fresh")), None);
     }
 
     #[test]

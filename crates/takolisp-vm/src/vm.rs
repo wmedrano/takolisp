@@ -260,7 +260,6 @@ impl Vm {
                             VmErrorKind::ModuleNotFound(call_frame.module_id.clone())
                         })?
                         .get_mut(*sym)
-                        .filter(|v| !matches!(**v, Val::Undefined))
                         .ok_or_else(|| {
                             std::hint::cold_path();
                             VmErrorKind::SymbolNotFound {
@@ -289,7 +288,6 @@ impl Vm {
                         .ok_or_else(|| VmErrorKind::ModuleNotFound(module_id.clone()))?;
                     let val = module
                         .get(*sym)
-                        .filter(|v| !matches!(v, Val::Undefined))
                         .ok_or_else(|| VmErrorKind::SymbolNotFound {
                             module: module_id.clone(),
                             name: *sym,
@@ -2348,6 +2346,46 @@ mod tests {
                 .formatted(vm.heap())
                 .to_string(),
             "(nil 2)"
+        );
+    }
+
+    #[test]
+    fn global_bound_to_undefined_can_be_looked_up() {
+        let mut vm = Vm::new();
+        vm.module_or_init(&ModuleId::USER)
+            .insert(symbol!("x"), Val::Undefined);
+        assert_eq!(vm.eval_str("x"), Ok(Val::Undefined));
+    }
+
+    #[test]
+    fn global_bound_to_undefined_can_be_mutated_with_set() {
+        let mut vm = Vm::new();
+        vm.module_or_init(&ModuleId::USER)
+            .insert(symbol!("x"), Val::Undefined);
+        assert_eq!(vm.eval_str("(set! x 42) x"), Ok(Val::Int(42)));
+    }
+
+    #[test]
+    fn global_bound_to_undefined_is_visible_in_meta_bindings_and_docstring() {
+        let mut vm = Vm::new();
+        vm.eval_str("(import meta)").unwrap();
+        vm.module_or_init(&ModuleId::USER)
+            .insert(symbol!("x"), Val::Undefined);
+        let bindings = vm.eval_str("(meta.bindings 'user)").unwrap();
+        assert_eq!(bindings.formatted(vm.heap()).to_string(), "(x)");
+        let doc = vm.eval_str("(meta.docstring 'user 'x)").unwrap();
+        assert_eq!(doc.formatted(vm.heap()).to_string(), r#""""#);
+    }
+
+    #[test]
+    fn forward_declared_uninitialized_global_lookup_returns_symbol_not_found() {
+        let mut vm = Vm::new();
+        assert_vm_err!(
+            vm.eval_str("(define a b) (define b 1)"),
+            VmErrorKind::SymbolNotFound {
+                module: ModuleId::USER,
+                name: symbol!("b"),
+            }
         );
     }
 }

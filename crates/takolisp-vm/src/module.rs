@@ -86,7 +86,7 @@ pub enum LoadState {
 pub struct Module {
     id: ModuleId,
     load_state: LoadState,
-    values: HashMap<Symbol, Val>,
+    values: HashMap<Symbol, Option<Val>>,
     imports: HashMap<Symbol, ModuleId>,
 }
 
@@ -103,7 +103,10 @@ impl Module {
         Self {
             id,
             load_state,
-            values: values.into_iter().collect(),
+            values: values
+                .into_iter()
+                .map(|(sym, val)| (sym, Some(val)))
+                .collect(),
             imports: HashMap::new(),
         }
     }
@@ -132,16 +135,24 @@ impl Module {
         self.load_state = load_state;
     }
 
+    pub fn declare(&mut self, symbol: Symbol) {
+        self.values.entry(symbol).or_insert(None);
+    }
+
+    pub fn is_declared(&self, symbol: Symbol) -> bool {
+        self.values.contains_key(&symbol)
+    }
+
     pub fn get(&self, symbol: Symbol) -> Option<Val> {
-        self.values.get(&symbol).copied()
+        self.values.get(&symbol).copied().flatten()
     }
 
     pub fn get_mut(&mut self, symbol: Symbol) -> Option<&mut Val> {
-        self.values.get_mut(&symbol)
+        self.values.get_mut(&symbol)?.as_mut()
     }
 
     pub fn insert(&mut self, symbol: Symbol, val: Val) -> Option<Val> {
-        self.values.insert(symbol, val)
+        self.values.insert(symbol, Some(val)).flatten()
     }
 
     pub fn imports(&self) -> &HashMap<Symbol, ModuleId> {
@@ -159,12 +170,11 @@ impl Module {
     pub fn bindings(&self) -> impl Iterator<Item = (Symbol, Val)> {
         self.values
             .iter()
-            .filter(|(_, val)| !matches!(val, Val::Undefined))
-            .map(|(&sym, &val)| (sym, val))
+            .filter_map(|(&sym, &val)| val.map(|val| (sym, val)))
     }
 
     pub fn values(&self) -> impl Iterator<Item = Val> {
-        self.values.values().copied()
+        self.values.values().copied().flatten()
     }
 }
 
@@ -315,12 +325,49 @@ mod tests {
         let a = symbol!("a");
         let b = symbol!("b");
         let c = symbol!("c");
+        let d = symbol!("d");
         module.insert(a, Val::Int(1));
         module.insert(b, Val::Nil);
         module.insert(c, Val::Undefined);
+        module.declare(d);
 
         let mut bindings: Vec<(Symbol, Val)> = module.bindings().collect();
         bindings.sort_by_key(|(sym, _)| sym.to_string());
-        assert_eq!(bindings, vec![(a, Val::Int(1)), (b, Val::Nil)]);
+        assert_eq!(
+            bindings,
+            vec![(a, Val::Int(1)), (b, Val::Nil), (c, Val::Undefined)]
+        );
+    }
+
+    #[test]
+    fn declared_symbol_is_declared_but_uninitialized() {
+        let mut module = Module::new(ModuleId::USER);
+        let x = symbol!("x");
+        module.declare(x);
+
+        assert!(module.is_declared(x));
+        assert_eq!(module.get(x), None);
+        assert_eq!(module.get_mut(x), None);
+    }
+
+    #[test]
+    fn declaring_existing_symbol_preserves_its_value() {
+        let mut module = Module::new(ModuleId::USER);
+        let x = symbol!("x");
+        module.insert(x, Val::Int(42));
+        module.declare(x);
+
+        assert!(module.is_declared(x));
+        assert_eq!(module.get(x), Some(Val::Int(42)));
+    }
+
+    #[test]
+    fn inserting_into_declared_slot_returns_none_and_defines_value() {
+        let mut module = Module::new(ModuleId::USER);
+        let x = symbol!("x");
+        module.declare(x);
+
+        assert_eq!(module.insert(x, Val::Int(7)), None);
+        assert_eq!(module.get(x), Some(Val::Int(7)));
     }
 }
