@@ -15,12 +15,12 @@ pub static READ_FN: NativeFunction = NativeFunction::new(
 pub static WRITE_FN: NativeFunction = NativeFunction::new(
     "write",
     write_fn,
-    "(write path content)\nWrite the UTF-8 string content to the file at path (creating or truncating it) and return nil.",
+    "(write path content)\nWrite the UTF-8 string content to the file at path (creating or truncating it) and return undefined.",
 );
 pub static MKDIR_FN: NativeFunction = NativeFunction::new(
     "mkdir",
     mkdir_fn,
-    "(mkdir path)\nCreate directory path and any missing parent directories, returning nil.",
+    "(mkdir path)\nCreate directory path and any missing parent directories, returning undefined.",
 );
 
 pub(crate) const BUILTINS: &[&NativeFunction] = &[&READ_FN, &WRITE_FN, &MKDIR_FN];
@@ -51,7 +51,7 @@ fn write_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             kind: err.kind(),
         })
     })?;
-    Ok(Val::Nil)
+    Ok(Val::Undefined)
 }
 
 fn mkdir_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -63,7 +63,7 @@ fn mkdir_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             kind: err.kind(),
         })
     })?;
-    Ok(Val::Nil)
+    Ok(Val::Undefined)
 }
 
 #[cfg(test)]
@@ -91,7 +91,7 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
 
-        assert_eq!(write_res, Ok(Val::Nil));
+        assert_eq!(write_res, Ok(Val::Undefined));
         assert_eq!(
             read_res
                 .unwrap()
@@ -116,7 +116,7 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
 
-        assert_eq!(write_res, Ok(Val::Nil));
+        assert_eq!(write_res, Ok(Val::Undefined));
         assert_eq!(
             read_res
                 .unwrap()
@@ -282,8 +282,8 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
 
-        assert_eq!(first_res, Ok(Val::Nil));
-        assert_eq!(second_res, Ok(Val::Nil));
+        assert_eq!(first_res, Ok(Val::Undefined));
+        assert_eq!(second_res, Ok(Val::Undefined));
         assert!(is_dir);
     }
 

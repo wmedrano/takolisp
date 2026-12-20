@@ -448,6 +448,7 @@ mod tests {
         assert_copy::<Val>();
         assert_copy::<Pair>();
         assert_eq!(std::mem::size_of::<Val>(), 16);
+        assert_eq!(std::mem::size_of::<Option<Val>>(), 16);
     }
 
     #[test]

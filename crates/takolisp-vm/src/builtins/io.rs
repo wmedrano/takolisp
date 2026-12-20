@@ -10,12 +10,12 @@ use crate::{
 pub static PRINT_FN: NativeFunction = NativeFunction::new(
     "print",
     print_fn,
-    "(print val ...)\nPrint arguments to stdout separated by spaces (without quotes on strings) and return nil.",
+    "(print val ...)\nPrint arguments to stdout separated by spaces (without quotes on strings) and return undefined.",
 );
 pub static PRINTLN_FN: NativeFunction = NativeFunction::new(
     "println",
     println_fn,
-    "(println val ...)\nPrint arguments to stdout separated by spaces followed by a newline and return nil.",
+    "(println val ...)\nPrint arguments to stdout separated by spaces followed by a newline and return undefined.",
 );
 
 pub(crate) fn write_vals(
@@ -42,14 +42,14 @@ fn print_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, heap, args, false)
         .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
-    Ok(Val::Nil)
+    Ok(Val::Undefined)
 }
 
 fn println_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, heap, args, true)
         .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
-    Ok(Val::Nil)
+    Ok(Val::Undefined)
 }
 
 #[cfg(test)]
@@ -86,14 +86,14 @@ mod tests {
     }
 
     #[test]
-    fn print_returns_nil() {
+    fn print_returns_undefined() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(print)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(print)"), Ok(Val::Undefined));
     }
 
     #[test]
-    fn println_returns_nil() {
+    fn println_returns_undefined() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(println)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(println)"), Ok(Val::Undefined));
     }
 }
