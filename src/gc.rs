@@ -8,7 +8,7 @@ use crate::{
     heap::Heap,
     upvalue::Upvalue,
     val::{
-        Pair, Val,
+        CustomObject, Pair, Val,
         function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
@@ -64,6 +64,9 @@ impl<'a> GarbageCollector<'a> {
             .closure_functions
             .retain(|handle| self.state.closure_functions.is_marked(handle));
         self.heap
+            .custom
+            .retain(|handle| self.state.custom.is_marked(handle));
+        self.heap
             .upvalues
             .retain(|handle| self.state.upvalues.is_marked(handle));
     }
@@ -75,6 +78,7 @@ struct MarkState {
     vecs: SlabMarker<Vec<Val>>,
     bytecode_functions: SlabMarker<BytecodeFunction>,
     closure_functions: SlabMarker<ClosureFunction>,
+    custom: SlabMarker<CustomObject>,
     upvalues: SlabMarker<Upvalue>,
     work_list: Vec<WorkItem>,
 }
@@ -95,6 +99,7 @@ impl MarkState {
             vecs: SlabMarker::new(&heap.vecs),
             bytecode_functions: SlabMarker::new(&heap.bytecode_functions),
             closure_functions: SlabMarker::new(&heap.closure_functions),
+            custom: SlabMarker::new(&heap.custom),
             upvalues: SlabMarker::new(&heap.upvalues),
             work_list: Vec::new(),
         }
@@ -124,6 +129,9 @@ impl MarkState {
                 {
                     self.work_list.push(WorkItem::ClosureFunction(handle));
                 }
+            }
+            Val::Custom(handle) => {
+                self.custom.mark(&heap.custom, handle);
             }
             // Non garbage collected values.
             Val::Nil
@@ -910,5 +918,57 @@ mod tests {
         );
         assert!(vm.heap.bytecode_functions.get(shared_bc).is_ok());
         assert_eq!(vm.heap.strings.get(dead), Err(InvalidHandle));
+    }
+
+    #[derive(Debug)]
+    struct DropCounter(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Drop for DropCounter {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl crate::val::CustomType for DropCounter {
+        const TYPE_NAME: &'static str = "drop-counter";
+    }
+
+    #[test]
+    fn unreachable_custom_object_is_collected_and_dropped() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let mut vm = Vm::default();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let Val::Custom(handle) =
+            Val::custom(&mut vm.heap.custom, DropCounter(Arc::clone(&drops))).unwrap()
+        else {
+            unreachable!();
+        };
+
+        GarbageCollector::new(&mut vm).sweep();
+
+        assert!(vm.heap.custom.get(handle).is_err());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn rooted_custom_object_is_retained() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let mut vm = Vm::default();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let val = Val::custom(&mut vm.heap.custom, DropCounter(Arc::clone(&drops))).unwrap();
+
+        vm.stack.push(val);
+        GarbageCollector::new(&mut vm).sweep();
+
+        assert!(val.try_as_custom::<DropCounter>(&vm.heap.custom).is_ok());
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
     }
 }

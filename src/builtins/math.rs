@@ -4,7 +4,7 @@ use crate::{
     Handle, Heap,
     builtins::exact_args,
     error::VmErrorKind,
-    val::{Pair, Val, function::NativeFunction},
+    val::{CustomObject, EqContext, Pair, Val, function::NativeFunction},
 };
 
 pub static PLUS_FN: NativeFunction = NativeFunction::new(
@@ -357,12 +357,13 @@ fn vals_equal_atom(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKin
 }
 
 #[derive(Eq, Hash, PartialEq)]
-enum VisitedKey {
+pub(crate) enum VisitedKey {
     Pair(Handle<Pair>, Handle<Pair>),
     Vec(Handle<Vec<Val>>, Handle<Vec<Val>>),
+    Custom(Handle<CustomObject>, Handle<CustomObject>),
 }
 
-fn vals_equal_rec(
+pub(crate) fn vals_equal_rec(
     heap: &Heap,
     lhs: &Val,
     rhs: &Val,
@@ -412,13 +413,27 @@ fn vals_equal_rec(
                 }
             }
         }
+        (Val::Custom(a), Val::Custom(b)) => {
+            let a_obj = heap.custom.get(*a)?;
+            if a == b {
+                return Ok(true);
+            }
+            let b_obj = heap.custom.get(*b)?;
+            if !visited.insert(VisitedKey::Custom(*a, *b)) {
+                return Ok(true);
+            }
+            let mut ctx = EqContext::new(heap, visited);
+            a_obj.eq_erased(b_obj, &mut ctx)
+        }
         _ => vals_equal_atom(heap, lhs, rhs),
     }
 }
 
 fn vals_equal(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
     match (lhs, rhs) {
-        (Val::Vec(_), Val::Vec(_)) | (Val::Pair(_), Val::Pair(_)) => {
+        (Val::Vec(_), Val::Vec(_))
+        | (Val::Pair(_), Val::Pair(_))
+        | (Val::Custom(_), Val::Custom(_)) => {
             let mut visited = HashSet::new();
             vals_equal_rec(heap, lhs, rhs, &mut visited)
         }
@@ -463,6 +478,7 @@ fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
         (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => a == b,
         (Val::ClosureFunction(a), Val::ClosureFunction(b)) => a == b,
+        (Val::Custom(a), Val::Custom(b)) => a == b,
         _ => false,
     };
     Ok(Val::Bool(same))
@@ -942,6 +958,166 @@ mod tests {
                 [heap_empty, Val::EmptyString]
             ),
             Ok(Val::Bool(true))
+        );
+    }
+
+    #[test]
+    fn default_custom_equality_matches_only_by_identity() {
+        use crate::val::CustomType;
+
+        #[derive(Debug)]
+        struct Token;
+        impl CustomType for Token {
+            const TYPE_NAME: &'static str = "token";
+        }
+
+        let mut vm = Vm::new();
+        let a = Val::custom(&mut vm.heap_mut().custom, Token).unwrap();
+        let b = Val::custom(&mut vm.heap_mut().custom, Token).unwrap();
+
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [a, a]),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [a, b]),
+            Ok(Val::Bool(false))
+        );
+    }
+
+    #[test]
+    fn custom_structural_equality_compares_fields_and_distinguishes_different_types() {
+        use crate::val::{CustomType, EqContext};
+
+        #[derive(Debug)]
+        struct BoxA(Val);
+        impl CustomType for BoxA {
+            const TYPE_NAME: &'static str = "box-a";
+
+            fn eq(&self, other: &Self, ctx: &mut EqContext<'_>) -> Result<bool, VmErrorKind> {
+                ctx.vals_equal(self.0, other.0)
+            }
+        }
+
+        #[derive(Debug)]
+        struct BoxB(Val);
+        impl CustomType for BoxB {
+            const TYPE_NAME: &'static str = "box-b";
+
+            fn eq(&self, other: &Self, ctx: &mut EqContext<'_>) -> Result<bool, VmErrorKind> {
+                ctx.vals_equal(self.0, other.0)
+            }
+        }
+
+        let mut vm = Vm::new();
+        let a1 = Val::custom(&mut vm.heap_mut().custom, BoxA(Val::Int(2))).unwrap();
+        let a2 = Val::custom(&mut vm.heap_mut().custom, BoxA(Val::Float(2.0))).unwrap();
+        let a3 = Val::custom(&mut vm.heap_mut().custom, BoxA(Val::Int(3))).unwrap();
+        let b1 = Val::custom(&mut vm.heap_mut().custom, BoxB(Val::Int(2))).unwrap();
+
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [a1, a2]),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [a1, a3]),
+            Ok(Val::Bool(false))
+        );
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [a1, b1]),
+            Ok(Val::Bool(false))
+        );
+    }
+
+    #[test]
+    fn identity_equality_distinguishes_distinct_custom_allocations() {
+        use crate::val::{CustomType, EqContext};
+
+        #[derive(Debug)]
+        struct Num(i64);
+        impl CustomType for Num {
+            const TYPE_NAME: &'static str = "num";
+
+            fn eq(&self, other: &Self, _ctx: &mut EqContext<'_>) -> Result<bool, VmErrorKind> {
+                Ok(self.0 == other.0)
+            }
+        }
+
+        let mut vm = Vm::new();
+        let a = Val::custom(&mut vm.heap_mut().custom, Num(5)).unwrap();
+        let b = Val::custom(&mut vm.heap_mut().custom, Num(5)).unwrap();
+
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQ_FN), [a, a]),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQ_FN), [a, b]),
+            Ok(Val::Bool(false))
+        );
+    }
+
+    #[test]
+    fn cyclic_custom_objects_compare_for_equality_without_recursing_infinitely() {
+        use crate::val::{CustomType, EqContext};
+
+        #[derive(Debug)]
+        struct Node {
+            label: i64,
+            next: Val,
+        }
+        impl CustomType for Node {
+            const TYPE_NAME: &'static str = "node";
+
+            fn eq(&self, other: &Self, ctx: &mut EqContext<'_>) -> Result<bool, VmErrorKind> {
+                Ok(self.label == other.label && ctx.vals_equal(self.next, other.next)?)
+            }
+        }
+
+        let mut vm = Vm::new();
+        let a = Val::custom(
+            &mut vm.heap_mut().custom,
+            Node {
+                label: 1,
+                next: Val::Nil,
+            },
+        )
+        .unwrap();
+        a.try_as_custom_mut::<Node>(&mut vm.heap_mut().custom)
+            .unwrap()
+            .next = a;
+
+        let b = Val::custom(
+            &mut vm.heap_mut().custom,
+            Node {
+                label: 1,
+                next: Val::Nil,
+            },
+        )
+        .unwrap();
+        b.try_as_custom_mut::<Node>(&mut vm.heap_mut().custom)
+            .unwrap()
+            .next = b;
+
+        let c = Val::custom(
+            &mut vm.heap_mut().custom,
+            Node {
+                label: 2,
+                next: Val::Nil,
+            },
+        )
+        .unwrap();
+        c.try_as_custom_mut::<Node>(&mut vm.heap_mut().custom)
+            .unwrap()
+            .next = c;
+
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [a, b]),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&EQUAL_FN), [a, c]),
+            Ok(Val::Bool(false))
         );
     }
 }

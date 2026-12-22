@@ -7,7 +7,7 @@ use crate::{
 mod collection;
 pub mod fs;
 mod io;
-mod math;
+pub(crate) mod math;
 pub mod meta;
 mod pair;
 pub mod string;
@@ -424,6 +424,30 @@ mod tests {
         let sep = Val::String(heap.strings.insert(SmolStr::new(",")).unwrap());
         assert_eq!(
             string::JOIN_FN.eval(&mut heap, &[foreign, sep]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+    }
+
+    #[test]
+    fn invalid_custom_handle_returns_error_instead_of_panicking() {
+        use crate::val::CustomType;
+
+        #[derive(Debug)]
+        struct Dummy;
+        impl CustomType for Dummy {
+            const TYPE_NAME: &'static str = "dummy";
+        }
+
+        let mut other_heap = Heap::default();
+        let foreign = Val::custom(&mut other_heap.custom, Dummy).unwrap();
+        let mut heap = Heap::default();
+
+        assert_eq!(
+            TYPE_OF_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(

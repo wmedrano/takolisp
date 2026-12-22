@@ -2,13 +2,18 @@ use std::collections::HashSet;
 
 use smol_str::SmolStr;
 
+pub mod custom;
 pub mod function;
 pub mod symbol;
 
+pub use custom::{CustomObject, CustomType, EqContext};
 use function::{BytecodeFunction, NativeFunction};
 pub use symbol::{Symbol, SymbolTable};
 
-use crate::{Handle, Heap, Slab, SlabOverflow, error::VmErrorKind, val::function::ClosureFunction};
+use crate::{
+    Handle, Heap, InvalidHandle, Slab, SlabOverflow, error::VmErrorKind,
+    val::function::ClosureFunction,
+};
 
 static EMPTY_SMOL_STR: SmolStr = SmolStr::new_static("");
 
@@ -29,6 +34,7 @@ pub enum Val {
     NativeFunction(&'static NativeFunction),
     BytecodeFunction(Handle<BytecodeFunction>),
     ClosureFunction(Handle<ClosureFunction>),
+    Custom(Handle<CustomObject>),
 }
 
 /// A mutable cons cell holding `car` and `cdr` values.
@@ -72,12 +78,19 @@ impl Val {
             .try_fold(Val::Nil, |cdr, car| Val::pair(pairs, car, cdr))
     }
 
+    pub fn custom<T: CustomType>(
+        custom: &mut Slab<CustomObject>,
+        value: T,
+    ) -> Result<Self, SlabOverflow> {
+        Ok(Val::Custom(custom.insert(CustomObject::new(value))?))
+    }
+
     pub fn is_falsey(&self) -> bool {
         matches!(self, Val::Bool(false))
     }
 
     #[inline]
-    pub(crate) fn try_as_int(&self) -> Result<i64, VmErrorKind> {
+    pub fn try_as_int(&self) -> Result<i64, VmErrorKind> {
         match self {
             Val::Int(n) => Ok(*n),
             _ => {
@@ -91,7 +104,7 @@ impl Val {
     }
 
     #[inline]
-    pub(crate) fn try_as_smol_str<'a>(
+    pub fn try_as_smol_str<'a>(
         &self,
         strings: &'a Slab<SmolStr>,
     ) -> Result<&'a SmolStr, VmErrorKind> {
@@ -109,7 +122,7 @@ impl Val {
     }
 
     #[inline]
-    pub(crate) fn try_as_pair<'a>(&self, pairs: &'a Slab<Pair>) -> Result<&'a Pair, VmErrorKind> {
+    pub fn try_as_pair<'a>(&self, pairs: &'a Slab<Pair>) -> Result<&'a Pair, VmErrorKind> {
         match self {
             Val::Pair(handle) => Ok(pairs.get(*handle)?),
             _ => {
@@ -123,7 +136,7 @@ impl Val {
     }
 
     #[inline]
-    pub(crate) fn try_as_pair_mut<'a>(
+    pub fn try_as_pair_mut<'a>(
         &self,
         pairs: &'a mut Slab<Pair>,
     ) -> Result<&'a mut Pair, VmErrorKind> {
@@ -140,10 +153,7 @@ impl Val {
     }
 
     #[inline]
-    pub(crate) fn try_as_vec<'a>(
-        &self,
-        vecs: &'a Slab<Vec<Val>>,
-    ) -> Result<&'a Vec<Val>, VmErrorKind> {
+    pub fn try_as_vec<'a>(&self, vecs: &'a Slab<Vec<Val>>) -> Result<&'a Vec<Val>, VmErrorKind> {
         match self {
             Val::Vec(handle) => Ok(vecs.get(*handle)?),
             _ => {
@@ -157,7 +167,7 @@ impl Val {
     }
 
     #[inline]
-    pub(crate) fn try_as_symbol(&self) -> Result<Symbol, VmErrorKind> {
+    pub fn try_as_symbol(&self) -> Result<Symbol, VmErrorKind> {
         match self {
             Val::Symbol(sym) => Ok(*sym),
             _ => {
@@ -171,7 +181,7 @@ impl Val {
     }
 
     #[inline]
-    pub(crate) fn try_as_vec_mut<'a>(
+    pub fn try_as_vec_mut<'a>(
         &self,
         vecs: &'a mut Slab<Vec<Val>>,
     ) -> Result<&'a mut Vec<Val>, VmErrorKind> {
@@ -181,6 +191,63 @@ impl Val {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
                     expected: "vec",
+                    actual: *self,
+                })
+            }
+        }
+    }
+
+    #[inline]
+    pub fn is_custom<T: CustomType>(
+        &self,
+        custom: &Slab<CustomObject>,
+    ) -> Result<bool, InvalidHandle> {
+        match self {
+            Val::Custom(handle) => Ok(custom.get(*handle)?.is::<T>()),
+            _ => Ok(false),
+        }
+    }
+
+    #[inline]
+    pub fn try_as_custom<'a, T: CustomType>(
+        &self,
+        custom: &'a Slab<CustomObject>,
+    ) -> Result<&'a T, VmErrorKind> {
+        match self {
+            Val::Custom(handle) => custom.get(*handle)?.downcast_ref::<T>().ok_or_else(|| {
+                std::hint::cold_path();
+                VmErrorKind::InvalidType {
+                    expected: T::TYPE_NAME,
+                    actual: *self,
+                }
+            }),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: T::TYPE_NAME,
+                    actual: *self,
+                })
+            }
+        }
+    }
+
+    #[inline]
+    pub fn try_as_custom_mut<'a, T: CustomType>(
+        &self,
+        custom: &'a mut Slab<CustomObject>,
+    ) -> Result<&'a mut T, VmErrorKind> {
+        match self {
+            Val::Custom(handle) => custom.get_mut(*handle)?.downcast_mut::<T>().ok_or_else(|| {
+                std::hint::cold_path();
+                VmErrorKind::InvalidType {
+                    expected: T::TYPE_NAME,
+                    actual: *self,
+                }
+            }),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: T::TYPE_NAME,
                     actual: *self,
                 })
             }
@@ -315,6 +382,10 @@ impl Val {
                 },
                 None => write!(f, "#<fn*#{}>", handle.index()),
             },
+            Val::Custom(handle) => match heap.and_then(|heap| heap.custom.get(*handle).ok()) {
+                Some(obj) => write!(f, "#<{}>", obj.type_name()),
+                None => write!(f, "#<custom#{}>", handle.index()),
+            },
         }
     }
 
@@ -400,6 +471,10 @@ impl Val {
             Val::ClosureFunction(handle) => match heap.closure_functions.get(*handle) {
                 Ok(func) => f.debug_tuple("ClosureFunction").field(func).finish(),
                 Err(_) => f.debug_tuple("ClosureFunction").field(handle).finish(),
+            },
+            Val::Custom(handle) => match heap.custom.get(*handle) {
+                Ok(obj) => f.debug_tuple("Custom").field(obj).finish(),
+                Err(_) => f.debug_tuple("Custom").field(handle).finish(),
             },
         }
     }

@@ -138,7 +138,7 @@ fn is_fn_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     )))
 }
 
-fn type_of_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn type_of_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     let sym = match val {
         Val::Nil => Symbol::NIL,
@@ -151,6 +151,10 @@ fn type_of_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Pair(_) => Symbol::PAIR,
         Val::Vec(_) => Symbol::VEC,
         Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_) => Symbol::FN,
+        Val::Custom(handle) => {
+            let name = heap.custom.get(*handle)?.type_name();
+            heap.symbols.intern(name)
+        }
     };
     Ok(Val::Symbol(sym))
 }
@@ -508,6 +512,59 @@ mod tests {
                 expected: "float string",
                 actual: Val::EmptyString,
             }
+        );
+    }
+
+    #[test]
+    fn type_of_returns_symbol_for_inline_and_interned_custom_type_names() {
+        use crate::{symbol, val::CustomType};
+
+        #[derive(Debug)]
+        struct ShortType;
+        impl CustomType for ShortType {
+            const TYPE_NAME: &'static str = "point";
+        }
+
+        #[derive(Debug)]
+        struct LongType;
+        impl CustomType for LongType {
+            const TYPE_NAME: &'static str = "very-long-custom-type-name";
+        }
+
+        let mut vm = Vm::new();
+        let short_val = Val::custom(&mut vm.heap_mut().custom, ShortType).unwrap();
+        let long_val = Val::custom(&mut vm.heap_mut().custom, LongType).unwrap();
+
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&TYPE_OF_FN), [short_val]),
+            Ok(Val::Symbol(symbol!("point")))
+        );
+
+        let expected_long = vm.heap_mut().symbols.intern("very-long-custom-type-name");
+        assert_eq!(
+            vm.eval(Val::NativeFunction(&TYPE_OF_FN), [long_val]),
+            Ok(Val::Symbol(expected_long))
+        );
+    }
+
+    #[test]
+    fn str_formats_custom_values_with_type_name() {
+        use crate::val::CustomType;
+
+        #[derive(Debug)]
+        struct Label;
+        impl CustomType for Label {
+            const TYPE_NAME: &'static str = "label";
+        }
+
+        let mut vm = Vm::new();
+        let val = Val::custom(&mut vm.heap_mut().custom, Label).unwrap();
+        let formatted = vm.eval(Val::NativeFunction(&STR_FN), [val]).unwrap();
+        assert_eq!(
+            formatted
+                .try_as_smol_str(&vm.heap().strings)
+                .map(SmolStr::as_str),
+            Ok("#<label>")
         );
     }
 }

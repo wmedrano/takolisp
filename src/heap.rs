@@ -7,13 +7,13 @@ use crate::{
     collections::Slab,
     upvalue::Upvalue,
     val::{
-        Pair, SymbolTable, Val,
+        CustomObject, Pair, SymbolTable, Val,
         function::{BytecodeFunction, ClosureFunction},
     },
 };
 
 /// Managed storage for heap-allocated VM objects.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Heap {
     pub symbols: SymbolTable,
     pub strings: Slab<SmolStr>,
@@ -21,6 +21,7 @@ pub struct Heap {
     pub vecs: Slab<Vec<Val>>,
     pub bytecode_functions: Slab<BytecodeFunction>,
     pub closure_functions: Slab<ClosureFunction>,
+    pub custom: Slab<CustomObject>,
     pub(crate) upvalues: Slab<Upvalue>,
     pub modules: HashMap<ModuleId, Module>,
 }
