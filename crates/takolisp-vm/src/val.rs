@@ -8,6 +8,7 @@ pub(crate) mod symbol;
 
 pub use custom::{Custom, CustomVal};
 use function::{BytecodeFunction, NativeFunction};
+use symbol::ResolvedSymbol;
 pub use symbol::{Symbol, SymbolTable};
 
 use crate::{
@@ -31,6 +32,7 @@ pub enum Val {
     EmptyString,
     String(Handle<SmolStr>),
     Symbol(Symbol),
+    Keyword(Symbol),
     Pair(Handle<Pair>),
     Vec(Handle<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
@@ -231,6 +233,21 @@ impl Val {
         }
     }
 
+    /// Return the keyword value's `Symbol`.
+    #[inline]
+    pub fn try_as_keyword(&self) -> Result<Symbol, VmErrorKind> {
+        match self {
+            Val::Keyword(sym) => Ok(*sym),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "keyword",
+                    actual: *self,
+                })
+            }
+        }
+    }
+
     /// Return the custom value as its intended type.
     #[inline]
     pub fn try_as_custom<'a, T: custom::Custom>(
@@ -303,6 +320,7 @@ impl Val {
                 None => write!(f, "#<string#{}>", handle.index()),
             },
             Val::Symbol(sym) => fmt_symbol(f, *sym, symbols),
+            Val::Keyword(key) => fmt_keyword(f, *key, symbols),
             Val::Pair(handle) => {
                 let Some(pairs) = heap.map(|h| &h.pairs) else {
                     return write!(f, "#<pair#{}>", handle.index());
@@ -433,9 +451,13 @@ impl Val {
                 Ok(s) => f.debug_tuple("String").field(s).finish(),
                 Err(_) => f.debug_tuple("String").field(handle).finish(),
             },
-            Val::Symbol(sym) => match heap.symbols.resolve(sym) {
-                Some(s) => write!(f, "Symbol({s:?})"),
-                None => std::fmt::Debug::fmt(sym, f),
+            Val::Symbol(sym) => match sym.resolve(Some(&heap.symbols)) {
+                ResolvedSymbol::Str(s) => write!(f, "Symbol({s:?})"),
+                ResolvedSymbol::Unresolved(id) => write!(f, "Symbol(#{id})"),
+            },
+            Val::Keyword(key) => match key.resolve(Some(&heap.symbols)) {
+                ResolvedSymbol::Str(k) => write!(f, "Keyword({k:?})"),
+                ResolvedSymbol::Unresolved(id) => write!(f, "Keyword(#{id})"),
             },
             Val::Pair(handle) => {
                 if max_depth == 0 {
@@ -501,9 +523,20 @@ fn fmt_symbol(
     sym: Symbol,
     symbols: Option<&SymbolTable>,
 ) -> std::fmt::Result {
-    match symbols.and_then(|table| table.resolve(&sym)) {
-        Some(s) => f.write_str(s),
-        None => std::fmt::Display::fmt(&sym, f),
+    match sym.resolve(symbols) {
+        ResolvedSymbol::Str(s) => f.write_str(s),
+        ResolvedSymbol::Unresolved(id) => write!(f, "#<symbol#{id}>"),
+    }
+}
+
+fn fmt_keyword(
+    f: &mut std::fmt::Formatter<'_>,
+    key: Symbol,
+    symbols: Option<&SymbolTable>,
+) -> std::fmt::Result {
+    match key.resolve(symbols) {
+        ResolvedSymbol::Str(k) => write!(f, "#:{k}"),
+        ResolvedSymbol::Unresolved(id) => write!(f, "#<keyword#{id}>"),
     }
 }
 
@@ -600,6 +633,44 @@ mod tests {
         assert_eq!(
             Val::Symbol(long_sym).formatted(vm.heap()).to_string(),
             "very-long-interned-symbol-name"
+        );
+        assert_eq!(
+            Val::Keyword(symbol!("foo"))
+                .formatted(vm.heap())
+                .to_string(),
+            "#:foo"
+        );
+        assert_eq!(
+            Val::Keyword(long_sym).formatted(vm.heap()).to_string(),
+            "#:very-long-interned-symbol-name"
+        );
+    }
+
+    #[test]
+    fn unresolved_interned_keyword_formats_with_keyword_placeholder() {
+        let mut other = Heap::default();
+        let foreign_long = Val::Keyword(other.symbols.intern("very-long-foreign-keyword"));
+        let inline = Val::Keyword(symbol!("foo"));
+        let empty_heap = Heap::default();
+
+        assert_eq!(
+            foreign_long.formatted(&empty_heap).to_string(),
+            "#<keyword#0>"
+        );
+        assert_eq!(
+            format!("{:?}", foreign_long.formatted(&empty_heap)),
+            "Keyword(#0)"
+        );
+
+        let err_without_heap = crate::VmError::from(VmErrorKind::NotCallable(foreign_long));
+        assert_eq!(
+            err_without_heap.to_string(),
+            "value is not callable: #<keyword#0>"
+        );
+        let inline_err_without_heap = crate::VmError::from(VmErrorKind::NotCallable(inline));
+        assert_eq!(
+            inline_err_without_heap.to_string(),
+            "value is not callable: #:foo"
         );
     }
 

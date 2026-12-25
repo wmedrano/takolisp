@@ -25,6 +25,7 @@ Ensure `cargo test` passes before finishing. Temporary tests written while debug
 - Prefer testing at the highest practical level (e.g., VM/public API). Don't duplicate coverage with lower-level unit tests unless isolating a subtle invariant or edge case that's hard to trigger from above.
 - Only keep tests that guard against realistic, non-obvious regressions. Skip trivial getters/constructors, thin wrappers, static `Display` strings, and re-testing shared validation (like arity checks) on every caller.
 - Use the `<scenario>_<expectation>` naming scheme.
+- One-off testing is ok: Use the test framework for research, but clean up once verified.
 
 ## Formatting & Linting
 

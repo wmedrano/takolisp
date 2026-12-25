@@ -18,6 +18,7 @@ pub(crate) enum ReaderErrorKind {
     UnclosedParen,
     UnterminatedString,
     InvalidEscape,
+    InvalidKeyword,
     UnterminatedQuote,
     HeapOverflow,
 }
@@ -37,32 +38,41 @@ pub(crate) enum Atom<'a> {
     Int(i64),
     Float(f64),
     String(String),
+    Keyword(&'a str),
 }
 
 impl<'a> Atom<'a> {
-    /// Parse boolean and numeric literals, falling back to an identifier for all others.
-    pub(crate) fn parse_identifier(source: &'a str) -> Self {
+    /// Parse boolean, keyword, and numeric literals, falling back to an identifier for all others.
+    pub(crate) fn parse_identifier(source: &'a str) -> Result<Self, ReaderErrorKind> {
         // Boolean
         match source {
-            "#true" => return Self::Bool(true),
-            "#false" => return Self::Bool(false),
+            "#true" => return Ok(Atom::Bool(true)),
+            "#false" => return Ok(Atom::Bool(false)),
             _ => {}
+        }
+
+        // Keywords
+        if let Some(keyword) = source.strip_prefix("#:") {
+            if keyword.is_empty() {
+                return Err(ReaderErrorKind::InvalidKeyword);
+            }
+            return Ok(Atom::Keyword(keyword));
         }
 
         // Numbers
         let unsigned = source.strip_prefix(['+', '-']).unwrap_or(source);
         let digits_start = unsigned.strip_prefix('.').unwrap_or(unsigned);
         if !digits_start.starts_with(|c: char| c.is_ascii_digit()) {
-            return Self::Identifier(source);
+            return Ok(Atom::Identifier(source));
         }
         if let Ok(i) = source.parse() {
-            return Self::Int(i);
+            return Ok(Atom::Int(i));
         } else if let Ok(f) = source.parse() {
-            return Self::Float(f);
+            return Ok(Atom::Float(f));
         }
 
         // Fallback
-        Self::Identifier(source)
+        Ok(Atom::Identifier(source))
     }
 
     /// Parse a quoted string, decoding `\n`, `\t`, `\r`, `\0`, `\b`, `\f`,
@@ -103,6 +113,7 @@ impl<'a> Atom<'a> {
             Atom::Int(i) => Val::Int(i),
             Atom::Float(f) => Val::Float(f),
             Atom::String(s) => Val::string(&mut heap.strings, s)?,
+            Atom::Keyword(k) => Val::Keyword(heap.symbols.intern(k)),
         })
     }
 }
@@ -281,8 +292,9 @@ impl<'a, R: Reader> ReaderIter<'a, R> {
                 }
                 TokenKind::Identifier => {
                     let source = self.tokenizer.source(token.span);
-                    self.reader
-                        .visit_atom(Atom::parse_identifier(source), token)?;
+                    let atom = Atom::parse_identifier(source)
+                        .map_err(|kind| self.reader.error(kind, token))?;
+                    self.reader.visit_atom(atom, token)?;
                     true
                 }
                 TokenKind::Comment => false,
@@ -355,6 +367,43 @@ mod tests {
             let val = reader.next();
             assert!(reader.next().is_none());
             assert_eq!(val, Some(Ok(Val::Symbol(expected))), "{source}");
+        }
+    }
+
+    #[test]
+    fn keyword_literals_return_keywords() {
+        let mut heap = Heap::default();
+        for (source, name) in [("#:foo", "foo"), ("#:foo-bar", "foo-bar"), ("#:a.b", "a.b")] {
+            let expected = heap.symbols.intern(name);
+            assert_eq!(
+                read_one_with(source, &mut heap),
+                Some(Ok(Val::Keyword(expected))),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn bare_keyword_prefix_returns_invalid_keyword_error() {
+        assert_eq!(
+            read_one("#:"),
+            Some(Err(ValReadError {
+                kind: ReaderErrorKind::InvalidKeyword,
+                span: (0..2).into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn keyword_like_identifiers_return_symbols() {
+        let mut heap = Heap::default();
+        for source in [":foo", "#", "#foo", "foo#:bar"] {
+            let expected = heap.symbols.intern(source);
+            assert_eq!(
+                read_one_with(source, &mut heap),
+                Some(Ok(Val::Symbol(expected))),
+                "{source}"
+            );
         }
     }
 

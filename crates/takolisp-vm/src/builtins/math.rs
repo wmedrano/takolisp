@@ -457,22 +457,22 @@ fn not_equal_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [lhs, rhs] = exact_args::<2>(args)?;
-    let same = match (lhs, rhs) {
-        (Val::Nil, Val::Nil) => true,
-        (Val::Undefined, Val::Undefined) => true,
-        (Val::Bool(a), Val::Bool(b)) => a == b,
-        (Val::Int(a), Val::Int(b)) => a == b,
-        (Val::Float(a), Val::Float(b)) => a == b,
-        (Val::Symbol(a), Val::Symbol(b)) => a == b,
-        (Val::EmptyString, Val::EmptyString) => true,
-        (Val::String(a), Val::String(b)) => a == b,
-        (Val::Pair(a), Val::Pair(b)) => a == b,
-        (Val::Vec(a), Val::Vec(b)) => a == b,
-        (Val::NativeFunction(a), Val::NativeFunction(b)) => std::ptr::eq(*a, *b),
-        (Val::BytecodeFunction(a), Val::BytecodeFunction(b)) => a == b,
-        (Val::ClosureFunction(a), Val::ClosureFunction(b)) => a == b,
-        (Val::Custom(a), Val::Custom(b)) => a == b,
-        _ => false,
+    let same = match lhs {
+        Val::Nil => matches!(rhs, Val::Nil),
+        Val::Undefined => matches!(rhs, Val::Undefined),
+        Val::Bool(a) => matches!(rhs, Val::Bool(b) if a == b),
+        Val::Int(a) => matches!(rhs, Val::Int(b) if a == b),
+        Val::Float(a) => matches!(rhs, Val::Float(b) if a == b),
+        Val::Symbol(a) => matches!(rhs, Val::Symbol(b) if a == b),
+        Val::Keyword(a) => matches!(rhs, Val::Keyword(b) if a == b),
+        Val::EmptyString => matches!(rhs, Val::EmptyString),
+        Val::String(a) => matches!(rhs, Val::String(b) if a == b),
+        Val::Pair(a) => matches!(rhs, Val::Pair(b) if a == b),
+        Val::Vec(a) => matches!(rhs, Val::Vec(b) if a == b),
+        Val::NativeFunction(a) => matches!(rhs, Val::NativeFunction(b) if std::ptr::eq(*a, *b)),
+        Val::BytecodeFunction(a) => matches!(rhs, Val::BytecodeFunction(b) if a == b),
+        Val::ClosureFunction(a) => matches!(rhs, Val::ClosureFunction(b) if a == b),
+        Val::Custom(a) => matches!(rhs, Val::Custom(b) if a == b),
     };
     Ok(Val::Bool(same))
 }
@@ -692,6 +692,26 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(eq? 1 1)"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(eq? 1 1.0)"), Ok(Val::Bool(false)));
+    }
+
+    #[test]
+    fn keywords_compare_equal_by_name_and_stay_distinct_from_symbols() {
+        let mut vm = Vm::new();
+        let inline_foo = Val::Keyword(crate::symbol!("foo"));
+        let inline_bar = Val::Keyword(crate::symbol!("bar"));
+        let sym_foo = Val::Symbol(crate::symbol!("foo"));
+        let long_a = Val::Keyword(vm.heap_mut().symbols.intern("very-long-keyword-name"));
+        let long_b = Val::Keyword(vm.heap_mut().symbols.intern("very-long-keyword-name"));
+
+        for func in [Val::NativeFunction(&EQ_FN), Val::NativeFunction(&EQUAL_FN)] {
+            assert_eq!(vm.eval(func, [inline_foo, inline_foo]), Ok(Val::Bool(true)));
+            assert_eq!(vm.eval(func, [long_a, long_b]), Ok(Val::Bool(true)));
+            assert_eq!(
+                vm.eval(func, [inline_foo, inline_bar]),
+                Ok(Val::Bool(false))
+            );
+            assert_eq!(vm.eval(func, [inline_foo, sym_foo]), Ok(Val::Bool(false)));
+        }
     }
 
     #[test]

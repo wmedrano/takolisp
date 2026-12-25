@@ -698,6 +698,7 @@ pub enum AstBuilderErrorKind {
     UnclosedParen,
     UnterminatedString,
     InvalidEscape,
+    InvalidKeyword,
     UnterminatedQuote,
     EmptyExpression,
     InvalidArgCount {
@@ -722,6 +723,7 @@ impl std::fmt::Display for AstBuilderErrorKind {
             Self::UnclosedParen => f.write_str("unclosed `(`"),
             Self::UnterminatedString => f.write_str("unterminated string"),
             Self::InvalidEscape => f.write_str("invalid string escape"),
+            Self::InvalidKeyword => f.write_str("invalid keyword"),
             Self::UnterminatedQuote => f.write_str("unterminated quote"),
             Self::EmptyExpression => f.write_str("empty expression `()`"),
             Self::InvalidArgCount { expected, actual } => {
@@ -847,6 +849,7 @@ impl Reader for AstBuilder<'_> {
             ReaderErrorKind::UnclosedParen => AstBuilderErrorKind::UnclosedParen,
             ReaderErrorKind::UnterminatedString => AstBuilderErrorKind::UnterminatedString,
             ReaderErrorKind::InvalidEscape => AstBuilderErrorKind::InvalidEscape,
+            ReaderErrorKind::InvalidKeyword => AstBuilderErrorKind::InvalidKeyword,
             ReaderErrorKind::UnterminatedQuote => AstBuilderErrorKind::UnterminatedQuote,
             ReaderErrorKind::HeapOverflow => AstBuilderErrorKind::HeapOverflow,
         };

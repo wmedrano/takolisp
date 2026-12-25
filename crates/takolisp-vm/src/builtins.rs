@@ -64,6 +64,7 @@ const BUILTINS: &[&NativeFunction] = &[
     &IS_NUMBER_FN,
     &IS_STRING_FN,
     &IS_SYMBOL_FN,
+    &IS_KEYWORD_FN,
     &IS_PAIR_FN,
     &IS_LIST_FN,
     &IS_VEC_FN,

@@ -39,6 +39,11 @@ pub(super) static IS_SYMBOL_FN: NativeFunction = NativeFunction::new(
     is_symbol_fn,
     "(symbol? val)\nReturn #true if val is a symbol.",
 );
+pub(super) static IS_KEYWORD_FN: NativeFunction = NativeFunction::new(
+    "keyword?",
+    is_keyword_fn,
+    "(keyword? val)\nReturn #true if val is a keyword.",
+);
 pub(super) static IS_PAIR_FN: NativeFunction = NativeFunction::new(
     "pair?",
     is_pair_fn,
@@ -115,6 +120,11 @@ fn is_symbol_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Bool(matches!(val, Val::Symbol(_))))
 }
 
+fn is_keyword_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::Keyword(_))))
+}
+
 fn is_pair_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Pair(_))))
@@ -148,6 +158,7 @@ fn type_of_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Float(_) => Symbol::FLOAT,
         Val::EmptyString | Val::String(_) => Symbol::STRING,
         Val::Symbol(_) => Symbol::SYMBOL,
+        Val::Keyword(_) => Symbol::KEYWORD,
         Val::Pair(_) => Symbol::PAIR,
         Val::Vec(_) => Symbol::VEC,
         Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_) => Symbol::FN,
@@ -260,8 +271,13 @@ mod tests {
             ("(string? 'hi)", false),
             ("(string? 42)", false),
             ("(symbol? (type-of 1))", true),
+            ("(symbol? #:foo)", false),
             (r#"(symbol? "int")"#, false),
             ("(symbol? 42)", false),
+            ("(keyword? #:foo)", true),
+            ("(keyword? 'foo)", false),
+            (r#"(keyword? "foo")"#, false),
+            ("(keyword? 42)", false),
             ("(pair? (cons 1 2))", true),
             ("(pair? (list 1))", true),
             ("(pair? (list))", false),
@@ -327,6 +343,13 @@ mod tests {
         assert_eq!(
             vm.eval(Val::NativeFunction(&TYPE_OF_FN), [Val::Undefined]),
             Ok(Val::Symbol(Symbol::UNDEFINED))
+        );
+        assert_eq!(
+            vm.eval(
+                Val::NativeFunction(&TYPE_OF_FN),
+                [Val::Keyword(crate::symbol!("foo"))]
+            ),
+            Ok(Val::Symbol(Symbol::KEYWORD))
         );
     }
 

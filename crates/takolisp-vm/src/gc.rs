@@ -141,6 +141,7 @@ impl MarkState {
             | Val::Float(_)
             | Val::EmptyString
             | Val::Symbol(_)
+            | Val::Keyword(_)
             | Val::NativeFunction(_) => {}
         }
     }

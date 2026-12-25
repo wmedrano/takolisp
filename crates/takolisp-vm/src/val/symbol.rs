@@ -31,11 +31,10 @@ impl SymbolTable {
     }
 
     pub fn resolve<'a>(&'a self, sym: &'a Symbol) -> Option<&'a str> {
-        if let Some(s) = sym.as_static_str() {
-            return Some(s);
+        match sym.resolve(Some(self)) {
+            ResolvedSymbol::Str(s) => Some(s),
+            ResolvedSymbol::Unresolved(_) => None,
         }
-        let id = sym.interned_id()?;
-        self.strings.get(id as usize).map(AsRef::as_ref)
     }
 }
 
@@ -93,6 +92,7 @@ impl Symbol {
     pub const FLOAT: Symbol = symbol!("float");
     pub const STRING: Symbol = symbol!("string");
     pub const SYMBOL: Symbol = symbol!("symbol");
+    pub const KEYWORD: Symbol = symbol!("keyword");
     pub const PAIR: Symbol = symbol!("pair");
     pub const VEC: Symbol = symbol!("vec");
     pub const FN: Symbol = symbol!("fn");
@@ -159,33 +159,28 @@ impl std::hash::Hash for Symbol {
 
 impl std::fmt::Display for Symbol {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.as_static_str() {
-            Some(s) => f.write_str(s),
-            None => write!(
-                f,
-                "#<symbol#{}>",
-                self.interned_id()
-                    .expect("non-static symbol must be interned")
-            ),
+        match self.resolve(None) {
+            ResolvedSymbol::Str(s) => f.write_str(s),
+            ResolvedSymbol::Unresolved(id) => write!(f, "#<symbol#{id}>"),
         }
     }
 }
 
 impl std::fmt::Debug for Symbol {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.as_static_str() {
-            Some(s) => write!(f, "Symbol({s:?})"),
-            None => write!(
-                f,
-                "Symbol(#{})",
-                self.interned_id()
-                    .expect("non-static symbol must be interned")
-            ),
+        match self.resolve(None) {
+            ResolvedSymbol::Str(s) => write!(f, "Symbol({s:?})"),
+            ResolvedSymbol::Unresolved(id) => write!(f, "Symbol(#{id})"),
         }
     }
 }
 
 // --- Internal representation & helpers ---
+
+pub(super) enum ResolvedSymbol<'a> {
+    Str(&'a str),
+    Unresolved(u32),
+}
 
 const MAX_INLINE_LEN: usize = 7;
 
@@ -193,6 +188,7 @@ const STATIC_SYMBOLS: &[&str] = &[
     "bindings",
     "contains?",
     "docstring",
+    "keyword?",
     "set-car!",
     "set-cdr!",
     "undefined",
@@ -227,13 +223,6 @@ impl SymbolTag {
             _ => None,
         }
     }
-
-    const fn inline_len(self) -> Option<usize> {
-        match self {
-            Self::Static | Self::Interned => None,
-            tag => Some(tag as usize),
-        }
-    }
 }
 
 impl Symbol {
@@ -247,24 +236,30 @@ impl Symbol {
         Self { tag, data }
     }
 
-    fn as_static_str(&self) -> Option<&str> {
-        if let Some(len) = self.tag.inline_len() {
-            return Some(
-                std::str::from_utf8(&self.data[..len]).expect("inline symbol is valid UTF-8"),
-            );
-        }
-        if self.tag == SymbolTag::Static {
-            let idx = self.id_bytes() as usize;
-            return STATIC_SYMBOLS.get(idx).copied();
-        }
-        None
-    }
-
-    const fn interned_id(self) -> Option<u32> {
-        if matches!(self.tag, SymbolTag::Interned) {
-            Some(self.id_bytes())
-        } else {
-            None
+    pub(super) fn resolve<'a>(&'a self, table: Option<&'a SymbolTable>) -> ResolvedSymbol<'a> {
+        match self.tag {
+            SymbolTag::Static => match STATIC_SYMBOLS.get(self.id_bytes() as usize) {
+                Some(&s) => ResolvedSymbol::Str(s),
+                None => ResolvedSymbol::Unresolved(self.id_bytes()),
+            },
+            SymbolTag::Interned => {
+                let id = self.id_bytes();
+                match table.and_then(|t| t.strings.get(id as usize)) {
+                    Some(s) => ResolvedSymbol::Str(s),
+                    None => ResolvedSymbol::Unresolved(id),
+                }
+            }
+            inline_tag => {
+                let len = inline_tag as usize;
+                match self
+                    .data
+                    .get(..len)
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                {
+                    Some(s) => ResolvedSymbol::Str(s),
+                    None => ResolvedSymbol::Unresolved(self.id_bytes()),
+                }
+            }
         }
     }
 
