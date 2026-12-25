@@ -70,7 +70,7 @@ fn docstring_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 .modules
                 .source_to_id(&module_source)
                 .and_then(|id| heap.modules.get(id))
-                .filter(|module| module.is_loaded())
+                .filter(|module| module.is_ready())
                 .ok_or_else(|| VmErrorKind::ModuleNotFound(Some(module_source.clone())))?;
             let val = module.get(name).ok_or(VmErrorKind::SymbolNotFound {
                 module: module_source,
@@ -88,7 +88,7 @@ fn modules_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut internal_modules = Vec::new();
     let mut file_modules: Vec<&Path> = Vec::new();
     for (_, module) in heap.modules.iter() {
-        if !module.is_loaded() {
+        if !module.is_ready() {
             continue;
         }
         match module.source() {
@@ -118,7 +118,7 @@ fn bindings_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         .modules
         .source_to_id(&module_source)
         .and_then(|id| heap.modules.get(id))
-        .filter(|module| module.is_loaded())
+        .filter(|module| module.is_ready())
         .ok_or(VmErrorKind::ModuleNotFound(Some(module_source)))?;
     let mut symbols: Vec<Symbol> = module.bindings().map(|(sym, _)| sym).collect();
     symbols.sort_by(|a, b| heap.symbols.resolve(a).cmp(&heap.symbols.resolve(b)));

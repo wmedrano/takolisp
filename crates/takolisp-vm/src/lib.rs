@@ -30,7 +30,7 @@ pub use ast::{AstBuilderError, AstBuilderErrorKind};
 pub use collections::{Handle, InvalidHandle, Slab, SlabOverflow};
 pub use error::{FormattedVmError, IoError, StackFrame, StackTrace, VmError, VmErrorKind};
 pub use heap::Heap;
-pub use module::{LoadState, Module, ModuleRegistry, ModuleSource, Slot};
+pub use module::{LoadState, Module, ModuleRegistry, ModuleSlot, ModuleSource};
 pub use tokenizer::Span;
 pub use upvalue::UpvalueSource;
 pub use val::{

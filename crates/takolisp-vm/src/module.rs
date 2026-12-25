@@ -78,39 +78,54 @@ impl ModuleSource {
     }
 }
 
+/// The loading state of a module.
+///
+/// This is typically `LoadState::Ready` once the module has successfully been loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadState {
+    /// The module has failed to load.
     Unloaded,
+    /// The module is in the process of being loaded.
     Loading,
-    Loaded,
+    /// The module has been fully loaded.
+    Ready,
 }
 
+/// Holds the location of a variable within a module.
+///
+/// Referencing a variable by `ModuleSlot` is typically faster than by `Symbol`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Slot(usize);
+pub struct ModuleSlot(usize);
 
-impl Slot {
+impl ModuleSlot {
+    /// Create a new `ModuleSlot` from an index.
     pub const fn new(index: usize) -> Self {
         Self(index)
     }
 
+    /// The index the module slot references.
     pub const fn index(self) -> usize {
         self.0
     }
 }
 
+/// A container for values.
+///
+/// Essentially a map from [`Symbol`] to [`Val`].
 #[derive(Clone, Debug)]
 pub struct Module {
     source: ModuleSource,
     load_state: LoadState,
-    symbols: HashMap<Symbol, Slot>,
+    symbols: HashMap<Symbol, ModuleSlot>,
     slots: Vec<Option<Val>>,
     imports: HashMap<Symbol, ModuleSource>,
 }
 
 impl Module {
+    /// Create a new module with the given [`ModuleSource`].
     pub fn new(source: ModuleSource) -> Self {
         let load_state = match source {
-            ModuleSource::Internal(_) => LoadState::Loaded,
+            ModuleSource::Internal(_) => LoadState::Ready,
             ModuleSource::File(_) => LoadState::Unloaded,
         };
         Self {
@@ -122,6 +137,9 @@ impl Module {
         }
     }
 
+    /// Create a new module with the given [`ModuleSource`] and values.
+    ///
+    /// Essentially a wrapper around [`Module::new`] and [`Module::insert`].
     pub fn with_values(
         source: ModuleSource,
         values: impl IntoIterator<Item = (Symbol, Val)>,
@@ -133,47 +151,51 @@ impl Module {
         module
     }
 
-    pub fn internal(name: impl Into<Symbol>) -> Self {
-        Self::new(ModuleSource::internal(name))
-    }
-
-    pub fn from_file(path: impl Into<PathBuf>) -> Self {
-        Self::new(ModuleSource::file(path))
-    }
-
+    /// The source for the module.
     pub fn source(&self) -> &ModuleSource {
         &self.source
     }
 
+    /// The load state for the module.
+    ///
+    /// Modules should generally not be used until they are in [`LoadState::Ready`].
     pub fn load_state(&self) -> LoadState {
         self.load_state
     }
 
-    pub fn is_loaded(&self) -> bool {
-        self.load_state == LoadState::Loaded
+    /// True if the module is ready to use.
+    pub fn is_ready(&self) -> bool {
+        self.load_state == LoadState::Ready
     }
 
     pub(crate) fn set_load_state(&mut self, load_state: LoadState) {
         self.load_state = load_state;
     }
 
-    pub fn declare(&mut self, symbol: Symbol) -> Slot {
+    /// Declare and reserve a slot for `symbol`.
+    ///
+    /// Returns the associated `ModuleSlot`.
+    pub fn declare(&mut self, symbol: Symbol) -> ModuleSlot {
         *self.symbols.entry(symbol).or_insert_with(|| {
-            let slot = Slot(self.slots.len());
+            let slot = ModuleSlot(self.slots.len());
             self.slots.push(None);
             slot
         })
     }
 
+    /// Returns true if there is a `ModuleSlot` assigned to `symbol`.
     pub fn is_declared(&self, symbol: Symbol) -> bool {
         self.symbols.contains_key(&symbol)
     }
 
-    pub fn slot(&self, symbol: Symbol) -> Option<Slot> {
+    /// Get the `ModuleSlot` for `symbol` if it exists or [`None`] otherwise.
+    ///
+    /// If you would like to reserve the slot, use [`Module::declare`] instead.
+    pub fn slot(&self, symbol: Symbol) -> Option<ModuleSlot> {
         self.symbols.get(&symbol).copied()
     }
 
-    pub fn symbol_for_slot(&self, slot: Slot) -> Option<Symbol> {
+    pub fn symbol_for_slot(&self, slot: ModuleSlot) -> Option<Symbol> {
         self.symbols
             .iter()
             .find_map(|(&sym, &s)| (s == slot).then_some(sym))
@@ -189,15 +211,15 @@ impl Module {
         self.slots[slot.0].as_mut()
     }
 
-    pub fn get_slot(&self, slot: Slot) -> Option<Val> {
+    pub fn get_slot(&self, slot: ModuleSlot) -> Option<Val> {
         self.slots.get(slot.0).copied().flatten()
     }
 
-    pub fn get_slot_mut(&mut self, slot: Slot) -> Option<&mut Val> {
+    pub fn get_slot_mut(&mut self, slot: ModuleSlot) -> Option<&mut Val> {
         self.slots.get_mut(slot.0)?.as_mut()
     }
 
-    pub fn define_slot(&mut self, slot: Slot, val: Val) -> bool {
+    pub fn define_slot(&mut self, slot: ModuleSlot, val: Val) -> bool {
         let Some(dst) = self.slots.get_mut(slot.0) else {
             return false;
         };
@@ -416,7 +438,7 @@ mod tests {
         assert_eq!(module.symbol_for_slot(slot_x), Some(x));
         assert_eq!(module.symbol_for_slot(slot_y), Some(y));
         assert_eq!(module.slot(symbol!("missing")), None);
-        assert_eq!(module.symbol_for_slot(Slot::new(99)), None);
+        assert_eq!(module.symbol_for_slot(ModuleSlot::new(99)), None);
     }
 
     #[test]
@@ -439,7 +461,7 @@ mod tests {
     #[test]
     fn out_of_bounds_slot_accessors_return_none_or_false() {
         let mut module = Module::new(ModuleSource::USER);
-        let oob = Slot::new(42);
+        let oob = ModuleSlot::new(42);
 
         assert_eq!(module.get_slot(oob), None);
         assert_eq!(module.get_slot_mut(oob), None);

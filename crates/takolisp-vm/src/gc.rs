@@ -232,7 +232,7 @@ struct SlabMarker<T> {
 impl<T> SlabMarker<T> {
     fn new(slab: &Slab<T>) -> SlabMarker<T> {
         SlabMarker {
-            marked: IntSet::with_capacity(slab.slots_count()),
+            marked: IntSet::with_capacity(slab.len()),
             _t: PhantomData,
         }
     }
@@ -260,7 +260,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        InvalidHandle, ModuleSource, Slot, symbol,
+        InvalidHandle, ModuleSlot, ModuleSource, symbol,
         val::function::{BytecodeFunctionBuilder, Instruction},
     };
 
@@ -519,7 +519,7 @@ mod tests {
             &mut vm,
             vec![
                 Instruction::PushConst(Val::String(outer_const)),
-                Instruction::Define(Slot::new(0)),
+                Instruction::Define(ModuleSlot::new(0)),
                 Instruction::MakeClosure(inner_bc),
                 Instruction::Eval(0),
                 Instruction::Return,

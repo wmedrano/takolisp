@@ -671,6 +671,7 @@ pub(crate) struct AstBuilder<'a> {
 /// Separates a module alias from a name in a qualified identifier, e.g. `alias.name`.
 const QUALIFIER: char = '.';
 
+/// An error that occurs when converting source code into an Ast.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AstBuilderError {
     kind: AstBuilderErrorKind,
@@ -678,15 +679,18 @@ pub struct AstBuilderError {
 }
 
 impl AstBuilderError {
+    /// The kind of Ast error that occurred.
     pub fn kind(&self) -> AstBuilderErrorKind {
         self.kind
     }
 
+    /// The location of the Ast error.
     pub fn span(&self) -> Span {
         self.span
     }
 }
 
+/// The kind of error that occurred when building an Ast.
 #[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum AstBuilderErrorKind {

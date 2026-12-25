@@ -10,7 +10,12 @@ pub use custom::{Custom, CustomVal};
 use function::{BytecodeFunction, NativeFunction};
 pub use symbol::{Symbol, SymbolTable};
 
-use crate::{Handle, Heap, Slab, SlabOverflow, error::VmErrorKind, val::function::ClosureFunction};
+use crate::{
+    Handle, Heap, Slab, SlabOverflow,
+    error::VmErrorKind,
+    reader::{Reader, ValReadError, ValReader},
+    val::function::ClosureFunction,
+};
 
 static EMPTY_SMOL_STR: SmolStr = SmolStr::new_static("");
 
@@ -37,17 +42,30 @@ pub enum Val {
 /// A mutable cons cell holding `car` and `cdr` values.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Pair {
+    /// The first element in the pair, historically referred to as the `car`.
     pub car: Val,
+    /// The second element in the pair, historically referred to as the `cdr`.
     pub cdr: Val,
 }
 
 impl Pair {
+    /// Create a new pair with `car` and `cdr.`
     pub fn new(car: Val, cdr: Val) -> Self {
         Self { car, cdr }
     }
 }
 
 impl Val {
+    /// Parse `source` into `Val` through an iterator.
+    pub fn reader<'a>(
+        source: &'a str,
+        heap: &'a mut Heap,
+    ) -> impl 'a + Iterator<Item = Result<Val, ValReadError>> {
+        let reader = ValReader::new(heap);
+        reader.iter(source)
+    }
+
+    /// Create a new string.
     pub fn string(
         strings: &mut Slab<SmolStr>,
         s: impl Into<SmolStr>,
@@ -60,10 +78,12 @@ impl Val {
         }
     }
 
+    /// Create a new pair.
     pub fn pair(pairs: &mut Slab<Pair>, car: Val, cdr: Val) -> Result<Self, SlabOverflow> {
         Ok(Val::Pair(pairs.insert(Pair::new(car, cdr))?))
     }
 
+    /// Create a new list from `items`.
     pub fn list<I>(pairs: &mut Slab<Pair>, items: I) -> Result<Self, SlabOverflow>
     where
         I: IntoIterator<Item = Val>,
@@ -75,6 +95,7 @@ impl Val {
             .try_fold(Val::Nil, |cdr, car| Val::pair(pairs, car, cdr))
     }
 
+    /// Move `value` onto the heap's custom values.
     pub fn custom<T: custom::Custom>(
         custom_vals: &mut Slab<CustomVal>,
         value: T,
@@ -82,10 +103,16 @@ impl Val {
         Ok(Val::Custom(custom_vals.insert(CustomVal::new(value))?))
     }
 
+    /// Returns false on falsey values.
+    ///
+    /// Only the `#false` value is falsey.
     pub fn is_falsey(&self) -> bool {
         matches!(self, Val::Bool(false))
     }
 
+    /// Return an `i64` if the value is an int.
+    ///
+    /// Note that float values will not coerce to ints.
     #[inline]
     pub fn try_as_int(&self) -> Result<i64, VmErrorKind> {
         match self {
@@ -100,6 +127,11 @@ impl Val {
         }
     }
 
+    /// Returns the value as a `SmolStr`.
+    ///
+    /// TODO: Consider if it is worth exposing the `SmolStr` instead of the `&str`.
+    /// - Pros: Allows cheaper cloning of long strings.
+    /// - Cons: Couples string representation to `SmolStr`.
     #[inline]
     pub fn try_as_smol_str<'a>(
         &self,
@@ -118,6 +150,7 @@ impl Val {
         }
     }
 
+    /// Return the value as a `Pair`.
     #[inline]
     pub fn try_as_pair<'a>(&self, pairs: &'a Slab<Pair>) -> Result<&'a Pair, VmErrorKind> {
         match self {
@@ -132,6 +165,7 @@ impl Val {
         }
     }
 
+    /// Return the value as a mutable `Pair`.
     #[inline]
     pub fn try_as_pair_mut<'a>(
         &self,
@@ -149,6 +183,7 @@ impl Val {
         }
     }
 
+    /// Return the value as a `Vec<Val>`
     #[inline]
     pub fn try_as_vec<'a>(&self, vecs: &'a Slab<Vec<Val>>) -> Result<&'a Vec<Val>, VmErrorKind> {
         match self {
@@ -163,20 +198,7 @@ impl Val {
         }
     }
 
-    #[inline]
-    pub fn try_as_symbol(&self) -> Result<Symbol, VmErrorKind> {
-        match self {
-            Val::Symbol(sym) => Ok(*sym),
-            _ => {
-                std::hint::cold_path();
-                Err(VmErrorKind::InvalidType {
-                    expected: "symbol",
-                    actual: *self,
-                })
-            }
-        }
-    }
-
+    /// Return the value as a mutable `Vec<Val>`.
     #[inline]
     pub fn try_as_vec_mut<'a>(
         &self,
@@ -194,6 +216,22 @@ impl Val {
         }
     }
 
+    /// Return the value as a `Symbol`.
+    #[inline]
+    pub fn try_as_symbol(&self) -> Result<Symbol, VmErrorKind> {
+        match self {
+            Val::Symbol(sym) => Ok(*sym),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "symbol",
+                    actual: *self,
+                })
+            }
+        }
+    }
+
+    /// Return the custom value as its intended type.
     #[inline]
     pub fn try_as_custom<'a, T: custom::Custom>(
         &self,
@@ -212,6 +250,7 @@ impl Val {
         })
     }
 
+    /// Return the custom value as a mutable reference of its intended type.
     #[inline]
     pub fn try_as_custom_mut<'a, T: custom::Custom>(
         &self,
@@ -230,6 +269,7 @@ impl Val {
         })
     }
 
+    /// Create a pretty printer for the value.
     pub fn formatted<'a>(&'a self, heap: &'a Heap) -> FormattedVal<'a> {
         FormattedVal { val: self, heap }
     }
@@ -831,7 +871,7 @@ mod tests {
         let mut heap = Heap::default();
         let empty = Val::string(&mut heap.strings, "").unwrap();
         assert_eq!(empty, Val::EmptyString);
-        assert_eq!(heap.strings.slots_count(), 0);
+        assert_eq!(heap.strings.len(), 0);
         assert_eq!(
             empty.try_as_smol_str(&heap.strings).map(SmolStr::as_str),
             Ok("")
@@ -839,7 +879,7 @@ mod tests {
 
         let non_empty = Val::string(&mut heap.strings, "hello").unwrap();
         assert!(matches!(non_empty, Val::String(_)));
-        assert_eq!(heap.strings.slots_count(), 1);
+        assert_eq!(heap.strings.len(), 1);
     }
 
     #[test]

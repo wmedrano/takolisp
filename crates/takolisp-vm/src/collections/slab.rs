@@ -25,6 +25,7 @@ pub struct InvalidHandle;
 pub struct SlabOverflow;
 
 impl<T> Slab<T> {
+    /// Insert `value` onto the Slab and return its handle.
     #[inline]
     pub fn insert(&mut self, value: T) -> Result<Handle<T>, SlabOverflow> {
         let idx = u32::try_from(self.entries.len()).map_err(|_| {
@@ -39,6 +40,9 @@ impl<T> Slab<T> {
         Ok(Handle::new(idx, generation))
     }
 
+    /// Get a value for the given handle.
+    ///
+    /// Returns an error if the handle has been removed.
     #[inline]
     pub fn get(&self, handle: Handle<T>) -> Result<&T, InvalidHandle> {
         if let Some(entry) = self.entries.get(handle.index as usize)
@@ -52,6 +56,9 @@ impl<T> Slab<T> {
         }
     }
 
+    /// Get a mutable reference to a value for the given handle.
+    ///
+    /// Returns an error if the handle has been removed.
     #[inline]
     pub fn get_mut(&mut self, handle: Handle<T>) -> Result<&mut T, InvalidHandle> {
         if let Some(entry) = self.entries.get_mut(handle.index as usize)
@@ -65,6 +72,9 @@ impl<T> Slab<T> {
         }
     }
 
+    /// Remove `handle` from the Slab.
+    ///
+    /// Returns `None` if the handle is no longer valid.
     pub fn remove(&mut self, handle: Handle<T>) -> Option<T> {
         let entry = self.entries.get_mut(handle.index as usize)?;
         if entry.generation != handle.generation {
@@ -76,6 +86,7 @@ impl<T> Slab<T> {
         Some(value)
     }
 
+    /// Iterate over all elements by handle and value.
     pub fn iter(&self) -> impl Iterator<Item = (Handle<T>, &T)> {
         self.entries.iter().enumerate().flat_map(|(idx, entry)| {
             entry
@@ -85,10 +96,19 @@ impl<T> Slab<T> {
         })
     }
 
-    pub fn slots_count(&self) -> usize {
+    /// Get the number of elements in the slab.
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns true if the slab is empty.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Keep all elements that pass `should_keep` predicate.
+    ///
+    /// Other elements will be removed.
     pub fn retain(&mut self, should_keep: impl Fn(Handle<T>) -> bool) {
         for (idx, entry) in self.entries.iter_mut().enumerate() {
             if entry.value.is_some() {

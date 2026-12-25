@@ -6,8 +6,7 @@ use crate::{
 
 /// An error associated with [`ValReader`].
 #[derive(Debug, PartialEq, Eq)]
-#[cfg(test)]
-pub(crate) struct ValReadError {
+pub struct ValReadError {
     pub(crate) kind: ReaderErrorKind,
     pub(crate) span: Span,
 }
@@ -20,13 +19,11 @@ pub(crate) enum ReaderErrorKind {
     UnterminatedString,
     InvalidEscape,
     UnterminatedQuote,
-    #[allow(dead_code)]
     HeapOverflow,
 }
 
 /// Parse text as [`Val`] objects.
 #[derive(Debug)]
-#[cfg(test)]
 pub(crate) struct ValReader<'a> {
     heap: &'a mut Heap,
     atom: Option<Val>,
@@ -45,23 +42,27 @@ pub(crate) enum Atom<'a> {
 impl<'a> Atom<'a> {
     /// Parse boolean and numeric literals, falling back to an identifier for all others.
     pub(crate) fn parse_identifier(source: &'a str) -> Self {
+        // Boolean
         match source {
             "#true" => return Self::Bool(true),
             "#false" => return Self::Bool(false),
             _ => {}
         }
+
+        // Numbers
         let unsigned = source.strip_prefix(['+', '-']).unwrap_or(source);
         let digits_start = unsigned.strip_prefix('.').unwrap_or(unsigned);
         if !digits_start.starts_with(|c: char| c.is_ascii_digit()) {
             return Self::Identifier(source);
         }
         if let Ok(i) = source.parse() {
-            Self::Int(i)
+            return Self::Int(i);
         } else if let Ok(f) = source.parse() {
-            Self::Float(f)
-        } else {
-            Self::Identifier(source)
+            return Self::Float(f);
         }
+
+        // Fallback
+        Self::Identifier(source)
     }
 
     /// Parse a quoted string, decoding `\n`, `\t`, `\r`, `\0`, `\b`, `\f`,
@@ -106,7 +107,6 @@ impl<'a> Atom<'a> {
     }
 }
 
-#[cfg(test)]
 impl<'a> ValReader<'a> {
     pub(crate) fn new(heap: &'a mut Heap) -> Self {
         Self {
@@ -124,7 +124,6 @@ impl<'a> ValReader<'a> {
     }
 }
 
-#[cfg(test)]
 impl Reader for ValReader<'_> {
     type Value = Val;
     type Err = ValReadError;

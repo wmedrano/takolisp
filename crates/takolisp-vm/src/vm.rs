@@ -17,6 +17,9 @@ use crate::{
     },
 };
 
+/// The takolisp virtual machine.
+///
+/// Used to execute all code.
 pub struct Vm {
     pub(crate) heap: Heap,
     pub(crate) stack: Vec<Val>,
@@ -49,6 +52,7 @@ pub(crate) struct CallFrame {
 }
 
 impl Default for Vm {
+    /// Create a minimal `Vm` without any builtins.
     fn default() -> Vm {
         let heap = Heap::default();
         let stack = Vec::with_capacity(256);
@@ -57,6 +61,9 @@ impl Default for Vm {
 }
 
 impl Vm {
+    /// Create a new virtual machine that includes all the builtins.
+    ///
+    /// Note: This is different from `Vm::default()` which does not include bulitins.
     pub fn new() -> Vm {
         let mut vm = Vm::default();
         let all_builtins = [
@@ -73,19 +80,25 @@ impl Vm {
         vm
     }
 
+    /// Get a reference to the heap.
     pub fn heap(&self) -> &Heap {
         &self.heap
     }
 
+    /// Get a mutable reference to the heap.
     pub fn heap_mut(&mut self) -> &mut Heap {
         &mut self.heap
     }
 
+    /// Get a module by its source.
     pub fn module(&self, module_source: &ModuleSource) -> Option<&Module> {
         let id = self.heap.modules.source_to_id(module_source)?;
         self.heap.modules.get(id)
     }
 
+    /// Evaluate the function `func_val` with the given `args`.
+    ///
+    /// `func_val` must be a valid native or bytecode function.
     pub fn eval(
         &mut self,
         func_val: Val,
@@ -113,14 +126,19 @@ impl Vm {
         self.run(call_frames)
     }
 
+    /// Evaluate `source` as takolisp code.
+    ///
+    /// Similar to [`Vm::eval_str_in`] but always evaluates in [`ModuleSource::USER`].
     pub fn eval_str(&mut self, source: &str) -> Result<Val, VmError> {
         self.eval_str_in(ModuleSource::USER, source)
     }
 
+    /// Evaluate `source` as takolisp code within `module`.
     pub fn eval_str_in(&mut self, module: ModuleSource, source: &str) -> Result<Val, VmError> {
         self.eval_source_in(module, SmolStr::from(source), false)
     }
 
+    /// Load a file as a module.
     pub fn load_file(&mut self, path: impl AsRef<std::path::Path>) -> Result<Val, VmError> {
         let path = path.as_ref();
         let module_source = ModuleSource::file(path);
@@ -438,7 +456,7 @@ impl Vm {
                         .modules
                         .get_mut(*module)
                         .ok_or(VmErrorKind::ModuleNotFound(None))?
-                        .set_load_state(LoadState::Loaded);
+                        .set_load_state(LoadState::Ready);
                 }
                 Instruction::EnsureLoaded(module_handle) => {
                     let module = self
@@ -451,7 +469,7 @@ impl Vm {
                         continue;
                     };
                     match module.load_state() {
-                        LoadState::Loaded => continue,
+                        LoadState::Ready => continue,
                         LoadState::Loading => {
                             return Err(VmErrorKind::ModuleLoadError {
                                 path: path.clone(),
@@ -608,7 +626,7 @@ mod tests {
     use std::assert_matches;
 
     use super::*;
-    use crate::{Slot, error::assert_vm_err, symbol, val::function::BytecodeFunctionBuilder};
+    use crate::{ModuleSlot, error::assert_vm_err, symbol, val::function::BytecodeFunctionBuilder};
 
     #[test]
     fn nested_function_calls_return_evaluated_result() {
@@ -1559,7 +1577,7 @@ mod tests {
                     BytecodeFunctionBuilder {
                         instructions: vec![
                             Instruction::PushConst(Val::Int(42)),
-                            Instruction::Define(Slot::new(0)),
+                            Instruction::Define(ModuleSlot::new(0)),
                             Instruction::PushConst(Val::Nil),
                             Instruction::Return,
                         ],
@@ -1586,7 +1604,7 @@ mod tests {
             .modules
             .get_mut(math_id)
             .unwrap()
-            .set_load_state(LoadState::Loaded);
+            .set_load_state(LoadState::Ready);
 
         assert_eq!(
             vm.eval_str(r#"(import "lib/math.tl" as m) (m.inc 41)"#),
@@ -1605,7 +1623,7 @@ mod tests {
                 .modules
                 .get_mut(source_id)
                 .unwrap()
-                .set_load_state(LoadState::Loaded);
+                .set_load_state(LoadState::Ready);
         }
         vm
     }
@@ -1802,7 +1820,7 @@ mod tests {
         let global_module = vm.heap.modules.global_module();
         let file_mod = ModuleSource::file("lib/math.tl");
         let file_handle = vm.heap.modules.get_or_create(&file_mod).0;
-        assert!(!vm.module(&file_mod).unwrap().is_loaded());
+        assert!(!vm.module(&file_mod).unwrap().is_ready());
 
         let func = Val::BytecodeFunction(
             vm.heap_mut()
@@ -1822,7 +1840,7 @@ mod tests {
         );
 
         assert_eq!(vm.eval(func, []), Ok(Val::Nil));
-        assert!(vm.module(&file_mod).unwrap().is_loaded());
+        assert!(vm.module(&file_mod).unwrap().is_ready());
     }
 
     #[test]
@@ -1857,13 +1875,13 @@ mod tests {
         let mut vm = Vm::new();
         let file_mod = ModuleSource::file("lib/branch.tl");
         vm.heap.modules.get_or_create(&file_mod);
-        assert!(!vm.module(&file_mod).unwrap().is_loaded());
+        assert!(!vm.module(&file_mod).unwrap().is_ready());
 
         assert_eq!(
             vm.eval_str_in(file_mod.clone(), "(if #true 1 2)"),
             Ok(Val::Int(1))
         );
-        assert!(!vm.module(&file_mod).unwrap().is_loaded());
+        assert!(!vm.module(&file_mod).unwrap().is_ready());
     }
 
     #[test]
@@ -1879,7 +1897,7 @@ mod tests {
 
         assert_eq!(res, Ok(Val::Int(42)));
         let module = vm.module(&file_mod).unwrap();
-        assert!(module.is_loaded());
+        assert!(module.is_ready());
         assert_eq!(module.get(symbol!("answer")), Some(Val::Int(42)));
     }
 
@@ -1960,7 +1978,7 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         assert_eq!(result, Ok(Val::Int(42)));
-        assert!(vm.module(&ModuleSource::file(&path)).unwrap().is_loaded());
+        assert!(vm.module(&ModuleSource::file(&path)).unwrap().is_ready());
     }
 
     #[test]
@@ -1985,7 +2003,7 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         assert_eq!(result, Ok(Val::Int(52)));
-        assert!(vm.module(&ModuleSource::file(&path)).unwrap().is_loaded());
+        assert!(vm.module(&ModuleSource::file(&path)).unwrap().is_ready());
     }
 
     #[test]
@@ -2466,7 +2484,7 @@ mod tests {
     fn out_of_bounds_slot_in_define_set_and_lookup_returns_invalid_bytecode() {
         let mut vm = Vm::new();
         let global_module = vm.heap.modules.global_module();
-        let oob = Slot::new(99);
+        let oob = ModuleSlot::new(99);
         let cases = [
             vec![
                 Instruction::PushConst(Val::Int(1)),

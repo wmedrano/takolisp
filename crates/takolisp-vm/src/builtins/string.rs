@@ -508,7 +508,7 @@ mod tests {
         let spaces = Val::string(&mut vm.heap_mut().strings, "   ").unwrap();
         let comma = Val::string(&mut vm.heap_mut().strings, ",").unwrap();
         let a = Val::string(&mut vm.heap_mut().strings, "a").unwrap();
-        let slots_before = vm.heap().strings.slots_count();
+        let slots_before = vm.heap().strings.len();
 
         assert_eq!(
             vm.eval(
@@ -538,6 +538,6 @@ mod tests {
         assert_eq!(second.car, Val::EmptyString);
         assert_eq!(second.cdr, Val::Nil);
 
-        assert_eq!(vm.heap().strings.slots_count(), slots_before);
+        assert_eq!(vm.heap().strings.len(), slots_before);
     }
 }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::{
-    Handle, Heap, Module, Slab, Slot,
+    Handle, Heap, Module, ModuleSlot, Slab,
     error::VmErrorKind,
     upvalue::{Upvalue, UpvalueSource},
     val::{Symbol, Val},
@@ -55,6 +55,7 @@ impl PartialEq for NativeFunction {
     }
 }
 
+/// A function made in native takolisp.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BytecodeFunction {
     module_handle: Handle<Module>,
@@ -66,22 +67,29 @@ pub struct BytecodeFunction {
 }
 
 impl BytecodeFunction {
+    /// The module the bytecode function is defined and run in.
     pub fn module_handle(&self) -> Handle<Module> {
         self.module_handle
     }
 
+    /// THe name of the function or [`None`] for an anonymous function.
     pub fn name(&self) -> Option<Symbol> {
         self.name
     }
 
+    /// The instructions associated with the function.
     pub fn instructions(&self) -> &Arc<[Instruction]> {
         &self.instructions
     }
 
+    /// The number of locals variable slots reserved to run the function.
     pub fn locals_count(&self) -> usize {
         self.locals_count
     }
 
+    /// The required captures for the bytecode function.
+    ///
+    /// If non-empty, then the function requires capturing a closure.
     pub fn captures(&self) -> &[UpvalueSource] {
         &self.captures
     }
@@ -99,6 +107,9 @@ impl BytecodeFunction {
     }
 }
 
+/// A native takolisp closure function.
+///
+/// Similar to a [`BytecodeFunction`], but it may reference variables outside its scope.
 #[derive(Clone, Debug)]
 pub struct ClosureFunction {
     pub(crate) bytecode: Handle<BytecodeFunction>,
@@ -187,13 +198,14 @@ impl BytecodeFunctionBuilder {
     }
 }
 
+/// Defines an instruction that can be executed by the takolisp [`crate::Vm`].
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Instruction {
     PushConst(Val),
-    Define(Slot),
-    Set(Slot),
+    Define(ModuleSlot),
+    Set(ModuleSlot),
     SetLocal(usize),
-    Lookup(Handle<Module>, Slot),
+    Lookup(Handle<Module>, ModuleSlot),
     LookupLocal(usize),
     LookupUpvalue(usize),
     SetUpvalue(usize),
