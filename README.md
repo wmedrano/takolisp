@@ -17,7 +17,7 @@
 Start the interactive REPL:
 
 ```bash
-cargo run
+cargo run -- --repl
 ```
 
 ```lisp
@@ -30,7 +30,7 @@ cargo run
 Run a script file:
 
 ```bash
-cargo run -- path/to/script.tl
+cargo run -- --script path/to/script.tl
 ```
 
 ## Documentation
@@ -38,7 +38,7 @@ cargo run -- path/to/script.tl
 Browse the full [Standard Library Reference](https://wmedrano.github.io/takolisp/) on GitHub Pages, or generate it locally to `docs/index.html` using Takolisp itself:
 
 ```bash
-cargo run -- tools/generate-docs.tl
+cargo run -- --script tools/generate-docs.tl
 ```
 
 ## Development

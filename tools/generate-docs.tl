@@ -6,7 +6,7 @@
 ;; all loaded built-in modules via `meta` and writing the output via `fs`.
 ;;
 ;; Usage:
-;;   cargo run -- tools/generate-docs.tl
+;;   cargo run -- --script tools/generate-docs.tl
 
 (import fs)
 (import "lib/util.tl")
