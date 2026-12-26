@@ -7,6 +7,7 @@ use crate::{
 mod collection;
 pub(crate) mod fs;
 mod io;
+pub(crate) mod map;
 mod math;
 pub(crate) mod meta;
 mod pair;
@@ -16,6 +17,7 @@ pub(crate) mod vec;
 
 use collection::*;
 use io::*;
+use map::MAP_FN;
 #[cfg(test)]
 pub(crate) use math::PLUS_FN;
 use math::*;
@@ -48,6 +50,7 @@ const BUILTINS: &[&NativeFunction] = &[
     &SET_CAR_FN,
     &SET_CDR_FN,
     &LIST_FN,
+    &MAP_FN,
     &VEC_FN,
     &LEN_FN,
     &EMPTY_FN,
@@ -67,6 +70,7 @@ const BUILTINS: &[&NativeFunction] = &[
     &IS_KEYWORD_FN,
     &IS_PAIR_FN,
     &IS_LIST_FN,
+    &IS_MAP_FN,
     &IS_VEC_FN,
     &IS_FN_FN,
     &TYPE_OF_FN,
@@ -161,6 +165,7 @@ mod tests {
 
         for (module, expected_bindings, builtins) in [
             ("fs", "(mkdir read write)", fs::BUILTINS),
+            ("map", "(clear! contains? get remove! set!)", map::BUILTINS),
             (
                 "str",
                 "(contains? join replace slice split trim)",
@@ -188,6 +193,7 @@ mod tests {
         for &func in BUILTINS
             .iter()
             .chain(fs::BUILTINS)
+            .chain(map::BUILTINS)
             .chain(meta::BUILTINS)
             .chain(string::BUILTINS)
             .chain(vec::BUILTINS)
@@ -215,6 +221,7 @@ mod tests {
         for func in BUILTINS
             .iter()
             .chain(fs::BUILTINS)
+            .chain(map::BUILTINS)
             .chain(meta::BUILTINS)
             .chain(string::BUILTINS)
             .chain(vec::BUILTINS)
@@ -482,6 +489,90 @@ mod tests {
         );
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+    }
+
+    #[test]
+    fn invalid_map_handle_returns_error_instead_of_panicking() {
+        let mut other_heap = Heap::default();
+        let mut other_map = crate::Map::new();
+        other_map.set(symbol!("a"), Val::Int(1));
+        let foreign = Val::Map(other_heap.maps.insert(other_map).unwrap());
+        let mut heap = Heap::default();
+        let key = Val::Keyword(symbol!("a"));
+
+        assert_eq!(
+            map::GET_FN.eval(&mut heap, &[foreign, key]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            map::GET_FN.eval(&mut heap, &[foreign, key, Val::Int(0)]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            map::CONTAINS_FN.eval(&mut heap, &[foreign, key]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            map::SET_FN.eval(&mut heap, &[foreign, key, Val::Int(2)]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            map::SET_FN.eval(&mut heap, &[foreign, Val::Int(1), Val::Int(2)]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            map::SET_FN.eval(&mut heap, &[foreign, key]),
+            Err(VmErrorKind::MissingArgument)
+        );
+        assert_eq!(
+            map::REMOVE_FN.eval(&mut heap, &[foreign, key]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            map::CLEAR_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            LEN_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            EMPTY_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            NOT_EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+
+        let valid = Val::Map(heap.maps.insert(crate::Map::new()).unwrap());
+        let other_foreign = Val::Map(other_heap.maps.insert(crate::Map::new()).unwrap());
+        assert_eq!(
+            EQUAL_FN.eval(&mut heap, &[valid, other_foreign]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+        assert_eq!(
+            EQUAL_FN.eval(&mut heap, &[other_foreign, valid]),
+            Err(VmErrorKind::InvalidHandle)
+        );
+
+        let stale_handle = heap.maps.insert(crate::Map::new()).unwrap();
+        heap.maps.remove(stale_handle);
+        let stale = Val::Map(stale_handle);
+        let mut holder1 = crate::Map::new();
+        holder1.set(symbol!("a"), stale);
+        let mut holder2 = crate::Map::new();
+        holder2.set(symbol!("a"), stale);
+        let m1 = Val::Map(heap.maps.insert(holder1).unwrap());
+        let m2 = Val::Map(heap.maps.insert(holder2).unwrap());
+        assert_eq!(
+            EQUAL_FN.eval(&mut heap, &[m1, m2]),
             Err(VmErrorKind::InvalidHandle)
         );
     }

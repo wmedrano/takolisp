@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::{
-    Handle, Heap, Pair,
+    Handle, Heap, Map, Pair,
     builtins::exact_args,
     error::VmErrorKind,
     val::{Val, function::NativeFunction},
@@ -367,68 +367,112 @@ fn vals_equal_atom(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKin
 #[derive(Eq, Hash, PartialEq)]
 enum VisitedKey {
     Pair(Handle<Pair>, Handle<Pair>),
+    Map(Handle<Map>, Handle<Map>),
     Vec(Handle<Vec<Val>>, Handle<Vec<Val>>),
 }
 
-fn vals_equal_rec(
+fn push_if_compound(
     heap: &Heap,
-    lhs: &Val,
-    rhs: &Val,
-    visited: &mut HashSet<VisitedKey>,
+    lhs: Val,
+    rhs: Val,
+    stack: &mut Vec<(Val, Val)>,
 ) -> Result<bool, VmErrorKind> {
-    match (lhs, rhs) {
-        (Val::Vec(a), Val::Vec(b)) => {
-            let a_items = heap.vecs.get(*a)?;
-            if a == b {
-                return Ok(true);
-            }
-            let b_items = heap.vecs.get(*b)?;
-            if !visited.insert(VisitedKey::Vec(*a, *b)) {
-                return Ok(true);
-            }
-            if a_items.len() != b_items.len() {
-                return Ok(false);
-            }
-            for (x, y) in a_items.iter().zip(b_items.iter()) {
-                if !vals_equal_rec(heap, x, y, visited)? {
-                    return Ok(false);
-                }
-            }
+    match (&lhs, &rhs) {
+        (Val::Vec(_), Val::Vec(_)) | (Val::Map(_), Val::Map(_)) | (Val::Pair(_), Val::Pair(_)) => {
+            stack.push((lhs, rhs));
             Ok(true)
         }
-        (Val::Pair(a), Val::Pair(b)) => {
-            let mut cur_a = *a;
-            let mut cur_b = *b;
-            loop {
-                let a_pair = heap.pairs.get(cur_a)?;
-                if cur_a == cur_b {
-                    return Ok(true);
+        _ => vals_equal_atom(heap, &lhs, &rhs),
+    }
+}
+
+fn vals_equal_compound(heap: &Heap, lhs: Val, rhs: Val) -> Result<bool, VmErrorKind> {
+    let mut visited = HashSet::new();
+    let mut stack = vec![(lhs, rhs)];
+    while let Some((lhs, rhs)) = stack.pop() {
+        match (&lhs, &rhs) {
+            (Val::Vec(a), Val::Vec(b)) => {
+                let a_items = heap.vecs.get(*a)?;
+                if a == b {
+                    continue;
                 }
-                let b_pair = heap.pairs.get(cur_b)?;
-                if !visited.insert(VisitedKey::Pair(cur_a, cur_b)) {
-                    return Ok(true);
-                }
-                if !vals_equal_rec(heap, &a_pair.car, &b_pair.car, visited)? {
+                let b_items = heap.vecs.get(*b)?;
+                if a_items.len() != b_items.len() {
                     return Ok(false);
                 }
-                match (&a_pair.cdr, &b_pair.cdr) {
-                    (Val::Pair(next_a), Val::Pair(next_b)) => {
-                        cur_a = *next_a;
-                        cur_b = *next_b;
+                if !visited.insert(VisitedKey::Vec(*a, *b)) {
+                    continue;
+                }
+                for (x, y) in a_items.iter().zip(b_items.iter()) {
+                    if !push_if_compound(heap, *x, *y, &mut stack)? {
+                        return Ok(false);
                     }
-                    (other_a, other_b) => return vals_equal_rec(heap, other_a, other_b, visited),
+                }
+            }
+            (Val::Map(a), Val::Map(b)) => {
+                let a_map = heap.maps.get(*a)?;
+                if a == b {
+                    continue;
+                }
+                let b_map = heap.maps.get(*b)?;
+                if a_map.len() != b_map.len() {
+                    return Ok(false);
+                }
+                if !visited.insert(VisitedKey::Map(*a, *b)) {
+                    continue;
+                }
+                for (key, a_val) in a_map.iter() {
+                    let Some(b_val) = b_map.get(key) else {
+                        return Ok(false);
+                    };
+                    if !push_if_compound(heap, a_val, b_val, &mut stack)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            (Val::Pair(a), Val::Pair(b)) => {
+                let mut cur_a = *a;
+                let mut cur_b = *b;
+                loop {
+                    let a_pair = heap.pairs.get(cur_a)?;
+                    if cur_a == cur_b {
+                        break;
+                    }
+                    let b_pair = heap.pairs.get(cur_b)?;
+                    if !visited.insert(VisitedKey::Pair(cur_a, cur_b)) {
+                        break;
+                    }
+                    if !push_if_compound(heap, a_pair.car, b_pair.car, &mut stack)? {
+                        return Ok(false);
+                    }
+                    match (&a_pair.cdr, &b_pair.cdr) {
+                        (Val::Pair(next_a), Val::Pair(next_b)) => {
+                            cur_a = *next_a;
+                            cur_b = *next_b;
+                        }
+                        (other_a, other_b) => {
+                            if !push_if_compound(heap, *other_a, *other_b, &mut stack)? {
+                                return Ok(false);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => {
+                if !vals_equal_atom(heap, &lhs, &rhs)? {
+                    return Ok(false);
                 }
             }
         }
-        _ => vals_equal_atom(heap, lhs, rhs),
     }
+    Ok(true)
 }
 
 fn vals_equal(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
     match (lhs, rhs) {
-        (Val::Vec(_), Val::Vec(_)) | (Val::Pair(_), Val::Pair(_)) => {
-            let mut visited = HashSet::new();
-            vals_equal_rec(heap, lhs, rhs, &mut visited)
+        (Val::Vec(_), Val::Vec(_)) | (Val::Map(_), Val::Map(_)) | (Val::Pair(_), Val::Pair(_)) => {
+            vals_equal_compound(heap, *lhs, *rhs)
         }
         _ => vals_equal_atom(heap, lhs, rhs),
     }
@@ -468,6 +512,7 @@ fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::EmptyString => matches!(rhs, Val::EmptyString),
         Val::String(a) => matches!(rhs, Val::String(b) if a == b),
         Val::Pair(a) => matches!(rhs, Val::Pair(b) if a == b),
+        Val::Map(a) => matches!(rhs, Val::Map(b) if a == b),
         Val::Vec(a) => matches!(rhs, Val::Vec(b) if a == b),
         Val::NativeFunction(a) => matches!(rhs, Val::NativeFunction(b) if std::ptr::eq(*a, *b)),
         Val::BytecodeFunction(a) => matches!(rhs, Val::BytecodeFunction(b) if a == b),
@@ -783,6 +828,105 @@ mod tests {
         assert_eq!(
             vm.eval_str("(import vec) (define xs (vec 1)) (vec.push! xs xs) (= xs xs)"),
             Ok(Val::Bool(true))
+        );
+    }
+
+    #[test]
+    fn structural_and_identity_equality_compare_maps_including_nested_and_cyclic_maps() {
+        let mut vm = Vm::new();
+        vm.eval_str("(import map) (import vec)").unwrap();
+
+        assert_eq!(vm.eval_str("(= (map) (map))"), Ok(Val::Bool(true)));
+        assert_eq!(
+            vm.eval_str("(= (map #:a 1 #:b (vec 2 3)) (map #:b (vec 2.0 3) #:a 1.0))"),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval_str("(!= (map #:a 1) (map #:a 2))"),
+            Ok(Val::Bool(true))
+        );
+        assert_eq!(
+            vm.eval_str("(= (map #:a 1) (map #:b 1))"),
+            Ok(Val::Bool(false))
+        );
+        assert_eq!(
+            vm.eval_str("(= (map #:a 1) (map #:a 1 #:b 2))"),
+            Ok(Val::Bool(false))
+        );
+        assert_eq!(vm.eval_str("(= (map) (vec))"), Ok(Val::Bool(false)));
+
+        assert_eq!(
+            vm.eval_str("(eq? (map #:a 1) (map #:a 1))"),
+            Ok(Val::Bool(false))
+        );
+        assert_eq!(
+            vm.eval_str("(define m (map #:a 1)) (eq? m m)"),
+            Ok(Val::Bool(true))
+        );
+
+        vm.eval_str(
+            "
+            (define c1 (map #:n 1))
+            (map.set! c1 #:self c1)
+            (define c2 (map #:n 1.0))
+            (map.set! c2 #:self c2)
+            (define c3 (map #:n 2))
+            (map.set! c3 #:self c3)
+            (define v1 (vec))
+            (define m1 (map #:v v1))
+            (vec.push! v1 m1)
+            (define v2 (vec))
+            (define m2 (map #:v v2))
+            (vec.push! v2 m2)
+            ",
+        )
+        .unwrap();
+        assert_eq!(vm.eval_str("(= c1 c1)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(= c1 c2)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(= c1 c3)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(!= c1 c3)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(= m1 m2)"), Ok(Val::Bool(true)));
+
+        // Asymmetric/mutually-recursive cyclic graphs: 2-cycle vs 1-cycle.
+        vm.eval_str(
+            "
+            (define a1 (map #:n 1))
+            (define a2 (map #:n 1))
+            (map.set! a1 #:next a2)
+            (map.set! a2 #:next a1)
+            (define b1 (map #:n 1))
+            (map.set! b1 #:next b1)
+            (define d1 (map #:n 1))
+            (define d2 (map #:n 2))
+            (map.set! d1 #:next d2)
+            (map.set! d2 #:next d1)
+            ",
+        )
+        .unwrap();
+        assert_eq!(vm.eval_str("(= a1 b1)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(= d1 b1)"), Ok(Val::Bool(false)));
+    }
+
+    #[test]
+    fn deeply_nested_maps_compare_for_equality_without_overflowing_stack() {
+        let mut vm = Vm::new();
+        let res = vm.eval_str(
+            "
+            (define a (map #:leaf 1))
+            (define b (map #:leaf 1.0))
+            (define c (map #:leaf 2))
+            (define i 0)
+            (while (< i 20000)
+              (set! a (map #:k a))
+              (set! b (map #:k b))
+              (set! c (map #:k c))
+              (set! i (+ i 1)))
+            (list (= a b) (= a c))
+            ",
+        );
+        assert_eq!(
+            res.unwrap().formatted(vm.heap()).to_string(),
+            "(#true #false)"
         );
     }
 

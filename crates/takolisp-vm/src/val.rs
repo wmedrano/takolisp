@@ -4,6 +4,7 @@ use smol_str::SmolStr;
 
 pub(crate) mod custom;
 pub(crate) mod function;
+pub(crate) mod map;
 pub(crate) mod pair;
 pub(crate) mod symbol;
 
@@ -13,7 +14,7 @@ use symbol::ResolvedSymbol;
 pub use symbol::{Symbol, SymbolTable};
 
 use crate::{
-    Handle, Heap, Pair, Slab, SlabOverflow,
+    Handle, Heap, Map, Pair, Slab, SlabOverflow,
     error::VmErrorKind,
     reader::{Reader, ValReadError, ValReader},
     val::function::ClosureFunction,
@@ -35,6 +36,7 @@ pub enum Val {
     Symbol(Symbol),
     Keyword(Symbol),
     Pair(Handle<Pair>),
+    Map(Handle<Map>),
     Vec(Handle<Vec<Val>>),
     NativeFunction(&'static NativeFunction),
     BytecodeFunction(Handle<BytecodeFunction>),
@@ -170,6 +172,36 @@ impl Val {
         }
     }
 
+    /// Return the value as a `Map`
+    #[inline]
+    pub fn try_as_map<'a>(&self, maps: &'a Slab<Map>) -> Result<&'a Map, VmErrorKind> {
+        match self {
+            Val::Map(handle) => Ok(maps.get(*handle)?),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "map",
+                    actual: *self,
+                })
+            }
+        }
+    }
+
+    /// Return the value as a mutable `Map`.
+    #[inline]
+    pub fn try_as_map_mut<'a>(&self, maps: &'a mut Slab<Map>) -> Result<&'a mut Map, VmErrorKind> {
+        match self {
+            Val::Map(handle) => Ok(maps.get_mut(*handle)?),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "map",
+                    actual: *self,
+                })
+            }
+        }
+    }
+
     /// Return the value as a `Vec<Val>`
     #[inline]
     pub fn try_as_vec<'a>(&self, vecs: &'a Slab<Vec<Val>>) -> Result<&'a Vec<Val>, VmErrorKind> {
@@ -284,7 +316,9 @@ impl Val {
         const MAX_DEPTH: usize = 10;
         self.display(f, heap, MAX_DEPTH)
     }
+}
 
+impl Val {
     fn display(
         &self,
         f: &mut std::fmt::Formatter<'_>,
@@ -347,6 +381,25 @@ impl Val {
                             break;
                         }
                     }
+                }
+                f.write_str(")")
+            }
+            Val::Map(handle) => {
+                let Some(map) = heap.and_then(|h| h.maps.get(*handle).ok()) else {
+                    return write!(f, "#<map#{}>", handle.index());
+                };
+                if map.is_empty() {
+                    return f.write_str("(map)");
+                }
+                if max_depth == 0 {
+                    return f.write_str("(map ...)");
+                }
+                f.write_str("(map")?;
+                for (key, val) in map.iter() {
+                    f.write_str(" ")?;
+                    fmt_keyword(f, key, symbols)?;
+                    f.write_str(" ")?;
+                    val.display(f, heap, max_depth - 1)?;
                 }
                 f.write_str(")")
             }
@@ -484,6 +537,34 @@ impl Val {
                         f.write_str(")")
                     }
                     Err(_) => f.debug_tuple("Vec").field(handle).finish(),
+                }
+            }
+            Val::Map(handle) => {
+                if max_depth == 0 {
+                    return f.write_str("Map(...)");
+                }
+                match heap.maps.get(*handle) {
+                    Ok(map) => {
+                        f.write_str("Map(")?;
+                        let mut entries = f.debug_map();
+                        for (key, val) in map.iter() {
+                            entries.entry(
+                                &DepthDebug {
+                                    val: &Val::Keyword(key),
+                                    heap,
+                                    max_depth: max_depth - 1,
+                                },
+                                &DepthDebug {
+                                    val: &val,
+                                    heap,
+                                    max_depth: max_depth - 1,
+                                },
+                            );
+                        }
+                        entries.finish()?;
+                        f.write_str(")")
+                    }
+                    Err(_) => f.debug_tuple("Map").field(handle).finish(),
                 }
             }
             Val::NativeFunction(func) => f.debug_tuple("NativeFunction").field(func).finish(),
@@ -920,6 +1001,72 @@ mod tests {
         let vm = Vm::new();
 
         assert_eq!(foreign.formatted(vm.heap()).to_string(), "#<vec#0>");
+    }
+
+    #[test]
+    fn maps_display_and_debug_with_keyword_keys() {
+        let mut vm = Vm::new();
+        let empty = Val::Map(vm.heap_mut().maps.insert(Map::new()).unwrap());
+        assert_eq!(empty.formatted(vm.heap()).to_string(), "(map)");
+        assert_eq!(format!("{:?}", empty.formatted(vm.heap())), "Map({})");
+
+        let long_key = vm.heap_mut().symbols.intern("long-map-key");
+        let mut inner_map = Map::new();
+        inner_map.set(long_key, Val::Int(2));
+        let inner = Val::Map(vm.heap_mut().maps.insert(inner_map).unwrap());
+
+        let mut outer_map = Map::new();
+        outer_map.set(symbol!("a"), inner);
+        let outer = Val::Map(vm.heap_mut().maps.insert(outer_map).unwrap());
+
+        assert_eq!(
+            outer.formatted(vm.heap()).to_string(),
+            "(map #:a (map #:long-map-key 2))"
+        );
+        assert_eq!(
+            format!("{:?}", outer.formatted(vm.heap())),
+            r#"Map({Keyword("a"): Map({Keyword("long-map-key"): Int(2)})})"#
+        );
+
+        let mut multi_map = Map::new();
+        multi_map.set(symbol!("a"), Val::Int(1));
+        multi_map.set(symbol!("b"), Val::Int(2));
+        let multi = Val::Map(vm.heap_mut().maps.insert(multi_map).unwrap());
+        let displayed = multi.formatted(vm.heap()).to_string();
+        assert!(
+            displayed == "(map #:a 1 #:b 2)" || displayed == "(map #:b 2 #:a 1)",
+            "unexpected map display: {displayed}"
+        );
+    }
+
+    #[test]
+    fn nested_maps_beyond_max_depth_truncate_with_ellipsis() {
+        let mut vm = Vm::new();
+        let mut deep = Val::Int(1);
+        for _ in 0..100 {
+            let mut map = Map::new();
+            map.set(symbol!("k"), deep);
+            deep = Val::Map(vm.heap_mut().maps.insert(map).unwrap());
+        }
+
+        assert!(deep.formatted(vm.heap()).to_string().contains("(map ...)"));
+        assert!(format!("{:?}", deep.formatted(vm.heap())).contains("Map(...)"));
+    }
+
+    #[test]
+    fn invalid_map_handle_displays_and_debugs_without_panicking() {
+        let mut other = Heap::default();
+        let mut map = Map::new();
+        map.set(symbol!("a"), Val::Int(1));
+        let foreign_handle = other.maps.insert(map).unwrap();
+        let foreign = Val::Map(foreign_handle);
+        let vm = Vm::new();
+
+        assert_eq!(foreign.formatted(vm.heap()).to_string(), "#<map#0>");
+        assert_eq!(
+            format!("{:?}", foreign.formatted(vm.heap())),
+            format!("Map({foreign_handle:?})")
+        );
     }
 
     #[test]

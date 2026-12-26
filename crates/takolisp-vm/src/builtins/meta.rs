@@ -238,7 +238,7 @@ mod tests {
         let mods = vm.eval_str("(import meta) (meta.modules)").unwrap();
         assert_eq!(
             mods.formatted(vm.heap()).to_string(),
-            "(fs global meta str user vec)"
+            "(fs global map meta str user vec)"
         );
     }
 
@@ -267,7 +267,7 @@ mod tests {
 
         let mods = res.unwrap();
         let expected_list = format!(
-            "(alpha fs global meta str user vec zeta {:?} {:?})",
+            "(alpha fs global map meta str user vec zeta {:?} {:?})",
             path_a.to_string_lossy(),
             path_b.to_string_lossy()
         );
@@ -584,7 +584,7 @@ mod tests {
         assert_vm_err!(import_res, matches VmErrorKind::ModuleLoadError { .. });
         assert_eq!(
             mods.formatted(vm.heap()).to_string(),
-            "(fs global meta str user vec)"
+            "(fs global map meta str user vec)"
         );
         assert_vm_err!(
             unloaded_bindings,
@@ -617,12 +617,12 @@ mod tests {
 
         assert_eq!(
             seen.formatted(vm.heap()).to_string(),
-            "(fs global meta str user vec)"
+            "(fs global map meta str user vec)"
         );
         assert_eq!(
             after.formatted(vm.heap()).to_string(),
             format!(
-                "(fs global meta str user vec {:?})",
+                "(fs global map meta str user vec {:?})",
                 ok_path.to_string_lossy()
             )
         );

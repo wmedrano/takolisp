@@ -54,6 +54,11 @@ pub(super) static IS_LIST_FN: NativeFunction = NativeFunction::new(
     is_list_fn,
     "(list? val)\nReturn #true if val is a proper list (nil or a finite nil-terminated chain of pairs).",
 );
+pub(super) static IS_MAP_FN: NativeFunction = NativeFunction::new(
+    "map?",
+    is_map_fn,
+    "(map? val)\nReturn #true if val is a map.",
+);
 pub(super) static IS_VEC_FN: NativeFunction = NativeFunction::new(
     "vec?",
     is_vec_fn,
@@ -135,6 +140,11 @@ fn is_list_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::Bool(is_proper_list(val, &heap.pairs)?))
 }
 
+fn is_map_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+    let [val] = exact_args::<1>(args)?;
+    Ok(Val::Bool(matches!(val, Val::Map(_))))
+}
+
 fn is_vec_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::Bool(matches!(val, Val::Vec(_))))
@@ -160,6 +170,7 @@ fn type_of_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Symbol(_) => Symbol::SYMBOL,
         Val::Keyword(_) => Symbol::KEYWORD,
         Val::Pair(_) => Symbol::PAIR,
+        Val::Map(_) => Symbol::MAP,
         Val::Vec(_) => Symbol::VEC,
         Val::NativeFunction(_) | Val::BytecodeFunction(_) | Val::ClosureFunction(_) => Symbol::FN,
         Val::Custom(handle) => {
@@ -282,6 +293,11 @@ mod tests {
             ("(pair? (list 1))", true),
             ("(pair? (list))", false),
             ("(pair? (vec 1))", false),
+            ("(map? (map))", true),
+            ("(map? (map #:a 1))", true),
+            ("(map? 1)", false),
+            ("(map? (list 1))", false),
+            ("(map? (vec 1))", false),
             ("(vec? (vec 1))", true),
             ("(vec? 1)", false),
             ("(vec? (list 1))", false),
@@ -330,6 +346,7 @@ mod tests {
             vm.eval_str("(type-of (list))"),
             Ok(Val::Symbol(Symbol::NIL))
         );
+        assert_eq!(vm.eval_str("(type-of (map))"), Ok(Val::Symbol(Symbol::MAP)));
         assert_eq!(vm.eval_str("(type-of (vec))"), Ok(Val::Symbol(Symbol::VEC)));
         assert_eq!(vm.eval_str("(type-of +)"), Ok(Val::Symbol(Symbol::FN)));
         assert_eq!(

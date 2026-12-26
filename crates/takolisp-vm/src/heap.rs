@@ -1,7 +1,7 @@
 use smol_str::SmolStr;
 
 use crate::{
-    Pair,
+    Map, Pair,
     collections::Slab,
     module::ModuleRegistry,
     upvalue::Upvalue,
@@ -17,10 +17,11 @@ pub struct Heap {
     pub symbols: SymbolTable,
     pub strings: Slab<SmolStr>,
     pub pairs: Slab<Pair>,
+    pub maps: Slab<Map>,
     pub vecs: Slab<Vec<Val>>,
     pub bytecode_functions: Slab<BytecodeFunction>,
     pub closure_functions: Slab<ClosureFunction>,
     pub custom_vals: Slab<CustomVal>,
-    pub(crate) upvalues: Slab<Upvalue>,
     pub modules: ModuleRegistry,
+    pub(crate) upvalues: Slab<Upvalue>,
 }

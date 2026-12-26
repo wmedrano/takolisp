@@ -41,6 +41,7 @@ impl std::fmt::Display for ModuleSource {
 impl ModuleSource {
     pub const FS: Self = Self::Internal(Symbol::FS);
     pub const GLOBAL: Self = Self::Internal(Symbol::GLOBAL);
+    pub const MAP: Self = Self::Internal(Symbol::MAP);
     pub const META: Self = Self::Internal(Symbol::META);
     pub const STR: Self = Self::Internal(Symbol::STR);
     pub const USER: Self = Self::Internal(Symbol::USER);

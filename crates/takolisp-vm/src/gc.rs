@@ -3,7 +3,7 @@ use std::marker::PhantomData;
 use smol_str::SmolStr;
 
 use crate::{
-    Handle, Pair, Slab, Vm,
+    Handle, Map, Pair, Slab, Vm,
     collections::IntSet,
     heap::Heap,
     upvalue::Upvalue,
@@ -75,6 +75,7 @@ impl<'a> GarbageCollector<'a> {
 struct MarkState {
     strings: SlabMarker<SmolStr>,
     pairs: SlabMarker<Pair>,
+    maps: SlabMarker<Map>,
     vecs: SlabMarker<Vec<Val>>,
     bytecode_functions: SlabMarker<BytecodeFunction>,
     closure_functions: SlabMarker<ClosureFunction>,
@@ -86,6 +87,7 @@ struct MarkState {
 #[derive(Copy, Clone)]
 enum WorkItem {
     Pair(Handle<Pair>),
+    Map(Handle<Map>),
     Vec(Handle<Vec<Val>>),
     BytecodeFunction(Handle<BytecodeFunction>),
     ClosureFunction(Handle<ClosureFunction>),
@@ -96,6 +98,7 @@ impl MarkState {
         Self {
             strings: SlabMarker::new(&heap.strings),
             pairs: SlabMarker::new(&heap.pairs),
+            maps: SlabMarker::new(&heap.maps),
             vecs: SlabMarker::new(&heap.vecs),
             bytecode_functions: SlabMarker::new(&heap.bytecode_functions),
             closure_functions: SlabMarker::new(&heap.closure_functions),
@@ -113,6 +116,11 @@ impl MarkState {
             Val::Pair(handle) => {
                 if self.pairs.mark(&heap.pairs, handle).is_some() {
                     self.work_list.push(WorkItem::Pair(handle));
+                }
+            }
+            Val::Map(handle) => {
+                if self.maps.mark(&heap.maps, handle).is_some() {
+                    self.work_list.push(WorkItem::Map(handle));
                 }
             }
             Val::Vec(handle) => {
@@ -166,6 +174,15 @@ impl MarkState {
                     };
                     self.mark(heap, pair.car);
                     self.mark(heap, pair.cdr);
+                }
+                WorkItem::Map(handle) => {
+                    let Ok(map) = heap.maps.get(handle) else {
+                        std::hint::cold_path();
+                        continue;
+                    };
+                    for (_, val) in map.iter() {
+                        self.mark(heap, val);
+                    }
                 }
                 WorkItem::Vec(handle) => {
                     let Ok(vec) = heap.vecs.get(handle) else {

@@ -10,12 +10,12 @@ use crate::{
 pub(super) static LEN_FN: NativeFunction = NativeFunction::new(
     "len",
     len_fn,
-    "(len coll)\nReturn the number of elements in a list or vec, or UTF-8 bytes in a string.",
+    "(len coll)\nReturn the number of elements in a list or vec, entries in a map, or UTF-8 bytes in a string.",
 );
 pub(super) static EMPTY_FN: NativeFunction = NativeFunction::new(
     "empty?",
     empty_fn,
-    "(empty? coll)\nReturn #true if a list, vec, or string is empty.",
+    "(empty? coll)\nReturn #true if a list, vec, map, or string is empty.",
 );
 pub(super) static FIRST_FN: NativeFunction = NativeFunction::new(
     "first",
@@ -105,15 +105,18 @@ fn len_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Nil => 0,
         Val::Pair(_) => {
             let mut count = 0usize;
-            for_each_list_elem(val, &heap.pairs, "list, vec, or string", |_| count += 1)?;
+            for_each_list_elem(val, &heap.pairs, "list, vec, map, or string", |_| {
+                count += 1
+            })?;
             count
         }
         Val::Vec(handle) => heap.vecs.get(*handle)?.len(),
+        Val::Map(handle) => heap.maps.get(*handle)?.len(),
         Val::EmptyString => 0,
         Val::String(handle) => heap.strings.get(*handle)?.len(),
         _ => {
             return Err(VmErrorKind::InvalidType {
-                expected: "list, vec, or string",
+                expected: "list, vec, map, or string",
                 actual: *val,
             });
         }
@@ -131,11 +134,12 @@ fn empty_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             false
         }
         Val::Vec(handle) => heap.vecs.get(*handle)?.is_empty(),
+        Val::Map(handle) => heap.maps.get(*handle)?.is_empty(),
         Val::EmptyString => true,
         Val::String(handle) => heap.strings.get(*handle)?.is_empty(),
         _ => {
             return Err(VmErrorKind::InvalidType {
-                expected: "list, vec, or string",
+                expected: "list, vec, map, or string",
                 actual: *val,
             });
         }
@@ -305,12 +309,14 @@ mod tests {
     use crate::{Vm, error::assert_vm_err};
 
     #[test]
-    fn collection_length_counts_list_vec_elements_and_utf8_string_bytes() {
+    fn collection_length_counts_list_vec_map_elements_and_utf8_string_bytes() {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(len (list))"), Ok(Val::Int(0)));
         assert_eq!(vm.eval_str("(len (list 1 2 3))"), Ok(Val::Int(3)));
         assert_eq!(vm.eval_str("(len (vec))"), Ok(Val::Int(0)));
         assert_eq!(vm.eval_str("(len (vec 1 2 3))"), Ok(Val::Int(3)));
+        assert_eq!(vm.eval_str("(len (map))"), Ok(Val::Int(0)));
+        assert_eq!(vm.eval_str("(len (map #:a 1 #:b 2))"), Ok(Val::Int(2)));
         assert_eq!(vm.eval_str(r#"(len "")"#), Ok(Val::Int(0)));
         assert_eq!(vm.eval_str(r#"(len "héllo 🐙")"#), Ok(Val::Int(11)));
     }
@@ -321,7 +327,7 @@ mod tests {
         assert_vm_err!(
             vm.eval_str("(len 123)"),
             VmErrorKind::InvalidType {
-                expected: "list, vec, or string",
+                expected: "list, vec, map, or string",
                 actual: Val::Int(123),
             }
         );
@@ -334,6 +340,8 @@ mod tests {
         assert_eq!(vm.eval_str("(empty? (list 1))"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str("(empty? (vec))"), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str("(empty? (vec 1))"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(empty? (map))"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(empty? (map #:a 1))"), Ok(Val::Bool(false)));
         assert_eq!(vm.eval_str(r#"(empty? "")"#), Ok(Val::Bool(true)));
         assert_eq!(vm.eval_str(r#"(empty? "a")"#), Ok(Val::Bool(false)));
     }
@@ -344,7 +352,7 @@ mod tests {
         assert_vm_err!(
             vm.eval_str("(empty? 123)"),
             VmErrorKind::InvalidType {
-                expected: "list, vec, or string",
+                expected: "list, vec, map, or string",
                 actual: Val::Int(123),
             }
         );
@@ -552,7 +560,7 @@ mod tests {
         assert_vm_err!(
             vm.eval_str("(len (cons 1 2))"),
             matches VmErrorKind::InvalidType {
-                expected: "list, vec, or string",
+                expected: "list, vec, map, or string",
                 actual: Val::Pair(_),
             }
         );

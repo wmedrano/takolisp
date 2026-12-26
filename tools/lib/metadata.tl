@@ -55,13 +55,15 @@
       "Available everywhere without an import."
       (if (= mod 'fs)
           "UTF-8 file input, output, and directory creation. Load with (import fs)."
-          (if (= mod 'meta)
-              "Runtime module, binding, and docstring introspection. Load with (import meta)."
-              (if (= mod 'str)
-                  "UTF-8 string manipulation utilities. Load with (import str)."
-                  (if (= mod 'vec)
-                      "In-place vector mutation utilities. Load with (import vec)."
-                      (str "Built-in module. Load with (import " (str mod) ").")))))))
+          (if (= mod 'map)
+              "Map lookup and in-place mutation utilities. Load with (import map)."
+              (if (= mod 'meta)
+                  "Runtime module, binding, and docstring introspection. Load with (import meta)."
+                  (if (= mod 'str)
+                      "UTF-8 string manipulation utilities. Load with (import str)."
+                      (if (= mod 'vec)
+                          "In-place vector mutation utilities. Load with (import vec)."
+                          (str "Built-in module. Load with (import " (str mod) ")."))))))))
 
 (define (qualified-label mod name-str)
   (if (= mod 'global)

@@ -94,6 +94,7 @@ impl Symbol {
     pub const SYMBOL: Symbol = symbol!("symbol");
     pub const KEYWORD: Symbol = symbol!("keyword");
     pub const PAIR: Symbol = symbol!("pair");
+    pub const MAP: Symbol = symbol!("map");
     pub const VEC: Symbol = symbol!("vec");
     pub const FN: Symbol = symbol!("fn");
 

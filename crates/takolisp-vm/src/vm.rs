@@ -12,7 +12,7 @@ use crate::{
     module::{LoadState, Module, ModuleSource},
     upvalue::{OpenUpvalues, Upvalue},
     val::{
-        Val,
+        Symbol, Val,
         function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
@@ -68,6 +68,7 @@ impl Vm {
         let mut vm = Vm::default();
         let all_builtins = [
             builtins::fs::register,
+            builtins::map::register,
             builtins::register,
             builtins::meta::register,
             builtins::string::register,
@@ -557,29 +558,24 @@ impl Vm {
         let func_val = self.stack[func_idx];
         let bytecode_function = match &func_val {
             Val::NativeFunction(native_function) => {
-                let args = &self.stack[stack_start..];
-                let return_val = native_function
-                    .eval(&mut self.heap, args)
-                    .inspect_err(|_| {
-                        let kind = FrameKind::Normal;
-                        let return_address = ReturnAddress::Stack(func_idx);
-                        call_frames.push(CallFrame {
-                            kind,
-                            return_address,
-                            module: self.heap.modules.global_module(),
-                            instructions: Arc::default(),
-                            instruction_idx: 0,
-                            stack_start,
-                            open_upvalues: OpenUpvalues::default(),
-                            func_val,
-                        });
-                    })?;
-                self.stack[func_idx] = return_val;
-                self.stack.truncate(stack_start);
-                return call_frames.last_mut().ok_or_else(|| {
-                    std::hint::cold_path();
-                    VmErrorKind::StackUnderflow
-                });
+                let result = native_function.eval(&mut self.heap, &self.stack[stack_start..]);
+                return self.finish_immediate_eval(
+                    result,
+                    func_idx,
+                    stack_start,
+                    func_val,
+                    call_frames,
+                );
+            }
+            Val::Keyword(key) => {
+                let result = eval_keyword(&self.heap, *key, &self.stack[stack_start..]);
+                return self.finish_immediate_eval(
+                    result,
+                    func_idx,
+                    stack_start,
+                    func_val,
+                    call_frames,
+                );
             }
             Val::BytecodeFunction(bytecode_handle) => {
                 self.heap.bytecode_functions.get(*bytecode_handle)?
@@ -610,6 +606,54 @@ impl Vm {
         call_frames.push(new_call_frame);
         Ok(call_frames.last_mut().expect("just pushed a call frame"))
     }
+
+    #[inline]
+    fn finish_immediate_eval<'a>(
+        &mut self,
+        result: Result<Val, VmErrorKind>,
+        func_idx: usize,
+        stack_start: usize,
+        func_val: Val,
+        call_frames: &'a mut Vec<CallFrame>,
+    ) -> Result<&'a mut CallFrame, VmErrorKind> {
+        let return_val = result.inspect_err(|_| {
+            std::hint::cold_path();
+            call_frames.push(CallFrame {
+                kind: FrameKind::Normal,
+                return_address: ReturnAddress::Stack(func_idx),
+                module: self.heap.modules.global_module(),
+                instructions: Arc::default(),
+                instruction_idx: 0,
+                stack_start,
+                open_upvalues: OpenUpvalues::default(),
+                func_val,
+            });
+        })?;
+        self.stack[func_idx] = return_val;
+        self.stack.truncate(stack_start);
+        call_frames.last_mut().ok_or_else(|| {
+            std::hint::cold_path();
+            VmErrorKind::StackUnderflow
+        })
+    }
+}
+
+#[inline]
+fn eval_keyword(heap: &Heap, key: Symbol, args: &[Val]) -> Result<Val, VmErrorKind> {
+    let (map_val, default_val) = match args {
+        [map_val] => (map_val, Val::Nil),
+        [map_val, default_val] => (map_val, *default_val),
+        [] => {
+            std::hint::cold_path();
+            return Err(VmErrorKind::MissingArgument);
+        }
+        _ => {
+            std::hint::cold_path();
+            return Err(VmErrorKind::TooManyArguments);
+        }
+    };
+    let map = map_val.try_as_map(&heap.maps)?;
+    Ok(map.get(key).unwrap_or(default_val))
 }
 
 fn read_file_to_string(path: &std::path::Path) -> Result<SmolStr, IoError> {
@@ -926,6 +970,186 @@ mod tests {
                 .unwrap(),
         );
         assert_vm_err!(vm.eval(func, []), VmErrorKind::StackUnderflow);
+    }
+
+    #[test]
+    fn calling_keyword_on_map_returns_value_or_nil_when_missing() {
+        let mut vm = Vm::new();
+        let long_key = vm.heap_mut().symbols.intern("very-long-map-key-name");
+        let mut inner_map = crate::Map::new();
+        inner_map.set(symbol!("x"), Val::Int(10));
+        let inner = Val::Map(vm.heap_mut().maps.insert(inner_map).unwrap());
+
+        let mut map = crate::Map::new();
+        map.set(symbol!("a"), Val::Int(2));
+        map.set(long_key, Val::Int(40));
+        map.set(symbol!("inner"), inner);
+        let map_val = Val::Map(vm.heap_mut().maps.insert(map).unwrap());
+        vm.heap
+            .modules
+            .get_or_create(&ModuleSource::USER)
+            .1
+            .insert(symbol!("m"), map_val);
+
+        assert_eq!(vm.eval_str("(#:a m)"), Ok(Val::Int(2)));
+        assert_eq!(
+            vm.eval_str("(#:very-long-map-key-name m)"),
+            Ok(Val::Int(40))
+        );
+        assert_eq!(vm.eval_str("(#:missing m)"), Ok(Val::Nil));
+        assert_eq!(
+            vm.eval_str("(+ (#:a m) (#:very-long-map-key-name m))"),
+            Ok(Val::Int(42))
+        );
+        assert_eq!(vm.eval_str("(#:x (#:inner m))"), Ok(Val::Int(10)));
+        assert_eq!(
+            vm.eval(Val::Keyword(symbol!("a")), [map_val]),
+            Ok(Val::Int(2))
+        );
+        assert_eq!(
+            vm.eval(Val::Keyword(symbol!("missing")), [map_val]),
+            Ok(Val::Nil)
+        );
+    }
+
+    #[test]
+    fn calling_keyword_on_map_with_default_returns_value_or_default_when_missing() {
+        let mut vm = Vm::new();
+        let long_key = vm.heap_mut().symbols.intern("very-long-map-key-name");
+
+        let mut map = crate::Map::new();
+        map.set(symbol!("a"), Val::Int(2));
+        map.set(symbol!("nil-val"), Val::Nil);
+        map.set(symbol!("falsy"), Val::Bool(false));
+        map.set(long_key, Val::Int(40));
+        let map_val = Val::Map(vm.heap_mut().maps.insert(map).unwrap());
+        vm.heap
+            .modules
+            .get_or_create(&ModuleSource::USER)
+            .1
+            .insert(symbol!("m"), map_val);
+
+        assert_eq!(vm.eval_str("(#:a m 99)"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("(#:nil-val m 99)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(#:falsy m 99)"), Ok(Val::Bool(false)));
+        assert_eq!(
+            vm.eval_str("(#:very-long-map-key-name m 99)"),
+            Ok(Val::Int(40))
+        );
+        assert_eq!(vm.eval_str("(#:missing m 99)"), Ok(Val::Int(99)));
+        assert_eq!(
+            vm.eval_str("(#:missing-very-long-key m #false)"),
+            Ok(Val::Bool(false))
+        );
+        assert_eq!(vm.eval_str("(#:missing m '())"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(#:missing m (+ 40 2))"), Ok(Val::Int(42)));
+        let fallback = vm.eval_str(r#"(#:missing m "fallback")"#).unwrap();
+        assert_eq!(fallback.formatted(vm.heap()).to_string(), r#""fallback""#);
+        assert_eq!(
+            vm.eval_str("((#:missing m (lambda (x) (+ x 1))) 41)"),
+            Ok(Val::Int(42))
+        );
+        assert_eq!(
+            vm.eval_str("(+ (#:missing m 10) (#:a m 99))"),
+            Ok(Val::Int(12))
+        );
+        assert_eq!(
+            vm.eval_str("((lambda (k) (k m 99)) #:missing)"),
+            Ok(Val::Int(99))
+        );
+        assert_eq!(
+            vm.eval_str("(define evals 0) (#:a m (begin (set! evals (+ evals 1)) 99))"),
+            Ok(Val::Int(2))
+        );
+        assert_eq!(vm.eval_str("evals"), Ok(Val::Int(1)));
+        assert_eq!(
+            vm.eval(Val::Keyword(symbol!("a")), [map_val, Val::Int(99)]),
+            Ok(Val::Int(2))
+        );
+        assert_eq!(
+            vm.eval(Val::Keyword(symbol!("nil-val")), [map_val, Val::Int(99)]),
+            Ok(Val::Nil)
+        );
+        assert_eq!(
+            vm.eval(Val::Keyword(symbol!("missing")), [map_val, Val::Int(99)]),
+            Ok(Val::Int(99))
+        );
+    }
+
+    #[test]
+    fn calling_keyword_with_wrong_arity_returns_argument_count_error() {
+        let mut vm = Vm::new();
+        let map_val = Val::Map(vm.heap_mut().maps.insert(crate::Map::new()).unwrap());
+        vm.heap
+            .modules
+            .get_or_create(&ModuleSource::USER)
+            .1
+            .insert(symbol!("m"), map_val);
+
+        let missing_err = vm.eval_str("(#:foo)").unwrap_err();
+        assert_eq!(missing_err.kind, VmErrorKind::MissingArgument);
+        assert_eq!(
+            missing_err.stack_trace.frames().first(),
+            Some(&StackFrame {
+                func: Val::Keyword(symbol!("foo")),
+            })
+        );
+        assert_eq!(
+            missing_err.formatted(&vm).to_string(),
+            "missing argument\nstack trace:\n  0: #:foo\n  1: #<fn> (user)"
+        );
+
+        for src in ["(#:foo m 1 2)", "(#:foo 123 1 2)"] {
+            let too_many_err = vm.eval_str(src).unwrap_err();
+            assert_eq!(too_many_err.kind, VmErrorKind::TooManyArguments);
+            assert_eq!(
+                too_many_err.stack_trace.frames().first(),
+                Some(&StackFrame {
+                    func: Val::Keyword(symbol!("foo")),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn calling_keyword_on_non_map_returns_type_error_with_stack_frame() {
+        let mut vm = Vm::new();
+        for (src, actual) in [
+            ("(#:foo 123)", Val::Int(123)),
+            ("(#:foo 123 99)", Val::Int(123)),
+            ("(#:foo '() 99)", Val::Nil),
+        ] {
+            let err = vm.eval_str(src).unwrap_err();
+            assert_eq!(
+                err.kind,
+                VmErrorKind::InvalidType {
+                    expected: "map",
+                    actual,
+                }
+            );
+            assert_eq!(
+                err.stack_trace.frames().first(),
+                Some(&StackFrame {
+                    func: Val::Keyword(symbol!("foo")),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn calling_keyword_on_invalid_map_handle_returns_invalid_handle() {
+        let mut other = Vm::new();
+        let foreign_map = Val::Map(other.heap_mut().maps.insert(crate::Map::new()).unwrap());
+        let mut vm = Vm::new();
+
+        assert_vm_err!(
+            vm.eval(Val::Keyword(symbol!("foo")), [foreign_map]),
+            VmErrorKind::InvalidHandle
+        );
+        assert_vm_err!(
+            vm.eval(Val::Keyword(symbol!("foo")), [foreign_map, Val::Int(99)]),
+            VmErrorKind::InvalidHandle
+        );
     }
 
     #[test]

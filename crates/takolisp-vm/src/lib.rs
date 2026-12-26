@@ -36,6 +36,7 @@ pub use upvalue::UpvalueSource;
 pub use val::{
     Custom, CustomVal, FormattedVal, Symbol, SymbolTable, Val,
     function::{BytecodeFunction, ClosureFunction, Instruction, NativeFunction},
+    map::Map,
     pair::Pair,
 };
 pub use vm::Vm;
