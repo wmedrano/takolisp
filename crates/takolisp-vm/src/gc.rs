@@ -3,12 +3,12 @@ use std::marker::PhantomData;
 use smol_str::SmolStr;
 
 use crate::{
-    Handle, Slab, Vm,
+    Handle, Pair, Slab, Vm,
     collections::IntSet,
     heap::Heap,
     upvalue::Upvalue,
     val::{
-        CustomVal, Pair, Val,
+        CustomVal, Val,
         function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };

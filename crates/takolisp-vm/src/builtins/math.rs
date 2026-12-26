@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
 use crate::{
-    Handle, Heap,
+    Handle, Heap, Pair,
     builtins::exact_args,
     error::VmErrorKind,
-    val::{Pair, Val, function::NativeFunction},
+    val::{Val, function::NativeFunction},
 };
 
 pub(crate) static PLUS_FN: NativeFunction = NativeFunction::new(

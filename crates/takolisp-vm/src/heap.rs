@@ -1,11 +1,12 @@
 use smol_str::SmolStr;
 
 use crate::{
+    Pair,
     collections::Slab,
     module::ModuleRegistry,
     upvalue::Upvalue,
     val::{
-        CustomVal, Pair, SymbolTable, Val,
+        CustomVal, SymbolTable, Val,
         function::{BytecodeFunction, ClosureFunction},
     },
 };

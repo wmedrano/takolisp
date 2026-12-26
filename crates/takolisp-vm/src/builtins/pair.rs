@@ -1,8 +1,8 @@
 use crate::{
-    Heap, Slab,
+    Heap, Pair, Slab,
     builtins::exact_args,
     error::VmErrorKind,
-    val::{Pair, Val, function::NativeFunction},
+    val::{Val, function::NativeFunction},
 };
 
 pub(super) static CONS_FN: NativeFunction = NativeFunction::new(

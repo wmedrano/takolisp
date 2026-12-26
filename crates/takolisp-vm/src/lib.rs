@@ -34,7 +34,8 @@ pub use module::{LoadState, Module, ModuleRegistry, ModuleSlot, ModuleSource};
 pub use tokenizer::Span;
 pub use upvalue::UpvalueSource;
 pub use val::{
-    Custom, CustomVal, FormattedVal, Pair, Symbol, SymbolTable, Val,
+    Custom, CustomVal, FormattedVal, Symbol, SymbolTable, Val,
     function::{BytecodeFunction, ClosureFunction, Instruction, NativeFunction},
+    pair::Pair,
 };
 pub use vm::Vm;

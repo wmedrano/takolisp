@@ -1,10 +1,10 @@
 use smol_str::SmolStr;
 
 use crate::{
-    Heap, Slab,
+    Heap, Pair, Slab,
     builtins::{exact_args, vec::checked_index},
     error::VmErrorKind,
-    val::{Pair, Val, function::NativeFunction},
+    val::{Val, function::NativeFunction},
 };
 
 pub(super) static LEN_FN: NativeFunction = NativeFunction::new(

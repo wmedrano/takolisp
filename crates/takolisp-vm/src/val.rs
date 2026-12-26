@@ -4,6 +4,7 @@ use smol_str::SmolStr;
 
 pub(crate) mod custom;
 pub(crate) mod function;
+pub(crate) mod pair;
 pub(crate) mod symbol;
 
 pub use custom::{Custom, CustomVal};
@@ -12,7 +13,7 @@ use symbol::ResolvedSymbol;
 pub use symbol::{Symbol, SymbolTable};
 
 use crate::{
-    Handle, Heap, Slab, SlabOverflow,
+    Handle, Heap, Pair, Slab, SlabOverflow,
     error::VmErrorKind,
     reader::{Reader, ValReadError, ValReader},
     val::function::ClosureFunction,
@@ -39,22 +40,6 @@ pub enum Val {
     BytecodeFunction(Handle<BytecodeFunction>),
     ClosureFunction(Handle<ClosureFunction>),
     Custom(Handle<CustomVal>),
-}
-
-/// A mutable cons cell holding `car` and `cdr` values.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub struct Pair {
-    /// The first element in the pair, historically referred to as the `car`.
-    pub car: Val,
-    /// The second element in the pair, historically referred to as the `cdr`.
-    pub cdr: Val,
-}
-
-impl Pair {
-    /// Create a new pair with `car` and `cdr.`
-    pub fn new(car: Val, cdr: Val) -> Self {
-        Self { car, cdr }
-    }
 }
 
 impl Val {
