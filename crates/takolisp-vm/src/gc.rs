@@ -250,7 +250,7 @@ struct SlabMarker<T> {
 impl<T> SlabMarker<T> {
     fn new(slab: &Slab<T>) -> SlabMarker<T> {
         SlabMarker {
-            marked: IntSet::with_capacity(slab.len()),
+            marked: IntSet::with_capacity(slab.slots_count()),
             _t: PhantomData,
         }
     }

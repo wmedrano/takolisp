@@ -1074,7 +1074,7 @@ mod tests {
         let mut heap = Heap::default();
         let empty = Val::string(&mut heap.strings, "").unwrap();
         assert_eq!(empty, Val::EmptyString);
-        assert_eq!(heap.strings.len(), 0);
+        assert_eq!(heap.strings.slots_count(), 0);
         assert_eq!(
             empty.try_as_smol_str(&heap.strings).map(SmolStr::as_str),
             Ok("")
@@ -1082,7 +1082,7 @@ mod tests {
 
         let non_empty = Val::string(&mut heap.strings, "hello").unwrap();
         assert!(matches!(non_empty, Val::String(_)));
-        assert_eq!(heap.strings.len(), 1);
+        assert_eq!(heap.strings.slots_count(), 1);
     }
 
     #[test]

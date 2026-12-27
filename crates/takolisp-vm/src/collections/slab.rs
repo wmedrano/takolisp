@@ -7,13 +7,20 @@ use std::{
 /// Contiguous storage for objects addressed by [`Handle<T>`].
 #[derive(Clone, Debug)]
 pub struct Slab<T> {
-    entries: Vec<Entry<T>>,
+    slots: Vec<Slot<T>>,
+    free_idx: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
-struct Entry<T> {
+struct Slot<T> {
     generation: u32,
-    value: Option<T>,
+    entry: Entry<T>,
+}
+
+#[derive(Clone, Debug)]
+enum Entry<T> {
+    Occupied(T),
+    Empty(Option<u32>),
 }
 
 /// Error returned by [`Slab::get`] and [`Slab::get_mut`] when a handle is invalid or stale.
@@ -28,14 +35,24 @@ impl<T> Slab<T> {
     /// Insert `value` onto the Slab and return its handle.
     #[inline]
     pub fn insert(&mut self, value: T) -> Result<Handle<T>, SlabOverflow> {
-        let idx = u32::try_from(self.entries.len()).map_err(|_| {
+        if let Some(idx) = self.free_idx
+            && let Some(slot) = self.slots.get_mut(idx as usize)
+            && let Entry::Empty(next_idx) = slot.entry
+        {
+            self.free_idx = next_idx;
+            let handle = Handle::new(idx, slot.generation);
+            slot.entry = Entry::Occupied(value);
+            return Ok(handle);
+        }
+
+        let idx = u32::try_from(self.slots.len()).map_err(|_| {
             std::hint::cold_path();
             SlabOverflow
         })?;
         let generation = 0;
-        self.entries.push(Entry {
+        self.slots.push(Slot {
             generation,
-            value: Some(value),
+            entry: Entry::Occupied(value),
         });
         Ok(Handle::new(idx, generation))
     }
@@ -45,9 +62,9 @@ impl<T> Slab<T> {
     /// Returns an error if the handle has been removed.
     #[inline]
     pub fn get(&self, handle: Handle<T>) -> Result<&T, InvalidHandle> {
-        if let Some(entry) = self.entries.get(handle.index as usize)
-            && let Some(value) = entry.value.as_ref()
-            && entry.generation == handle.generation
+        if let Some(slot) = self.slots.get(handle.index as usize)
+            && let Entry::Occupied(value) = &slot.entry
+            && slot.generation == handle.generation
         {
             Ok(value)
         } else {
@@ -61,9 +78,9 @@ impl<T> Slab<T> {
     /// Returns an error if the handle has been removed.
     #[inline]
     pub fn get_mut(&mut self, handle: Handle<T>) -> Result<&mut T, InvalidHandle> {
-        if let Some(entry) = self.entries.get_mut(handle.index as usize)
-            && let Some(value) = entry.value.as_mut()
-            && entry.generation == handle.generation
+        if let Some(slot) = self.slots.get_mut(handle.index as usize)
+            && let Entry::Occupied(value) = &mut slot.entry
+            && slot.generation == handle.generation
         {
             Ok(value)
         } else {
@@ -76,47 +93,57 @@ impl<T> Slab<T> {
     ///
     /// Returns `None` if the handle is no longer valid.
     pub fn remove(&mut self, handle: Handle<T>) -> Option<T> {
-        let entry = self.entries.get_mut(handle.index as usize)?;
-        if entry.generation != handle.generation {
+        let slot = self.slots.get_mut(handle.index as usize)?;
+        if slot.generation != handle.generation {
             std::hint::cold_path();
             return None;
         }
-        let value = entry.value.take()?;
-        entry.generation = entry.generation.wrapping_add(1);
-        Some(value)
+        match std::mem::replace(&mut slot.entry, Entry::Empty(self.free_idx)) {
+            Entry::Occupied(v) => {
+                slot.generation = slot.generation.wrapping_add(1);
+                self.free_idx = Some(handle.index);
+                Some(v)
+            }
+            empty @ Entry::Empty(_) => {
+                slot.entry = empty;
+                std::hint::cold_path();
+                None
+            }
+        }
     }
 
     /// Iterate over all elements by handle and value.
     pub fn iter(&self) -> impl Iterator<Item = (Handle<T>, &T)> {
-        self.entries.iter().enumerate().flat_map(|(idx, entry)| {
-            entry
-                .value
-                .as_ref()
-                .map(|value| (Handle::new(idx as u32, entry.generation), value))
-        })
+        self.slots
+            .iter()
+            .enumerate()
+            .flat_map(|(idx, slot)| match &slot.entry {
+                Entry::Occupied(v) => Some((Handle::new(idx as u32, slot.generation), v)),
+                Entry::Empty(_) => None,
+            })
     }
 
-    /// Get the number of elements in the slab.
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Returns true if the slab is empty.
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+    /// Get the number of slots in the Slab.
+    ///
+    /// This count is greater than or equal to the number of live elements in the Slab.
+    pub fn slots_count(&self) -> usize {
+        self.slots.len()
     }
 
     /// Keep all elements that pass `should_keep` predicate.
     ///
     /// Other elements will be removed.
     pub fn retain(&mut self, should_keep: impl Fn(Handle<T>) -> bool) {
-        for (idx, entry) in self.entries.iter_mut().enumerate() {
-            if entry.value.is_some() {
-                let handle = Handle::new(idx as u32, entry.generation);
-                if !should_keep(handle) {
-                    entry.value.take();
-                    entry.generation = entry.generation.wrapping_add(1);
-                }
+        for (idx, slot) in self.slots.iter_mut().enumerate() {
+            if matches!(slot.entry, Entry::Empty(_)) {
+                continue;
+            }
+            let handle = Handle::new(idx as u32, slot.generation);
+            if !should_keep(handle) {
+                slot.generation = slot.generation.wrapping_add(1);
+                let removed = std::mem::replace(&mut slot.entry, Entry::Empty(self.free_idx));
+                self.free_idx = Some(handle.index);
+                drop(removed);
             }
         }
     }
@@ -125,7 +152,8 @@ impl<T> Slab<T> {
 impl<T> Default for Slab<T> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
+            slots: Vec::new(),
+            free_idx: None,
         }
     }
 }
@@ -273,5 +301,164 @@ mod tests {
         assert_eq!(slab.get(handle), Err(InvalidHandle));
         assert_eq!(slab.get_mut(handle), Err(InvalidHandle));
         assert_eq!(slab.iter().count(), 0);
+    }
+
+    #[test]
+    fn insert_after_remove_reuses_freed_slot_with_incremented_generation() {
+        let mut slab: Slab<SmolStr> = Slab::default();
+        let first = slab.insert(SmolStr::new("alpha")).unwrap();
+        assert_eq!(slab.remove(first), Some(SmolStr::new("alpha")));
+
+        let second = slab.insert(SmolStr::new("beta")).unwrap();
+        assert_eq!(slab.slots_count(), 1);
+        assert_eq!(second.index, first.index);
+        assert_eq!(second.generation, first.generation + 1);
+        assert_eq!(slab.get(first), Err(InvalidHandle));
+        assert_eq!(slab.get(second).map(SmolStr::as_str), Ok("beta"));
+    }
+
+    #[test]
+    fn multiple_removals_reuse_all_freed_slots_before_growing() {
+        let mut slab: Slab<u32> = Slab::default();
+        let a = slab.insert(1).unwrap();
+        let b = slab.insert(2).unwrap();
+        let c = slab.insert(3).unwrap();
+        assert_eq!(slab.slots_count(), 3);
+
+        assert_eq!(slab.remove(a), Some(1));
+        assert_eq!(slab.remove(c), Some(3));
+
+        let d = slab.insert(4).unwrap();
+        let e = slab.insert(5).unwrap();
+        assert_eq!(slab.slots_count(), 3);
+        assert_eq!(slab.get(a), Err(InvalidHandle));
+        assert_eq!(slab.get(c), Err(InvalidHandle));
+        assert_eq!(slab.get(b), Ok(&2));
+        assert_eq!(slab.get(d), Ok(&4));
+        assert_eq!(slab.get(e), Ok(&5));
+
+        let f = slab.insert(6).unwrap();
+        assert_eq!(slab.slots_count(), 4);
+        assert_eq!(slab.get(f), Ok(&6));
+    }
+
+    #[test]
+    fn retain_recycles_removed_slots_and_preserves_existing_free_list() {
+        let mut slab: Slab<u32> = Slab::default();
+        let a = slab.insert(1).unwrap();
+        let b = slab.insert(2).unwrap();
+        let c = slab.insert(3).unwrap();
+        let d = slab.insert(4).unwrap();
+
+        assert_eq!(slab.remove(a), Some(1));
+        slab.retain(|h| h == c);
+
+        assert_eq!(slab.get(b), Err(InvalidHandle));
+        assert_eq!(slab.get(d), Err(InvalidHandle));
+        assert_eq!(slab.get(c), Ok(&3));
+        assert_eq!(slab.iter().count(), 1);
+
+        let e = slab.insert(5).unwrap();
+        let f = slab.insert(6).unwrap();
+        let g = slab.insert(7).unwrap();
+        assert_eq!(slab.slots_count(), 4);
+        assert_eq!(slab.get(c), Ok(&3));
+        assert_eq!(slab.get(e), Ok(&5));
+        assert_eq!(slab.get(f), Ok(&6));
+        assert_eq!(slab.get(g), Ok(&7));
+
+        let h = slab.insert(8).unwrap();
+        assert_eq!(slab.slots_count(), 5);
+        assert_eq!(slab.get(h), Ok(&8));
+    }
+
+    #[test]
+    fn removing_empty_slot_with_matching_generation_does_not_corrupt_free_list() {
+        let mut slab: Slab<u32> = Slab::default();
+        let a = slab.insert(1).unwrap();
+        let b = slab.insert(2).unwrap();
+        let c = slab.insert(3).unwrap();
+
+        assert_eq!(slab.remove(a), Some(1));
+        assert_eq!(slab.remove(b), Some(2));
+
+        let forged_head = Handle::new(b.index, b.generation + 1);
+        let forged_tail = Handle::new(a.index, a.generation + 1);
+        assert_eq!(slab.remove(forged_head), None);
+        assert_eq!(slab.remove(forged_tail), None);
+
+        let d = slab.insert(4).unwrap();
+        let e = slab.insert(5).unwrap();
+        assert_eq!(slab.slots_count(), 3);
+        assert_eq!(d, forged_head);
+        assert_eq!(e, forged_tail);
+        assert_eq!(slab.get(c), Ok(&3));
+        assert_eq!(slab.get(d), Ok(&4));
+        assert_eq!(slab.get(e), Ok(&5));
+
+        let f = slab.insert(6).unwrap();
+        assert_eq!(slab.slots_count(), 4);
+        assert_eq!(slab.get(f), Ok(&6));
+    }
+
+    #[test]
+    fn retain_preserves_free_list_when_predicate_panics() {
+        let mut slab: Slab<u32> = Slab::default();
+        let a = slab.insert(1).unwrap();
+        let b = slab.insert(2).unwrap();
+        let c = slab.insert(3).unwrap();
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            slab.retain(|h| {
+                if h == b {
+                    panic!("predicate panic");
+                }
+                h != a
+            });
+        }));
+        assert!(result.is_err());
+        assert_eq!(slab.get(a), Err(InvalidHandle));
+        assert_eq!(slab.get(b), Ok(&2));
+        assert_eq!(slab.get(c), Ok(&3));
+
+        let reused = slab.insert(4).unwrap();
+        assert_eq!(slab.slots_count(), 3);
+        assert_eq!(reused.index, a.index);
+        assert_eq!(reused.generation, a.generation + 1);
+        assert_eq!(slab.get(reused), Ok(&4));
+    }
+
+    #[test]
+    fn retain_preserves_free_list_when_drop_panics() {
+        struct PanicOnDrop(bool);
+
+        impl Drop for PanicOnDrop {
+            fn drop(&mut self) {
+                if self.0 {
+                    panic!("drop panic");
+                }
+            }
+        }
+
+        let mut slab: Slab<PanicOnDrop> = Slab::default();
+        let x = slab.insert(PanicOnDrop(false)).unwrap();
+        let y = slab.insert(PanicOnDrop(true)).unwrap();
+        let z = slab.insert(PanicOnDrop(false)).unwrap();
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            slab.retain(|h| h == z);
+        }));
+        assert!(result.is_err());
+        assert!(slab.get(x).is_err());
+        assert!(slab.get(y).is_err());
+        assert!(slab.get(z).is_ok());
+
+        let r1 = slab.insert(PanicOnDrop(false)).unwrap();
+        let r2 = slab.insert(PanicOnDrop(false)).unwrap();
+        assert_eq!(slab.slots_count(), 3);
+        assert_eq!(r1.index, y.index);
+        assert_eq!(r1.generation, y.generation + 1);
+        assert_eq!(r2.index, x.index);
+        assert_eq!(r2.generation, x.generation + 1);
     }
 }
