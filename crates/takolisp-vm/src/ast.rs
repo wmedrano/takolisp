@@ -629,7 +629,7 @@ impl AstKind {
                     .iter()
                     .map(|item| Self::sexpr_to_val(item, heap))
                     .collect::<Result<Vec<_>, _>>()?;
-                Val::list(&mut heap.pairs, vals).map_err(|_| {
+                heap.alloc_list(vals).map_err(|_| {
                     std::hint::cold_path();
                     AstBuilderError {
                         kind: AstBuilderErrorKind::HeapOverflow,

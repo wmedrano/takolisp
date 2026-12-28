@@ -54,7 +54,7 @@ fn map_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         let key = key_val.try_as_keyword()?;
         map.set(key, *val);
     }
-    Ok(Val::Map(heap.maps.insert(map)?))
+    Ok(heap.alloc_map(map)?)
 }
 
 fn get_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

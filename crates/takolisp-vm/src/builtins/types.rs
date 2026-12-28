@@ -189,7 +189,7 @@ fn str_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     for arg in args {
         write_val_unquoted(&mut out, heap, arg);
     }
-    Ok(Val::string(&mut heap.strings, out.finish())?)
+    Ok(heap.alloc_string(out.finish())?)
 }
 
 fn int_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

@@ -107,7 +107,7 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     }
 
     let slice = SmolStr::new(&text[start_byte..end_byte]);
-    Ok(Val::string(&mut heap.strings, slice)?)
+    Ok(heap.alloc_string(slice)?)
 }
 
 fn split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -121,23 +121,21 @@ fn split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         (None, _) => {
             let mut utf8_buf = [0u8; 4];
             for ch in text.chars().rev() {
-                let handle = heap
-                    .strings
-                    .insert(SmolStr::new(ch.encode_utf8(&mut utf8_buf)))?;
-                list = Val::pair(&mut heap.pairs, Val::String(handle), list)?;
+                let ch_val = heap.alloc_string(ch.encode_utf8(&mut utf8_buf))?;
+                list = heap.alloc_pair(ch_val, list)?;
             }
         }
         (Some(ch), None) => {
             for part in text.rsplit(ch) {
-                let part_val = Val::string(&mut heap.strings, part)?;
-                list = Val::pair(&mut heap.pairs, part_val, list)?;
+                let part_val = heap.alloc_string(part)?;
+                list = heap.alloc_pair(part_val, list)?;
             }
         }
         (Some(_), Some(_)) => {
             let raw_parts: Vec<&str> = text.split(sep.as_str()).collect();
             for part in raw_parts.into_iter().rev() {
-                let part_val = Val::string(&mut heap.strings, part)?;
-                list = Val::pair(&mut heap.pairs, part_val, list)?;
+                let part_val = heap.alloc_string(part)?;
+                list = heap.alloc_pair(part_val, list)?;
             }
         }
     }
@@ -180,7 +178,7 @@ fn join_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             });
         }
     }
-    Ok(Val::string(&mut heap.strings, out)?)
+    Ok(heap.alloc_string(out)?)
 }
 
 fn replace_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -189,7 +187,7 @@ fn replace_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let from = from_val.try_as_smol_str(&heap.strings)?;
     let to = to_val.try_as_smol_str(&heap.strings)?;
     let replaced = text.replace(from.as_str(), to.as_str());
-    Ok(Val::string(&mut heap.strings, replaced)?)
+    Ok(heap.alloc_string(replaced)?)
 }
 
 fn contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -203,7 +201,7 @@ fn trim_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [text_val] = exact_args::<1>(args)?;
     let text = text_val.try_as_smol_str(&heap.strings)?;
     let trimmed = SmolStr::new(text.trim());
-    Ok(Val::string(&mut heap.strings, trimmed)?)
+    Ok(heap.alloc_string(trimmed)?)
 }
 
 #[cfg(test)]
@@ -504,10 +502,10 @@ mod tests {
         let mut vm = Vm::new();
         vm.eval_str("(import str)").unwrap();
 
-        let hello = Val::string(&mut vm.heap_mut().strings, "hello").unwrap();
-        let spaces = Val::string(&mut vm.heap_mut().strings, "   ").unwrap();
-        let comma = Val::string(&mut vm.heap_mut().strings, ",").unwrap();
-        let a = Val::string(&mut vm.heap_mut().strings, "a").unwrap();
+        let hello = vm.heap_mut().alloc_string("hello").unwrap();
+        let spaces = vm.heap_mut().alloc_string("   ").unwrap();
+        let comma = vm.heap_mut().alloc_string(",").unwrap();
+        let a = vm.heap_mut().alloc_string("a").unwrap();
         let slots_before = vm.heap().strings.slots_count();
 
         assert_eq!(

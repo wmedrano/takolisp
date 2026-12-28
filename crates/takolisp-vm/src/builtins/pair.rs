@@ -64,7 +64,7 @@ pub(crate) fn is_proper_list(val: &Val, pairs: &Slab<Pair>) -> Result<bool, VmEr
 
 fn cons_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [car, cdr] = exact_args::<2>(args)?;
-    Ok(Val::pair(&mut heap.pairs, *car, *cdr)?)
+    Ok(heap.alloc_pair(*car, *cdr)?)
 }
 
 fn car_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -94,7 +94,7 @@ fn set_cdr_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 }
 
 fn list_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
-    Ok(Val::list(&mut heap.pairs, args.iter().cloned())?)
+    Ok(heap.alloc_list(args.iter().cloned())?)
 }
 
 #[cfg(test)]

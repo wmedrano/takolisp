@@ -14,7 +14,7 @@ use symbol::ResolvedSymbol;
 pub use symbol::{Symbol, SymbolTable};
 
 use crate::{
-    Handle, Heap, Map, Pair, Slab, SlabOverflow,
+    Handle, Heap, Map, Pair, Slab,
     error::VmErrorKind,
     reader::{Reader, ValReadError, ValReader},
     val::function::ClosureFunction,
@@ -52,44 +52,6 @@ impl Val {
     ) -> impl 'a + Iterator<Item = Result<Val, ValReadError>> {
         let reader = ValReader::new(heap);
         reader.iter(source)
-    }
-
-    /// Create a new string.
-    pub fn string(
-        strings: &mut Slab<SmolStr>,
-        s: impl Into<SmolStr>,
-    ) -> Result<Self, SlabOverflow> {
-        let s = s.into();
-        if s.is_empty() {
-            Ok(Val::EmptyString)
-        } else {
-            Ok(Val::String(strings.insert(s)?))
-        }
-    }
-
-    /// Create a new pair.
-    pub fn pair(pairs: &mut Slab<Pair>, car: Val, cdr: Val) -> Result<Self, SlabOverflow> {
-        Ok(Val::Pair(pairs.insert(Pair::new(car, cdr))?))
-    }
-
-    /// Create a new list from `items`.
-    pub fn list<I>(pairs: &mut Slab<Pair>, items: I) -> Result<Self, SlabOverflow>
-    where
-        I: IntoIterator<Item = Val>,
-        I::IntoIter: DoubleEndedIterator,
-    {
-        items
-            .into_iter()
-            .rev()
-            .try_fold(Val::Nil, |cdr, car| Val::pair(pairs, car, cdr))
-    }
-
-    /// Move `value` onto the heap's custom values.
-    pub fn custom<T: custom::Custom>(
-        custom_vals: &mut Slab<CustomVal>,
-        value: T,
-    ) -> Result<Self, SlabOverflow> {
-        Ok(Val::Custom(custom_vals.insert(CustomVal::new(value))?))
     }
 
     /// Returns false on falsey values.
@@ -652,14 +614,14 @@ mod tests {
     fn non_false_values_are_not_falsey() {
         let mut heap = Heap::default();
         let empty_str = heap.strings.insert(SmolStr::default()).unwrap();
-        let pair = Val::pair(&mut heap.pairs, Val::Bool(false), Val::Nil).unwrap();
-        let empty_vec = Val::Vec(heap.vecs.insert(vec![]).unwrap());
+        let pair = heap.alloc_pair(Val::Bool(false), Val::Nil).unwrap();
+        let empty_vec = heap.alloc_vec([]).unwrap();
         #[derive(Debug)]
         struct Token;
         impl custom::Custom for Token {
             const NAME: &'static str = "token";
         }
-        let custom = Val::Custom(heap.custom_vals.insert(CustomVal::new(Token)).unwrap());
+        let custom = heap.alloc_custom(Token).unwrap();
         assert!(!Val::Bool(true).is_falsey());
         assert!(!Val::Nil.is_falsey());
         assert!(!Val::Int(0).is_falsey());
@@ -888,19 +850,21 @@ mod tests {
     #[test]
     fn proper_and_dotted_pairs_display_as_lisp_lists() {
         let mut vm = Vm::new();
-        let empty = Val::list(&mut vm.heap_mut().pairs, []).unwrap();
-        let one = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1)]).unwrap();
-        let three = Val::list(
-            &mut vm.heap_mut().pairs,
-            [Val::Int(1), Val::Int(2), Val::Int(3)],
-        )
-        .unwrap();
-        let dotted = Val::pair(&mut vm.heap_mut().pairs, Val::Int(1), Val::Int(2)).unwrap();
-        let tail = Val::pair(&mut vm.heap_mut().pairs, Val::Int(2), Val::Int(3)).unwrap();
-        let dotted_chain = Val::pair(&mut vm.heap_mut().pairs, Val::Int(1), tail).unwrap();
-        let inner_list = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Int(2)]).unwrap();
-        let inner_pair = Val::pair(&mut vm.heap_mut().pairs, Val::Int(3), Val::Int(4)).unwrap();
-        let nested = Val::list(&mut vm.heap_mut().pairs, [inner_list, inner_pair]).unwrap();
+        let empty = vm.heap_mut().alloc_list([]).unwrap();
+        let one = vm.heap_mut().alloc_list([Val::Int(1)]).unwrap();
+        let three = vm
+            .heap_mut()
+            .alloc_list([Val::Int(1), Val::Int(2), Val::Int(3)])
+            .unwrap();
+        let dotted = vm.heap_mut().alloc_pair(Val::Int(1), Val::Int(2)).unwrap();
+        let tail = vm.heap_mut().alloc_pair(Val::Int(2), Val::Int(3)).unwrap();
+        let dotted_chain = vm.heap_mut().alloc_pair(Val::Int(1), tail).unwrap();
+        let inner_list = vm
+            .heap_mut()
+            .alloc_list([Val::Int(1), Val::Int(2)])
+            .unwrap();
+        let inner_pair = vm.heap_mut().alloc_pair(Val::Int(3), Val::Int(4)).unwrap();
+        let nested = vm.heap_mut().alloc_list([inner_list, inner_pair]).unwrap();
 
         assert_eq!(empty.formatted(vm.heap()).to_string(), "nil");
         assert_eq!(one.formatted(vm.heap()).to_string(), "(1)");
@@ -913,8 +877,8 @@ mod tests {
     #[test]
     fn shared_non_cyclic_pairs_display_without_truncation() {
         let mut vm = Vm::new();
-        let shared = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1)]).unwrap();
-        let list = Val::list(&mut vm.heap_mut().pairs, [shared, shared]).unwrap();
+        let shared = vm.heap_mut().alloc_list([Val::Int(1)]).unwrap();
+        let list = vm.heap_mut().alloc_list([shared, shared]).unwrap();
         assert_eq!(list.formatted(vm.heap()).to_string(), "((1) (1))");
     }
 
@@ -923,7 +887,7 @@ mod tests {
         let mut vm = Vm::new();
         let mut deep = Val::Int(1);
         for _ in 0..100 {
-            deep = Val::pair(&mut vm.heap_mut().pairs, deep, Val::Nil).unwrap();
+            deep = vm.heap_mut().alloc_pair(deep, Val::Nil).unwrap();
         }
         assert!(deep.formatted(vm.heap()).to_string().contains("(...)"));
     }
@@ -962,7 +926,7 @@ mod tests {
     #[test]
     fn invalid_pair_handle_displays_without_panicking() {
         let mut other = Heap::default();
-        let foreign = Val::pair(&mut other.pairs, Val::Int(1), Val::Nil).unwrap();
+        let foreign = other.alloc_pair(Val::Int(1), Val::Nil).unwrap();
         let vm = Vm::new();
 
         assert_eq!(foreign.formatted(vm.heap()).to_string(), "#<pair#0>");
@@ -971,10 +935,10 @@ mod tests {
     #[test]
     fn vecs_display_with_vec_constructor() {
         let mut vm = Vm::new();
-        let empty = Val::Vec(vm.heap_mut().vecs.insert(vec![]).unwrap());
-        let inner = Val::Vec(vm.heap_mut().vecs.insert(vec![Val::Int(3)]).unwrap());
-        let mid = Val::Vec(vm.heap_mut().vecs.insert(vec![Val::Int(2), inner]).unwrap());
-        let nested = Val::Vec(vm.heap_mut().vecs.insert(vec![Val::Int(1), mid]).unwrap());
+        let empty = vm.heap_mut().alloc_vec([]).unwrap();
+        let inner = vm.heap_mut().alloc_vec([Val::Int(3)]).unwrap();
+        let mid = vm.heap_mut().alloc_vec([Val::Int(2), inner]).unwrap();
+        let nested = vm.heap_mut().alloc_vec([Val::Int(1), mid]).unwrap();
 
         assert_eq!(empty.formatted(vm.heap()).to_string(), "(vec)");
         assert_eq!(
@@ -988,7 +952,7 @@ mod tests {
         let mut vm = Vm::new();
         let mut deep = Val::Int(1);
         for _ in 0..100 {
-            deep = Val::Vec(vm.heap_mut().vecs.insert(vec![deep]).unwrap());
+            deep = vm.heap_mut().alloc_vec([deep]).unwrap();
         }
 
         assert!(deep.formatted(vm.heap()).to_string().contains("(vec ...)"));
@@ -997,7 +961,7 @@ mod tests {
     #[test]
     fn invalid_vec_handle_displays_without_panicking() {
         let mut other = Heap::default();
-        let foreign = Val::Vec(other.vecs.insert(vec![Val::Int(1)]).unwrap());
+        let foreign = other.alloc_vec([Val::Int(1)]).unwrap();
         let vm = Vm::new();
 
         assert_eq!(foreign.formatted(vm.heap()).to_string(), "#<vec#0>");
@@ -1006,18 +970,18 @@ mod tests {
     #[test]
     fn maps_display_and_debug_with_keyword_keys() {
         let mut vm = Vm::new();
-        let empty = Val::Map(vm.heap_mut().maps.insert(Map::new()).unwrap());
+        let empty = vm.heap_mut().alloc_map(Map::new()).unwrap();
         assert_eq!(empty.formatted(vm.heap()).to_string(), "(map)");
         assert_eq!(format!("{:?}", empty.formatted(vm.heap())), "Map({})");
 
         let long_key = vm.heap_mut().symbols.intern("long-map-key");
         let mut inner_map = Map::new();
         inner_map.set(long_key, Val::Int(2));
-        let inner = Val::Map(vm.heap_mut().maps.insert(inner_map).unwrap());
+        let inner = vm.heap_mut().alloc_map(inner_map).unwrap();
 
         let mut outer_map = Map::new();
         outer_map.set(symbol!("a"), inner);
-        let outer = Val::Map(vm.heap_mut().maps.insert(outer_map).unwrap());
+        let outer = vm.heap_mut().alloc_map(outer_map).unwrap();
 
         assert_eq!(
             outer.formatted(vm.heap()).to_string(),
@@ -1031,7 +995,7 @@ mod tests {
         let mut multi_map = Map::new();
         multi_map.set(symbol!("a"), Val::Int(1));
         multi_map.set(symbol!("b"), Val::Int(2));
-        let multi = Val::Map(vm.heap_mut().maps.insert(multi_map).unwrap());
+        let multi = vm.heap_mut().alloc_map(multi_map).unwrap();
         let displayed = multi.formatted(vm.heap()).to_string();
         assert!(
             displayed == "(map #:a 1 #:b 2)" || displayed == "(map #:b 2 #:a 1)",
@@ -1046,7 +1010,7 @@ mod tests {
         for _ in 0..100 {
             let mut map = Map::new();
             map.set(symbol!("k"), deep);
-            deep = Val::Map(vm.heap_mut().maps.insert(map).unwrap());
+            deep = vm.heap_mut().alloc_map(map).unwrap();
         }
 
         assert!(deep.formatted(vm.heap()).to_string().contains("(map ...)"));
@@ -1072,7 +1036,7 @@ mod tests {
     #[test]
     fn empty_string_sentinel_does_not_allocate_in_slab() {
         let mut heap = Heap::default();
-        let empty = Val::string(&mut heap.strings, "").unwrap();
+        let empty = heap.alloc_string("").unwrap();
         assert_eq!(empty, Val::EmptyString);
         assert_eq!(heap.strings.slots_count(), 0);
         assert_eq!(
@@ -1080,7 +1044,7 @@ mod tests {
             Ok("")
         );
 
-        let non_empty = Val::string(&mut heap.strings, "hello").unwrap();
+        let non_empty = heap.alloc_string("hello").unwrap();
         assert!(matches!(non_empty, Val::String(_)));
         assert_eq!(heap.strings.slots_count(), 1);
     }
@@ -1143,7 +1107,7 @@ mod tests {
         }
 
         let mut heap = Heap::default();
-        let foo = Val::custom(&mut heap.custom_vals, Foo(42)).unwrap();
+        let foo = heap.alloc_custom(Foo(42)).unwrap();
 
         assert_eq!(foo.try_as_custom::<Foo>(&heap.custom_vals), Ok(&Foo(42)));
         assert_eq!(
@@ -1183,7 +1147,7 @@ mod tests {
         }
 
         let mut heap = Heap::default();
-        let foo = Val::custom(&mut heap.custom_vals, Foo(1)).unwrap();
+        let foo = heap.alloc_custom(Foo(1)).unwrap();
 
         foo.try_as_custom_mut::<Foo>(&mut heap.custom_vals)
             .unwrap()

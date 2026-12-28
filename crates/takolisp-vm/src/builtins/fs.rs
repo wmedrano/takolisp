@@ -38,7 +38,7 @@ fn read_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             kind: err.kind(),
         })
     })?;
-    Ok(Val::string(&mut heap.strings, contents)?)
+    Ok(heap.alloc_string(contents)?)
 }
 
 fn write_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

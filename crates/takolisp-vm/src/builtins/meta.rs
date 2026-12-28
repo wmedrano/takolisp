@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use smol_str::SmolStr;
 
 use crate::{
@@ -80,13 +78,13 @@ fn docstring_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         }
         _ => return Err(VmErrorKind::TooManyArguments),
     };
-    Ok(Val::string(&mut heap.strings, SmolStr::new_static(doc))?)
+    Ok(heap.alloc_string(SmolStr::new_static(doc))?)
 }
 
 fn modules_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [] = exact_args::<0>(args)?;
     let mut internal_modules = Vec::new();
-    let mut file_modules: Vec<&Path> = Vec::new();
+    let mut file_modules: Vec<SmolStr> = Vec::new();
     for (_, module) in heap.modules.iter() {
         if !module.is_ready() {
             continue;
@@ -94,21 +92,18 @@ fn modules_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         match module.source() {
             ModuleSource::Internal(sym) => internal_modules.push(*sym),
             // TODO: Refactor ModuleSource to avoid exposing raw normalized path strings.
-            ModuleSource::File(path) => file_modules.push(path.as_path()),
+            ModuleSource::File(path) => file_modules.push(SmolStr::new(path.to_string_lossy())),
         }
     }
     internal_modules.sort_by(|a, b| heap.symbols.resolve(a).cmp(&heap.symbols.resolve(b)));
-    file_modules.sort_by(|a, b| a.to_string_lossy().cmp(&b.to_string_lossy()));
+    file_modules.sort();
 
     let mut vals = Vec::with_capacity(internal_modules.len() + file_modules.len());
     vals.extend(internal_modules.into_iter().map(Val::Symbol));
     for path in file_modules {
-        vals.push(Val::string(
-            &mut heap.strings,
-            path.to_string_lossy().as_ref(),
-        )?);
+        vals.push(heap.alloc_string(path)?);
     }
-    Ok(Val::list(&mut heap.pairs, vals)?)
+    Ok(heap.alloc_list(vals)?)
 }
 
 fn bindings_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -122,14 +117,13 @@ fn bindings_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         .ok_or(VmErrorKind::ModuleNotFound(Some(module_source)))?;
     let mut symbols: Vec<Symbol> = module.bindings().map(|(sym, _)| sym).collect();
     symbols.sort_by(|a, b| heap.symbols.resolve(a).cmp(&heap.symbols.resolve(b)));
-    Ok(Val::list(
-        &mut heap.pairs,
-        symbols.into_iter().map(Val::Symbol),
-    )?)
+    Ok(heap.alloc_list(symbols.into_iter().map(Val::Symbol))?)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::{Vm, builtins::PLUS_FN, error::assert_vm_err, symbol};
 

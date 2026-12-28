@@ -184,7 +184,7 @@ fn rest_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Pair(handle) => Ok(heap.pairs.get(*handle)?.cdr),
         Val::Vec(handle) => {
             let tail = heap.vecs.get(*handle)?.get(1..).unwrap_or(&[]).to_vec();
-            Ok(Val::Vec(heap.vecs.insert(tail)?))
+            Ok(heap.alloc_vec(tail)?)
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
@@ -267,7 +267,7 @@ fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 }
             })?;
             let ch_str = SmolStr::new(&tail[..ch.len_utf8()]);
-            Ok(Val::String(heap.strings.insert(ch_str)?))
+            Ok(heap.alloc_string(ch_str)?)
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "list, vec, or string",
@@ -287,14 +287,14 @@ fn concat_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 let vec = arg.try_as_vec(&heap.vecs)?;
                 result.extend(vec.iter().cloned());
             }
-            Ok(Val::Vec(heap.vecs.insert(result)?))
+            Ok(heap.alloc_vec(result)?)
         }
         Val::Nil | Val::Pair(_) => {
             let mut result = Vec::new();
             for arg in args {
                 for_each_list_elem(arg, &heap.pairs, "list", |elem| result.push(*elem))?;
             }
-            Ok(Val::list(&mut heap.pairs, result)?)
+            Ok(heap.alloc_list(result)?)
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",

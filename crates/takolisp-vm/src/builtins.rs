@@ -318,7 +318,7 @@ mod tests {
     #[test]
     fn invalid_pair_handle_returns_error_instead_of_panicking() {
         let mut other_heap = Heap::default();
-        let foreign = Val::pair(&mut other_heap.pairs, Val::Int(1), Val::Nil).unwrap();
+        let foreign = other_heap.alloc_pair(Val::Int(1), Val::Nil).unwrap();
         let mut heap = Heap::default();
 
         assert_eq!(

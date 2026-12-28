@@ -48,7 +48,7 @@ pub(crate) fn checked_index(index: i64, len: usize) -> Result<usize, VmErrorKind
 }
 
 fn vec_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
-    Ok(Val::Vec(heap.vecs.insert(args.to_vec())?))
+    Ok(heap.alloc_vec(args)?)
 }
 
 fn push_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

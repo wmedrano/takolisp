@@ -112,7 +112,7 @@ impl<'a> Atom<'a> {
             Atom::Bool(b) => Val::Bool(b),
             Atom::Int(i) => Val::Int(i),
             Atom::Float(f) => Val::Float(f),
-            Atom::String(s) => Val::string(&mut heap.strings, s)?,
+            Atom::String(s) => heap.alloc_string(s)?,
             Atom::Keyword(k) => Val::Keyword(heap.symbols.intern(k)),
         })
     }
@@ -154,7 +154,9 @@ impl Reader for ValReader<'_> {
             .lists
             .pop()
             .ok_or_else(|| self.error(ReaderErrorKind::UnexpectedCloseParen, token))?;
-        let val = Val::list(&mut self.heap.pairs, items)
+        let val = self
+            .heap
+            .alloc_list(items)
             .map_err(|_| self.error(ReaderErrorKind::HeapOverflow, token))?;
         self.push_val(val);
         Ok(())

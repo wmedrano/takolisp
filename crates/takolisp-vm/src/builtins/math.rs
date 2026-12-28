@@ -933,15 +933,19 @@ mod tests {
     #[test]
     fn structural_equality_compares_pairs_and_nested_numbers() {
         let mut vm = Vm::new();
-        let list_a = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Int(2)]).unwrap();
-        let list_b = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Float(2.0)]).unwrap();
-        let list_c = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Int(3)]).unwrap();
-        let vec_a = Val::Vec(
-            vm.heap_mut()
-                .vecs
-                .insert(vec![Val::Int(1), Val::Int(2)])
-                .unwrap(),
-        );
+        let list_a = vm
+            .heap_mut()
+            .alloc_list([Val::Int(1), Val::Int(2)])
+            .unwrap();
+        let list_b = vm
+            .heap_mut()
+            .alloc_list([Val::Int(1), Val::Float(2.0)])
+            .unwrap();
+        let list_c = vm
+            .heap_mut()
+            .alloc_list([Val::Int(1), Val::Int(3)])
+            .unwrap();
+        let vec_a = vm.heap_mut().alloc_vec([Val::Int(1), Val::Int(2)]).unwrap();
 
         assert_eq!(
             vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a, list_b]),
@@ -960,8 +964,14 @@ mod tests {
     #[test]
     fn identity_equality_distinguishes_distinct_pair_allocations() {
         let mut vm = Vm::new();
-        let list_a = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Int(2)]).unwrap();
-        let list_b = Val::list(&mut vm.heap_mut().pairs, [Val::Int(1), Val::Int(2)]).unwrap();
+        let list_a = vm
+            .heap_mut()
+            .alloc_list([Val::Int(1), Val::Int(2)])
+            .unwrap();
+        let list_b = vm
+            .heap_mut()
+            .alloc_list([Val::Int(1), Val::Int(2)])
+            .unwrap();
 
         assert_eq!(
             vm.eval(Val::NativeFunction(&EQ_FN), [list_a, list_a]),
