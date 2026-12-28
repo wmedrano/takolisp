@@ -57,9 +57,11 @@ code, pre {
   top: 0;
   height: 100vh;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   background: var(--surface);
   border-right: 1px solid var(--border);
-  padding: 1.5rem 1.25rem 2rem;
+  padding: 1.5rem 1.25rem 1.5rem;
 }
 
 .brand {
@@ -104,6 +106,33 @@ code, pre {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  margin-bottom: 1rem;
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.external-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.nav-icon {
+  flex-shrink: 0;
+}
+
+.external-arrow {
+  margin-left: auto;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+
+.external-link:hover .external-arrow {
+  color: var(--text);
 }
 
 .nav-link {
