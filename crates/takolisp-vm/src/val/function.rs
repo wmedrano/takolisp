@@ -4,7 +4,7 @@ use crate::{
     Handle, Heap, Module, ModuleSlot, Slab,
     error::VmErrorKind,
     upvalue::{Upvalue, UpvalueSource},
-    val::{Symbol, Val},
+    val::{Symbol, Val, ValRepr},
     vm::CallFrame,
 };
 
@@ -125,8 +125,8 @@ impl ClosureFunction {
         call_frame: &mut CallFrame,
         stack_len: usize,
     ) -> Result<ClosureFunction, VmErrorKind> {
-        let enclosing_upvalues: &[Handle<Upvalue>] = match call_frame.func_val {
-            Val::ClosureFunction(closure_handle) => closures
+        let enclosing_upvalues: &[Handle<Upvalue>] = match call_frame.func_val.repr() {
+            ValRepr::ClosureFunction(closure_handle) => closures
                 .get(closure_handle)
                 .map(|closure| -> &[Handle<Upvalue>] { &closure.upvalues })
                 .unwrap_or(&[]),
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn native_functions_compare_equal_only_by_identity() {
         fn noop(_: &mut Heap, _: &[Val]) -> Result<Val, VmErrorKind> {
-            Ok(Val::Nil)
+            Ok(Val::NIL)
         }
         static FN_A: NativeFunction = NativeFunction::new("noop", noop, "noop doc");
         static FN_B: NativeFunction = NativeFunction::new("noop", noop, "noop doc");

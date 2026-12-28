@@ -1,7 +1,7 @@
 use crate::{
     Heap, Module, ModuleSource,
     error::VmErrorKind,
-    val::{Val, function::NativeFunction},
+    val::{Val, ValRepr, function::NativeFunction},
 };
 
 mod collection;
@@ -91,7 +91,7 @@ pub(crate) fn register_module(
         source,
         builtins
             .iter()
-            .map(|&func| (heap.symbols.intern(func.name()), Val::NativeFunction(func))),
+            .map(|&func| (heap.symbols.intern(func.name()), Val::native_function(func))),
     )
 }
 
@@ -113,9 +113,9 @@ pub(crate) fn exact_args<const N: usize>(args: &[Val]) -> Result<&[Val; N], VmEr
 
 #[inline]
 pub(crate) fn write_val_unquoted(out: &mut impl std::fmt::Write, heap: &Heap, value: &Val) {
-    match value {
-        Val::EmptyString => {}
-        Val::String(handle) => match heap.strings.get(*handle) {
+    match value.repr() {
+        ValRepr::EmptyString => {}
+        ValRepr::String(handle) => match heap.strings.get(handle) {
             Ok(text) => {
                 let _ = out.write_str(text);
             }
@@ -141,19 +141,19 @@ mod tests {
     fn exact_args_validates_argument_count() {
         assert_eq!(exact_args::<0>(&[]), Ok(&[]));
         assert_eq!(
-            exact_args::<0>(&[Val::Int(1)]),
+            exact_args::<0>(&[Val::int(1)]),
             Err(VmErrorKind::TooManyArguments)
         );
         assert_eq!(
-            exact_args::<2>(&[Val::Int(1)]),
+            exact_args::<2>(&[Val::int(1)]),
             Err(VmErrorKind::MissingArgument)
         );
         assert_eq!(
-            exact_args::<2>(&[Val::Int(1), Val::Int(2)]),
-            Ok(&[Val::Int(1), Val::Int(2)])
+            exact_args::<2>(&[Val::int(1), Val::int(2)]),
+            Ok(&[Val::int(1), Val::int(2)])
         );
         assert_eq!(
-            exact_args::<2>(&[Val::Int(1), Val::Int(2), Val::Int(3)]),
+            exact_args::<2>(&[Val::int(1), Val::int(2), Val::int(3)]),
             Err(VmErrorKind::TooManyArguments)
         );
     }
@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn invalid_string_handle_returns_error_instead_of_panicking() {
         let mut other_heap = Heap::default();
-        let foreign = Val::String(other_heap.strings.insert(SmolStr::new("hi")).unwrap());
+        let foreign = Val::string(other_heap.strings.insert(SmolStr::new("hi")).unwrap());
         let mut heap = Heap::default();
 
         assert_eq!(
@@ -248,11 +248,11 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            NTH_FN.eval(&mut heap, &[foreign, Val::Int(0)]),
+            NTH_FN.eval(&mut heap, &[foreign, Val::int(0)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            string::SLICE_FN.eval(&mut heap, &[foreign, Val::Int(0)]),
+            string::SLICE_FN.eval(&mut heap, &[foreign, Val::int(0)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -260,7 +260,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            string::JOIN_FN.eval(&mut heap, &[Val::Nil, foreign]),
+            string::JOIN_FN.eval(&mut heap, &[Val::NIL, foreign]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -292,7 +292,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            meta::DOCSTRING_FN.eval(&mut heap, &[foreign, Val::Symbol(symbol!("x"))]),
+            meta::DOCSTRING_FN.eval(&mut heap, &[foreign, Val::symbol(symbol!("x"))]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -300,8 +300,8 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
 
-        let valid = Val::String(heap.strings.insert(SmolStr::new("ok")).unwrap());
-        let other_foreign = Val::String(other_heap.strings.insert(SmolStr::new("other")).unwrap());
+        let valid = Val::string(heap.strings.insert(SmolStr::new("ok")).unwrap());
+        let other_foreign = Val::string(other_heap.strings.insert(SmolStr::new("other")).unwrap());
         assert_eq!(
             fs::WRITE_FN.eval(&mut heap, &[other_foreign, valid]),
             Err(VmErrorKind::InvalidHandle)
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn invalid_pair_handle_returns_error_instead_of_panicking() {
         let mut other_heap = Heap::default();
-        let foreign = other_heap.alloc_pair(Val::Int(1), Val::Nil).unwrap();
+        let foreign = other_heap.alloc_pair(Val::int(1), Val::NIL).unwrap();
         let mut heap = Heap::default();
 
         assert_eq!(
@@ -327,11 +327,11 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            SET_CAR_FN.eval(&mut heap, &[foreign, Val::Int(2)]),
+            SET_CAR_FN.eval(&mut heap, &[foreign, Val::int(2)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            SET_CDR_FN.eval(&mut heap, &[foreign, Val::Int(2)]),
+            SET_CDR_FN.eval(&mut heap, &[foreign, Val::int(2)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -359,14 +359,14 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            NTH_FN.eval(&mut heap, &[foreign, Val::Int(0)]),
+            NTH_FN.eval(&mut heap, &[foreign, Val::int(0)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
             CONCAT_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
             Err(VmErrorKind::InvalidHandle)
         );
-        let sep = Val::String(heap.strings.insert(SmolStr::new(",")).unwrap());
+        let sep = Val::string(heap.strings.insert(SmolStr::new(",")).unwrap());
         assert_eq!(
             string::JOIN_FN.eval(&mut heap, &[foreign, sep]),
             Err(VmErrorKind::InvalidHandle)
@@ -394,8 +394,8 @@ mod tests {
                 upvalues: Box::default(),
             })
             .unwrap();
-        let foreign_fn = Val::BytecodeFunction(bytecode_handle);
-        let foreign_closure = Val::ClosureFunction(closure_handle);
+        let foreign_fn = Val::bytecode_function(bytecode_handle);
+        let foreign_closure = Val::closure_function(closure_handle);
         let mut heap = Heap::default();
 
         assert_eq!(
@@ -415,7 +415,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
 
-        let dangling_closure = Val::ClosureFunction(
+        let dangling_closure = Val::closure_function(
             heap.closure_functions
                 .insert(ClosureFunction {
                     bytecode: bytecode_handle,
@@ -432,11 +432,11 @@ mod tests {
     #[test]
     fn invalid_vec_handle_returns_error_instead_of_panicking() {
         let mut other_heap = Heap::default();
-        let foreign = Val::Vec(other_heap.vecs.insert(vec![Val::Int(1)]).unwrap());
+        let foreign = Val::vec(other_heap.vecs.insert(vec![Val::int(1)]).unwrap());
         let mut heap = Heap::default();
 
         assert_eq!(
-            vec::PUSH_FN.eval(&mut heap, &[foreign, Val::Int(2)]),
+            vec::PUSH_FN.eval(&mut heap, &[foreign, Val::int(2)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -444,7 +444,7 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            vec::SET_FN.eval(&mut heap, &[foreign, Val::Int(0), Val::Int(9)]),
+            vec::SET_FN.eval(&mut heap, &[foreign, Val::int(0), Val::int(9)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -472,14 +472,14 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            NTH_FN.eval(&mut heap, &[foreign, Val::Int(0)]),
+            NTH_FN.eval(&mut heap, &[foreign, Val::int(0)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
             CONCAT_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
             Err(VmErrorKind::InvalidHandle)
         );
-        let sep = Val::String(heap.strings.insert(SmolStr::new(",")).unwrap());
+        let sep = Val::string(heap.strings.insert(SmolStr::new(",")).unwrap());
         assert_eq!(
             string::JOIN_FN.eval(&mut heap, &[foreign, sep]),
             Err(VmErrorKind::InvalidHandle)
@@ -494,17 +494,17 @@ mod tests {
     fn invalid_map_handle_returns_error_instead_of_panicking() {
         let mut other_heap = Heap::default();
         let mut other_map = crate::Map::new();
-        other_map.set(symbol!("a"), Val::Int(1));
-        let foreign = Val::Map(other_heap.maps.insert(other_map).unwrap());
+        other_map.set(symbol!("a"), Val::int(1));
+        let foreign = Val::map(other_heap.maps.insert(other_map).unwrap());
         let mut heap = Heap::default();
-        let key = Val::Keyword(symbol!("a"));
+        let key = Val::keyword(symbol!("a"));
 
         assert_eq!(
             map::GET_FN.eval(&mut heap, &[foreign, key]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            map::GET_FN.eval(&mut heap, &[foreign, key, Val::Int(0)]),
+            map::GET_FN.eval(&mut heap, &[foreign, key, Val::int(0)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -512,11 +512,11 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            map::SET_FN.eval(&mut heap, &[foreign, key, Val::Int(2)]),
+            map::SET_FN.eval(&mut heap, &[foreign, key, Val::int(2)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
-            map::SET_FN.eval(&mut heap, &[foreign, Val::Int(1), Val::Int(2)]),
+            map::SET_FN.eval(&mut heap, &[foreign, Val::int(1), Val::int(2)]),
             Err(VmErrorKind::InvalidHandle)
         );
         assert_eq!(
@@ -548,8 +548,8 @@ mod tests {
             Err(VmErrorKind::InvalidHandle)
         );
 
-        let valid = Val::Map(heap.maps.insert(crate::Map::new()).unwrap());
-        let other_foreign = Val::Map(other_heap.maps.insert(crate::Map::new()).unwrap());
+        let valid = Val::map(heap.maps.insert(crate::Map::new()).unwrap());
+        let other_foreign = Val::map(other_heap.maps.insert(crate::Map::new()).unwrap());
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[valid, other_foreign]),
             Err(VmErrorKind::InvalidHandle)
@@ -561,13 +561,13 @@ mod tests {
 
         let stale_handle = heap.maps.insert(crate::Map::new()).unwrap();
         heap.maps.remove(stale_handle);
-        let stale = Val::Map(stale_handle);
+        let stale = Val::map(stale_handle);
         let mut holder1 = crate::Map::new();
         holder1.set(symbol!("a"), stale);
         let mut holder2 = crate::Map::new();
         holder2.set(symbol!("a"), stale);
-        let m1 = Val::Map(heap.maps.insert(holder1).unwrap());
-        let m2 = Val::Map(heap.maps.insert(holder2).unwrap());
+        let m1 = Val::map(heap.maps.insert(holder1).unwrap());
+        let m2 = Val::map(heap.maps.insert(holder2).unwrap());
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[m1, m2]),
             Err(VmErrorKind::InvalidHandle)

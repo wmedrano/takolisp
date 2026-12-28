@@ -108,12 +108,12 @@ impl<'a> Atom<'a> {
 
     pub(crate) fn into_val(self, heap: &mut Heap) -> Result<Val, SlabOverflow> {
         Ok(match self {
-            Atom::Identifier(ident) => Val::Symbol(heap.symbols.intern(ident)),
-            Atom::Bool(b) => Val::Bool(b),
-            Atom::Int(i) => Val::Int(i),
-            Atom::Float(f) => Val::Float(f),
+            Atom::Identifier(ident) => Val::symbol(heap.symbols.intern(ident)),
+            Atom::Bool(b) => Val::bool(b),
+            Atom::Int(i) => Val::int(i),
+            Atom::Float(f) => Val::float(f),
             Atom::String(s) => heap.alloc_string(s)?,
-            Atom::Keyword(k) => Val::Keyword(heap.symbols.intern(k)),
+            Atom::Keyword(k) => Val::keyword(heap.symbols.intern(k)),
         })
     }
 }
@@ -346,13 +346,13 @@ mod tests {
 
     #[test]
     fn symbol_returns_symbol() {
-        assert_eq!(read_one("hello"), Some(Ok(Val::Symbol(symbol!("hello")))));
+        assert_eq!(read_one("hello"), Some(Ok(Val::symbol(symbol!("hello")))));
     }
 
     #[test]
     fn boolean_literals_return_bools() {
-        assert_eq!(read_one("#true"), Some(Ok(Val::Bool(true))));
-        assert_eq!(read_one("#false"), Some(Ok(Val::Bool(false))));
+        assert_eq!(read_one("#true"), Some(Ok(Val::TRUE)));
+        assert_eq!(read_one("#false"), Some(Ok(Val::FALSE)));
         let mut heap = Heap::default();
         let val = read_one_with("(#true(#false))", &mut heap)
             .unwrap()
@@ -368,7 +368,7 @@ mod tests {
             let mut reader = ValReader::new(&mut heap).iter(source);
             let val = reader.next();
             assert!(reader.next().is_none());
-            assert_eq!(val, Some(Ok(Val::Symbol(expected))), "{source}");
+            assert_eq!(val, Some(Ok(Val::symbol(expected))), "{source}");
         }
     }
 
@@ -379,7 +379,7 @@ mod tests {
             let expected = heap.symbols.intern(name);
             assert_eq!(
                 read_one_with(source, &mut heap),
-                Some(Ok(Val::Keyword(expected))),
+                Some(Ok(Val::keyword(expected))),
                 "{source}"
             );
         }
@@ -403,7 +403,7 @@ mod tests {
             let expected = heap.symbols.intern(source);
             assert_eq!(
                 read_one_with(source, &mut heap),
-                Some(Ok(Val::Symbol(expected))),
+                Some(Ok(Val::symbol(expected))),
                 "{source}"
             );
         }
@@ -412,9 +412,9 @@ mod tests {
     #[test]
     fn integer_literals_return_ints() {
         for (source, expected) in [
-            ("42", Val::Int(42)),
-            ("-7", Val::Int(-7)),
-            ("+7", Val::Int(7)),
+            ("42", Val::int(42)),
+            ("-7", Val::int(-7)),
+            ("+7", Val::int(7)),
         ] {
             assert_eq!(read_one(source), Some(Ok(expected)), "{source}");
         }
@@ -423,10 +423,10 @@ mod tests {
     #[test]
     fn float_literals_return_floats() {
         for (source, expected) in [
-            ("1.5", Val::Float(1.5)),
-            ("-0.25", Val::Float(-0.25)),
-            (".5", Val::Float(0.5)),
-            ("1e3", Val::Float(1000.0)),
+            ("1.5", Val::float(1.5)),
+            ("-0.25", Val::float(-0.25)),
+            (".5", Val::float(0.5)),
+            ("1e3", Val::float(1000.0)),
         ] {
             assert_eq!(read_one(source), Some(Ok(expected)), "{source}");
         }
@@ -437,7 +437,7 @@ mod tests {
         for source in ["-", "+", "...", "inf", "nan", "-inf", "1abc", "1.2.3"] {
             assert_eq!(
                 read_one(source),
-                Some(Ok(Val::Symbol(symbol!(source)))),
+                Some(Ok(Val::symbol(symbol!(source)))),
                 "{source}"
             );
         }
@@ -582,7 +582,7 @@ mod tests {
 
     #[test]
     fn empty_parens_read_as_nil() {
-        assert_eq!(read_one("()"), Some(Ok(Val::Nil)));
+        assert_eq!(read_one("()"), Some(Ok(Val::NIL)));
     }
 
     #[test]
@@ -625,7 +625,7 @@ mod tests {
                     kind: ReaderErrorKind::InvalidEscape,
                     span: (3..10).into(),
                 }),
-                Ok(Val::Int(42)),
+                Ok(Val::int(42)),
             ]
         );
     }

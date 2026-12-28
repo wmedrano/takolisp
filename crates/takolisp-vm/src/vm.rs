@@ -13,7 +13,7 @@ use crate::{
     module::{LoadState, Module, ModuleSource},
     upvalue::{OpenUpvalues, Upvalue},
     val::{
-        Symbol, Val,
+        Symbol, Val, ValRepr,
         function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
@@ -163,7 +163,7 @@ impl Vm {
             .bytecode_functions
             .insert(bytecode)
             .map_err(VmErrorKind::from)?;
-        Ok(Val::BytecodeFunction(handle))
+        Ok(Val::bytecode_function(handle))
     }
 
     /// Evaluate `source` as takolisp code.
@@ -249,7 +249,7 @@ impl Vm {
         let locals_count = bytecode.locals_count();
         let module = bytecode.module_handle();
         let instructions = bytecode.instructions().clone();
-        let func_val = Val::BytecodeFunction(
+        let func_val = Val::bytecode_function(
             self.heap
                 .bytecode_functions
                 .insert(bytecode)
@@ -258,7 +258,7 @@ impl Vm {
         self.stack.clear();
         let mut call_frames = Vec::with_capacity(64);
         self.stack
-            .extend(std::iter::repeat_n(Val::Undefined, locals_count));
+            .extend(std::iter::repeat_n(Val::UNDEFINED, locals_count));
         call_frames.push(CallFrame {
             kind: FrameKind::Normal,
             return_address: ReturnAddress::Exit,
@@ -405,7 +405,8 @@ impl Vm {
                     self.stack.push(*val);
                 }
                 Instruction::LookupUpvalue(upvalue_idx) => {
-                    let Val::ClosureFunction(closure_handle) = call_frame.func_val else {
+                    let ValRepr::ClosureFunction(closure_handle) = call_frame.func_val.repr()
+                    else {
                         std::hint::cold_path();
                         return Err(VmErrorKind::StackUnderflow);
                     };
@@ -432,7 +433,8 @@ impl Vm {
                         VmErrorKind::StackUnderflow
                     })?);
 
-                    let Val::ClosureFunction(closure_handle) = call_frame.func_val else {
+                    let ValRepr::ClosureFunction(closure_handle) = call_frame.func_val.repr()
+                    else {
                         std::hint::cold_path();
                         return Err(VmErrorKind::StackUnderflow);
                     };
@@ -511,7 +513,7 @@ impl Vm {
                         self.stack.len(),
                     )?;
                     let handle = self.heap.closure_functions.insert(closure)?;
-                    self.stack.push(Val::ClosureFunction(handle));
+                    self.stack.push(Val::closure_function(handle));
                 }
                 Instruction::MarkLoaded(module) => {
                     self.heap
@@ -552,7 +554,7 @@ impl Vm {
                     let module = bytecode.module_handle();
                     let instructions = bytecode.instructions().clone();
                     let func_val =
-                        Val::BytecodeFunction(self.heap.bytecode_functions.insert(bytecode)?);
+                        Val::bytecode_function(self.heap.bytecode_functions.insert(bytecode)?);
                     self.heap
                         .modules
                         .get_mut(module_handle)
@@ -560,7 +562,7 @@ impl Vm {
                         .set_load_state(LoadState::Loading);
                     let stack_start = self.stack.len();
                     self.stack
-                        .extend(std::iter::repeat_n(Val::Undefined, locals_count));
+                        .extend(std::iter::repeat_n(Val::UNDEFINED, locals_count));
                     let new_call_frame = CallFrame {
                         kind: FrameKind::ModuleImport,
                         return_address: ReturnAddress::Discard,
@@ -615,8 +617,8 @@ impl Vm {
             VmErrorKind::StackUnderflow
         })?;
         let func_val = self.stack[func_idx];
-        let bytecode_function = match &func_val {
-            Val::NativeFunction(native_function) => {
+        let bytecode_function = match func_val.repr() {
+            ValRepr::NativeFunction(native_function) => {
                 let result = native_function.eval(&mut self.heap, &self.stack[stack_start..]);
                 return self.finish_immediate_eval(
                     result,
@@ -626,8 +628,8 @@ impl Vm {
                     call_frames,
                 );
             }
-            Val::Keyword(key) => {
-                let result = eval_keyword(&self.heap, *key, &self.stack[stack_start..]);
+            ValRepr::Keyword(key) => {
+                let result = eval_keyword(&self.heap, key, &self.stack[stack_start..]);
                 return self.finish_immediate_eval(
                     result,
                     func_idx,
@@ -636,20 +638,20 @@ impl Vm {
                     call_frames,
                 );
             }
-            Val::BytecodeFunction(bytecode_handle) => {
-                self.heap.bytecode_functions.get(*bytecode_handle)?
+            ValRepr::BytecodeFunction(bytecode_handle) => {
+                self.heap.bytecode_functions.get(bytecode_handle)?
             }
-            Val::ClosureFunction(closure_handle) => {
-                let closure_function = self.heap.closure_functions.get(*closure_handle)?;
+            ValRepr::ClosureFunction(closure_handle) => {
+                let closure_function = self.heap.closure_functions.get(closure_handle)?;
                 self.heap
                     .bytecode_functions
                     .get(closure_function.bytecode)?
             }
-            other => return Err(VmErrorKind::NotCallable(*other)),
+            _ => return Err(VmErrorKind::NotCallable(func_val)),
         };
         bytecode_function.validate_arity(&func_val, arg_count)?;
         self.stack.extend(std::iter::repeat_n(
-            Val::Undefined,
+            Val::UNDEFINED,
             bytecode_function.locals_count(),
         ));
         let new_call_frame = CallFrame {
@@ -700,7 +702,7 @@ impl Vm {
 #[inline]
 fn eval_keyword(heap: &Heap, key: Symbol, args: &[Val]) -> Result<Val, VmErrorKind> {
     let (map_val, default_val) = match args {
-        [map_val] => (map_val, Val::Nil),
+        [map_val] => (map_val, Val::NIL),
         [map_val, default_val] => (map_val, *default_val),
         [] => {
             std::hint::cold_path();
@@ -734,44 +736,44 @@ mod tests {
     #[test]
     fn nested_function_calls_return_evaluated_result() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(+ 1 2 (+ 3 4))"), Ok(Val::Int(10)));
+        assert_eq!(vm.eval_str("(+ 1 2 (+ 3 4))"), Ok(Val::int(10)));
     }
 
     #[test]
     fn empty_begin_returns_nil() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(begin)"), Ok(Val::Nil));
-        assert_eq!(vm.eval_str("(if #true (begin) 2)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(begin)"), Ok(Val::NIL));
+        assert_eq!(vm.eval_str("(if #true (begin) 2)"), Ok(Val::NIL));
     }
 
     #[test]
     fn begin_evaluates_expressions_in_order_and_returns_last() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(begin 42)"), Ok(Val::Int(42)));
-        assert_eq!(vm.eval_str("(begin 1 2 3)"), Ok(Val::Int(3)));
+        assert_eq!(vm.eval_str("(begin 42)"), Ok(Val::int(42)));
+        assert_eq!(vm.eval_str("(begin 1 2 3)"), Ok(Val::int(3)));
         assert_eq!(
             vm.eval_str("(define x 0) (begin (set! x 10) (+ x 5))"),
-            Ok(Val::Int(15))
+            Ok(Val::int(15))
         );
     }
 
     #[test]
     fn non_tail_begin_returns_last_value_to_enclosing_expression() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(+ (begin 1 2) (begin 3 4))"), Ok(Val::Int(6)));
+        assert_eq!(vm.eval_str("(+ (begin 1 2) (begin 3 4))"), Ok(Val::int(6)));
     }
 
     #[test]
     fn empty_and_returns_true() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(and)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(and)"), Ok(Val::TRUE));
     }
 
     #[test]
     fn and_returns_last_truthy_value() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(and 42)"), Ok(Val::Int(42)));
-        assert_eq!(vm.eval_str("(and 1 2 3)"), Ok(Val::Int(3)));
+        assert_eq!(vm.eval_str("(and 42)"), Ok(Val::int(42)));
+        assert_eq!(vm.eval_str("(and 1 2 3)"), Ok(Val::int(3)));
         let empty_str = vm.eval_str(r#"(and 0 "")"#).unwrap();
         assert_eq!(empty_str.formatted(vm.heap()).to_string(), r#""""#);
     }
@@ -779,16 +781,16 @@ mod tests {
     #[test]
     fn and_short_circuits_on_false_without_evaluating_remaining_args() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(and #false)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(and #false (1))"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(and 1 #false (1))"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(and #false)"), Ok(Val::FALSE));
+        assert_eq!(vm.eval_str("(and #false (1))"), Ok(Val::FALSE));
+        assert_eq!(vm.eval_str("(and 1 #false (1))"), Ok(Val::FALSE));
         assert_eq!(
             vm.eval_str("(define x 0) (and #true (set! x 5) x)"),
-            Ok(Val::Int(5))
+            Ok(Val::int(5))
         );
         assert_eq!(
             vm.eval_str("(define y 0) (and #false (set! y 5)) y"),
-            Ok(Val::Int(0))
+            Ok(Val::int(0))
         );
     }
 
@@ -797,47 +799,44 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("(if #true (and #false (if #true 1 2)) 99)"),
-            Ok(Val::Bool(false))
+            Ok(Val::FALSE)
         );
         assert_eq!(
             vm.eval_str("(if #true (and #true (if #false 1 2)) 99)"),
-            Ok(Val::Int(2))
+            Ok(Val::int(2))
         );
-        assert_eq!(vm.eval_str("(+ (and #true 1 2) 10)"), Ok(Val::Int(12)));
-        assert_eq!(
-            vm.eval_str("(not (and #true #false (1)))"),
-            Ok(Val::Bool(true))
-        );
+        assert_eq!(vm.eval_str("(+ (and #true 1 2) 10)"), Ok(Val::int(12)));
+        assert_eq!(vm.eval_str("(not (and #true #false (1)))"), Ok(Val::TRUE));
     }
 
     #[test]
     fn empty_or_returns_false() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(or)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(or)"), Ok(Val::FALSE));
     }
 
     #[test]
     fn or_returns_first_truthy_value_or_last_false() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(or #false)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(or 42)"), Ok(Val::Int(42)));
-        assert_eq!(vm.eval_str("(or #false #false)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(or 0 1)"), Ok(Val::Int(0)));
+        assert_eq!(vm.eval_str("(or #false)"), Ok(Val::FALSE));
+        assert_eq!(vm.eval_str("(or 42)"), Ok(Val::int(42)));
+        assert_eq!(vm.eval_str("(or #false #false)"), Ok(Val::FALSE));
+        assert_eq!(vm.eval_str("(or 0 1)"), Ok(Val::int(0)));
     }
 
     #[test]
     fn or_short_circuits_on_truthy_without_evaluating_remaining_args() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(or 42 (1))"), Ok(Val::Int(42)));
-        assert_eq!(vm.eval_str("(or #false 42 (1))"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(or 42 (1))"), Ok(Val::int(42)));
+        assert_eq!(vm.eval_str("(or #false 42 (1))"), Ok(Val::int(42)));
         assert_eq!(
             vm.eval_str("(define x 0) (or #false (set! x 5) (1))"),
-            Ok(Val::Undefined)
+            Ok(Val::UNDEFINED)
         );
-        assert_eq!(vm.eval_str("x"), Ok(Val::Int(5)));
+        assert_eq!(vm.eval_str("x"), Ok(Val::int(5)));
         assert_eq!(
             vm.eval_str("(define y 0) (or #true (set! y 5)) y"),
-            Ok(Val::Int(0))
+            Ok(Val::int(0))
         );
     }
 
@@ -846,19 +845,19 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("(if #true (or 42 (if #true 1 2)) 99)"),
-            Ok(Val::Int(42))
+            Ok(Val::int(42))
         );
         assert_eq!(
             vm.eval_str("(if #true (or #false (if #false 1 2)) 99)"),
-            Ok(Val::Int(2))
+            Ok(Val::int(2))
         );
-        assert_eq!(vm.eval_str("(+ (or #false 5 (1)) 10)"), Ok(Val::Int(15)));
+        assert_eq!(vm.eval_str("(+ (or #false 5 (1)) 10)"), Ok(Val::int(15)));
     }
 
     #[test]
     fn if_returns_correct_branch() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(if #true (if #false 1 2) 3)"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("(if #true (if #false 1 2) 3)"), Ok(Val::int(2)));
     }
 
     #[test]
@@ -881,9 +880,9 @@ mod tests {
                   3)
                 ",
             ),
-            Ok(Val::Nil)
+            Ok(Val::NIL)
         );
-        assert_eq!(vm.eval_str("(len x)"), Ok(Val::Int(10)));
+        assert_eq!(vm.eval_str("(len x)"), Ok(Val::int(10)));
     }
 
     #[test]
@@ -902,8 +901,8 @@ mod tests {
             ",
         )
         .unwrap();
-        assert_eq!(vm.eval_str("(while (push!))"), Ok(Val::Nil));
-        assert_eq!(vm.eval_str("(len x)"), Ok(Val::Int(10)));
+        assert_eq!(vm.eval_str("(while (push!))"), Ok(Val::NIL));
+        assert_eq!(vm.eval_str("(len x)"), Ok(Val::int(10)));
     }
 
     #[test]
@@ -918,7 +917,7 @@ mod tests {
                 10)
                 "
             ),
-            Ok(Val::Int(20))
+            Ok(Val::int(20))
         );
     }
 
@@ -926,17 +925,17 @@ mod tests {
     fn evaluating_native_function_directly_returns_result() {
         let mut vm = Vm::new();
         let result = vm.call(
-            Val::NativeFunction(&builtins::PLUS_FN),
-            [Val::Int(2), Val::Int(3), Val::Int(4)],
+            Val::native_function(&builtins::PLUS_FN),
+            [Val::int(2), Val::int(3), Val::int(4)],
         );
-        assert_eq!(result, Ok(Val::Int(9)));
+        assert_eq!(result, Ok(Val::int(9)));
     }
 
     #[test]
     fn evaluating_bytecode_function_directly_binds_args_and_returns_result() {
         let mut vm = Vm::new();
         let func = vm.eval_str("(lambda (a b) (+ a b))").unwrap();
-        assert_eq!(vm.call(func, [Val::Int(5), Val::Int(7)]), Ok(Val::Int(12)));
+        assert_eq!(vm.call(func, [Val::int(5), Val::int(7)]), Ok(Val::int(12)));
     }
 
     #[test]
@@ -945,7 +944,7 @@ mod tests {
         assert_vm_err!(
             vm.eval_str("((lambda (a b) a) 1)"),
             matches VmErrorKind::ArityMismatch {
-                func: Val::BytecodeFunction(_),
+                func: Val(ValRepr::BytecodeFunction(_)),
                 expected: 2,
                 actual: 1,
             }
@@ -958,7 +957,7 @@ mod tests {
         assert_vm_err!(
             vm.eval_str("((lambda () 1) 2)"),
             matches VmErrorKind::ArityMismatch {
-                func: Val::BytecodeFunction(_),
+                func: Val(ValRepr::BytecodeFunction(_)),
                 expected: 0,
                 actual: 1,
             }
@@ -966,7 +965,7 @@ mod tests {
         assert_vm_err!(
             vm.eval_str("((lambda (a b) (+ a b)) 1 2 3)"),
             matches VmErrorKind::ArityMismatch {
-                func: Val::BytecodeFunction(_),
+                func: Val(ValRepr::BytecodeFunction(_)),
                 expected: 2,
                 actual: 3,
             }
@@ -986,7 +985,7 @@ mod tests {
                 actual: 1,
             }
         );
-        assert_eq!(vm.eval_str("(add 1 2)"), Ok(Val::Int(3)));
+        assert_eq!(vm.eval_str("(add 1 2)"), Ok(Val::int(3)));
     }
 
     #[test]
@@ -1002,21 +1001,21 @@ mod tests {
             }
         );
         assert_vm_err!(
-            vm.call(func, [Val::Int(1), Val::Int(2)]),
+            vm.call(func, [Val::int(1), Val::int(2)]),
             VmErrorKind::ArityMismatch {
                 func,
                 expected: 1,
                 actual: 2,
             }
         );
-        assert_eq!(vm.call(func, [Val::Int(42)]), Ok(Val::Int(42)));
+        assert_eq!(vm.call(func, [Val::int(42)]), Ok(Val::int(42)));
     }
 
     #[test]
     fn eval_with_insufficient_stack_returns_stack_underflow() {
         let mut vm = Vm::new();
         let global_module = vm.heap.modules.global_module();
-        let func = Val::BytecodeFunction(
+        let func = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
@@ -1036,38 +1035,38 @@ mod tests {
         let mut vm = Vm::new();
         let long_key = vm.heap_mut().symbols.intern("very-long-map-key-name");
         let mut inner_map = crate::Map::new();
-        inner_map.set(symbol!("x"), Val::Int(10));
-        let inner = Val::Map(vm.heap_mut().maps.insert(inner_map).unwrap());
+        inner_map.set(symbol!("x"), Val::int(10));
+        let inner = Val::map(vm.heap_mut().maps.insert(inner_map).unwrap());
 
         let mut map = crate::Map::new();
-        map.set(symbol!("a"), Val::Int(2));
-        map.set(long_key, Val::Int(40));
+        map.set(symbol!("a"), Val::int(2));
+        map.set(long_key, Val::int(40));
         map.set(symbol!("inner"), inner);
-        let map_val = Val::Map(vm.heap_mut().maps.insert(map).unwrap());
+        let map_val = Val::map(vm.heap_mut().maps.insert(map).unwrap());
         vm.heap
             .modules
             .get_or_create(&ModuleSource::USER)
             .1
             .insert(symbol!("m"), map_val);
 
-        assert_eq!(vm.eval_str("(#:a m)"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("(#:a m)"), Ok(Val::int(2)));
         assert_eq!(
             vm.eval_str("(#:very-long-map-key-name m)"),
-            Ok(Val::Int(40))
+            Ok(Val::int(40))
         );
-        assert_eq!(vm.eval_str("(#:missing m)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(#:missing m)"), Ok(Val::NIL));
         assert_eq!(
             vm.eval_str("(+ (#:a m) (#:very-long-map-key-name m))"),
-            Ok(Val::Int(42))
+            Ok(Val::int(42))
         );
-        assert_eq!(vm.eval_str("(#:x (#:inner m))"), Ok(Val::Int(10)));
+        assert_eq!(vm.eval_str("(#:x (#:inner m))"), Ok(Val::int(10)));
         assert_eq!(
-            vm.call(Val::Keyword(symbol!("a")), [map_val]),
-            Ok(Val::Int(2))
+            vm.call(Val::keyword(symbol!("a")), [map_val]),
+            Ok(Val::int(2))
         );
         assert_eq!(
-            vm.call(Val::Keyword(symbol!("missing")), [map_val]),
-            Ok(Val::Nil)
+            vm.call(Val::keyword(symbol!("missing")), [map_val]),
+            Ok(Val::NIL)
         );
     }
 
@@ -1077,68 +1076,68 @@ mod tests {
         let long_key = vm.heap_mut().symbols.intern("very-long-map-key-name");
 
         let mut map = crate::Map::new();
-        map.set(symbol!("a"), Val::Int(2));
-        map.set(symbol!("nil-val"), Val::Nil);
-        map.set(symbol!("falsy"), Val::Bool(false));
-        map.set(long_key, Val::Int(40));
-        let map_val = Val::Map(vm.heap_mut().maps.insert(map).unwrap());
+        map.set(symbol!("a"), Val::int(2));
+        map.set(symbol!("nil-val"), Val::NIL);
+        map.set(symbol!("falsy"), Val::FALSE);
+        map.set(long_key, Val::int(40));
+        let map_val = Val::map(vm.heap_mut().maps.insert(map).unwrap());
         vm.heap
             .modules
             .get_or_create(&ModuleSource::USER)
             .1
             .insert(symbol!("m"), map_val);
 
-        assert_eq!(vm.eval_str("(#:a m 99)"), Ok(Val::Int(2)));
-        assert_eq!(vm.eval_str("(#:nil-val m 99)"), Ok(Val::Nil));
-        assert_eq!(vm.eval_str("(#:falsy m 99)"), Ok(Val::Bool(false)));
+        assert_eq!(vm.eval_str("(#:a m 99)"), Ok(Val::int(2)));
+        assert_eq!(vm.eval_str("(#:nil-val m 99)"), Ok(Val::NIL));
+        assert_eq!(vm.eval_str("(#:falsy m 99)"), Ok(Val::FALSE));
         assert_eq!(
             vm.eval_str("(#:very-long-map-key-name m 99)"),
-            Ok(Val::Int(40))
+            Ok(Val::int(40))
         );
-        assert_eq!(vm.eval_str("(#:missing m 99)"), Ok(Val::Int(99)));
+        assert_eq!(vm.eval_str("(#:missing m 99)"), Ok(Val::int(99)));
         assert_eq!(
             vm.eval_str("(#:missing-very-long-key m #false)"),
-            Ok(Val::Bool(false))
+            Ok(Val::FALSE)
         );
-        assert_eq!(vm.eval_str("(#:missing m '())"), Ok(Val::Nil));
-        assert_eq!(vm.eval_str("(#:missing m (+ 40 2))"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(#:missing m '())"), Ok(Val::NIL));
+        assert_eq!(vm.eval_str("(#:missing m (+ 40 2))"), Ok(Val::int(42)));
         let fallback = vm.eval_str(r#"(#:missing m "fallback")"#).unwrap();
         assert_eq!(fallback.formatted(vm.heap()).to_string(), r#""fallback""#);
         assert_eq!(
             vm.eval_str("((#:missing m (lambda (x) (+ x 1))) 41)"),
-            Ok(Val::Int(42))
+            Ok(Val::int(42))
         );
         assert_eq!(
             vm.eval_str("(+ (#:missing m 10) (#:a m 99))"),
-            Ok(Val::Int(12))
+            Ok(Val::int(12))
         );
         assert_eq!(
             vm.eval_str("((lambda (k) (k m 99)) #:missing)"),
-            Ok(Val::Int(99))
+            Ok(Val::int(99))
         );
         assert_eq!(
             vm.eval_str("(define evals 0) (#:a m (begin (set! evals (+ evals 1)) 99))"),
-            Ok(Val::Int(2))
+            Ok(Val::int(2))
         );
-        assert_eq!(vm.eval_str("evals"), Ok(Val::Int(1)));
+        assert_eq!(vm.eval_str("evals"), Ok(Val::int(1)));
         assert_eq!(
-            vm.call(Val::Keyword(symbol!("a")), [map_val, Val::Int(99)]),
-            Ok(Val::Int(2))
-        );
-        assert_eq!(
-            vm.call(Val::Keyword(symbol!("nil-val")), [map_val, Val::Int(99)]),
-            Ok(Val::Nil)
+            vm.call(Val::keyword(symbol!("a")), [map_val, Val::int(99)]),
+            Ok(Val::int(2))
         );
         assert_eq!(
-            vm.call(Val::Keyword(symbol!("missing")), [map_val, Val::Int(99)]),
-            Ok(Val::Int(99))
+            vm.call(Val::keyword(symbol!("nil-val")), [map_val, Val::int(99)]),
+            Ok(Val::NIL)
+        );
+        assert_eq!(
+            vm.call(Val::keyword(symbol!("missing")), [map_val, Val::int(99)]),
+            Ok(Val::int(99))
         );
     }
 
     #[test]
     fn calling_keyword_with_wrong_arity_returns_argument_count_error() {
         let mut vm = Vm::new();
-        let map_val = Val::Map(vm.heap_mut().maps.insert(crate::Map::new()).unwrap());
+        let map_val = Val::map(vm.heap_mut().maps.insert(crate::Map::new()).unwrap());
         vm.heap
             .modules
             .get_or_create(&ModuleSource::USER)
@@ -1150,7 +1149,7 @@ mod tests {
         assert_eq!(
             missing_err.stack_trace.frames().first(),
             Some(&StackFrame {
-                func: Val::Keyword(symbol!("foo")),
+                func: Val::keyword(symbol!("foo")),
             })
         );
         assert_eq!(
@@ -1164,7 +1163,7 @@ mod tests {
             assert_eq!(
                 too_many_err.stack_trace.frames().first(),
                 Some(&StackFrame {
-                    func: Val::Keyword(symbol!("foo")),
+                    func: Val::keyword(symbol!("foo")),
                 })
             );
         }
@@ -1174,9 +1173,9 @@ mod tests {
     fn calling_keyword_on_non_map_returns_type_error_with_stack_frame() {
         let mut vm = Vm::new();
         for (src, actual) in [
-            ("(#:foo 123)", Val::Int(123)),
-            ("(#:foo 123 99)", Val::Int(123)),
-            ("(#:foo '() 99)", Val::Nil),
+            ("(#:foo 123)", Val::int(123)),
+            ("(#:foo 123 99)", Val::int(123)),
+            ("(#:foo '() 99)", Val::NIL),
         ] {
             let err = vm.eval_str(src).unwrap_err();
             assert_eq!(
@@ -1189,7 +1188,7 @@ mod tests {
             assert_eq!(
                 err.stack_trace.frames().first(),
                 Some(&StackFrame {
-                    func: Val::Keyword(symbol!("foo")),
+                    func: Val::keyword(symbol!("foo")),
                 })
             );
         }
@@ -1198,15 +1197,15 @@ mod tests {
     #[test]
     fn calling_keyword_on_invalid_map_handle_returns_invalid_handle() {
         let mut other = Vm::new();
-        let foreign_map = Val::Map(other.heap_mut().maps.insert(crate::Map::new()).unwrap());
+        let foreign_map = Val::map(other.heap_mut().maps.insert(crate::Map::new()).unwrap());
         let mut vm = Vm::new();
 
         assert_vm_err!(
-            vm.call(Val::Keyword(symbol!("foo")), [foreign_map]),
+            vm.call(Val::keyword(symbol!("foo")), [foreign_map]),
             VmErrorKind::InvalidHandle
         );
         assert_vm_err!(
-            vm.call(Val::Keyword(symbol!("foo")), [foreign_map, Val::Int(99)]),
+            vm.call(Val::keyword(symbol!("foo")), [foreign_map, Val::int(99)]),
             VmErrorKind::InvalidHandle
         );
     }
@@ -1215,10 +1214,10 @@ mod tests {
     fn evaluating_non_callable_value_returns_not_callable_error() {
         let mut vm = Vm::new();
         assert_vm_err!(
-            vm.call(Val::Int(42), []),
-            VmErrorKind::NotCallable(Val::Int(42))
+            vm.call(Val::int(42), []),
+            VmErrorKind::NotCallable(Val::int(42))
         );
-        assert_vm_err!(vm.eval_str("(1 2)"), VmErrorKind::NotCallable(Val::Int(1)));
+        assert_vm_err!(vm.eval_str("(1 2)"), VmErrorKind::NotCallable(Val::int(1)));
     }
 
     #[test]
@@ -1242,7 +1241,7 @@ mod tests {
     #[test]
     fn if_without_else_returns_nil_when_predicate_is_false() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(if #false 1)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(if #false 1)"), Ok(Val::NIL));
     }
 
     #[test]
@@ -1251,7 +1250,7 @@ mod tests {
         for pred in ["#true", "0", "\"\"", "(if #false 1)"] {
             assert_eq!(
                 vm.eval_str(&format!("(if {pred} 1 2)")),
-                Ok(Val::Int(1)),
+                Ok(Val::int(1)),
                 "predicate {pred} should be truthy"
             );
         }
@@ -1260,8 +1259,8 @@ mod tests {
     #[test]
     fn if_skips_evaluating_untaken_branch() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(if #true 1 (1))"), Ok(Val::Int(1)));
-        assert_eq!(vm.eval_str("(if #false (1) 2)"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("(if #true 1 (1))"), Ok(Val::int(1)));
+        assert_eq!(vm.eval_str("(if #false (1) 2)"), Ok(Val::int(2)));
     }
 
     #[test]
@@ -1269,14 +1268,14 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("((lambda (a b c) (+ a b)) 10 20 30)"),
-            Ok(Val::Int(30))
+            Ok(Val::int(30))
         );
     }
 
     #[test]
     fn lambda_with_duplicate_parameter_uses_last_argument() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("((lambda (a a) a) 1 2)"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("((lambda (a a) a) 1 2)"), Ok(Val::int(2)));
     }
 
     #[test]
@@ -1284,7 +1283,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("((lambda (x) (+ x ((lambda (y) (+ y 1)) 10) x)) 5)"),
-            Ok(Val::Int(21))
+            Ok(Val::int(21))
         );
     }
 
@@ -1293,15 +1292,15 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("((lambda (x) ((lambda (y) (+ x y)) 10)) 5)"),
-            Ok(Val::Int(15))
+            Ok(Val::int(15))
         );
         assert_eq!(
             vm.eval_str("((lambda (x y z) ((lambda () (+ z x z)))) 1 2 3)"),
-            Ok(Val::Int(7))
+            Ok(Val::int(7))
         );
         assert_eq!(
             vm.eval_str("(let ((x 10)) ((lambda (y) (+ x y)) 5))"),
-            Ok(Val::Int(15))
+            Ok(Val::int(15))
         );
     }
 
@@ -1318,7 +1317,7 @@ mod tests {
                 (+ (add10 5) (add100 5) (add10 1))
                 "
             ),
-            Ok(Val::Int(131))
+            Ok(Val::int(131))
         );
         assert_eq!(
             vm.eval_str(
@@ -1329,7 +1328,7 @@ mod tests {
                 (get-x)
                 "
             ),
-            Ok(Val::Int(42))
+            Ok(Val::int(42))
         );
     }
 
@@ -1343,7 +1342,7 @@ mod tests {
                 (((f 1) 20) 300)
                 "
             ),
-            Ok(Val::Int(321))
+            Ok(Val::int(321))
         );
         assert_eq!(
             vm.eval_str(
@@ -1352,7 +1351,7 @@ mod tests {
                 ((((deep 99))))
                 "
             ),
-            Ok(Val::Int(99))
+            Ok(Val::int(99))
         );
         assert_eq!(
             vm.eval_str(
@@ -1361,7 +1360,7 @@ mod tests {
                 ((f 10) 5)
                 "
             ),
-            Ok(Val::Int(26))
+            Ok(Val::int(26))
         );
     }
 
@@ -1401,27 +1400,27 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("((lambda (x) ((lambda (x) (+ x 1)) 10)) 5)"),
-            Ok(Val::Int(11))
+            Ok(Val::int(11))
         );
         assert_eq!(
             vm.eval_str("((((lambda (x) (lambda (x) (lambda () x))) 1) 2))"),
-            Ok(Val::Int(2))
+            Ok(Val::int(2))
         );
         assert_eq!(
             vm.eval_str("(((lambda (x) (let ((y x) (x 20)) (lambda () (+ x y)))) 5))"),
-            Ok(Val::Int(25))
+            Ok(Val::int(25))
         );
         assert_eq!(
             vm.eval_str("(((lambda (x) (let ((x 20) (y x)) (lambda () (+ x y)))) 5))"),
-            Ok(Val::Int(40))
+            Ok(Val::int(40))
         );
         assert_eq!(
             vm.eval_str("(define x 100) (((lambda (x) (lambda () x)) 7))"),
-            Ok(Val::Int(7))
+            Ok(Val::int(7))
         );
         assert_eq!(
             vm.eval_str("(((lambda (x x) (lambda () x)) 1 2))"),
-            Ok(Val::Int(2))
+            Ok(Val::int(2))
         );
     }
 
@@ -1432,7 +1431,7 @@ mod tests {
             .eval_str("((lambda (x) (lambda (y) (+ x y))) 5)")
             .unwrap();
 
-        assert_eq!(vm.call(add5, [Val::Int(7)]), Ok(Val::Int(12)));
+        assert_eq!(vm.call(add5, [Val::int(7)]), Ok(Val::int(12)));
     }
 
     #[test]
@@ -1467,7 +1466,7 @@ mod tests {
             ),
             VmErrorKind::DivisionByZero
         );
-        assert_eq!(vm.eval_str("(saved)"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(saved)"), Ok(Val::int(42)));
     }
 
     #[test]
@@ -1488,7 +1487,7 @@ mod tests {
                 .build(),
             )
             .unwrap();
-        let bad_local_outer = Val::BytecodeFunction(
+        let bad_local_outer = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
@@ -1525,7 +1524,7 @@ mod tests {
                 .build(),
             )
             .unwrap();
-        let bad_capture_outer = Val::BytecodeFunction(
+        let bad_capture_outer = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
@@ -1548,7 +1547,7 @@ mod tests {
         let mut vm = Vm::new();
         let global_module = vm.heap.modules.global_module();
 
-        let bad_lookup = Val::BytecodeFunction(
+        let bad_lookup = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
@@ -1582,7 +1581,7 @@ mod tests {
                 .build(),
             )
             .unwrap();
-        let pop_below_upvalue = Val::BytecodeFunction(
+        let pop_below_upvalue = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
@@ -1600,7 +1599,7 @@ mod tests {
                 .unwrap(),
         );
         assert_vm_err!(
-            vm.call(pop_below_upvalue, [Val::Int(1)]),
+            vm.call(pop_below_upvalue, [Val::int(1)]),
             VmErrorKind::StackUnderflow
         );
     }
@@ -1608,23 +1607,23 @@ mod tests {
     #[test]
     fn let_binds_locals_sequentially() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(let ((x 1)) x)"), Ok(Val::Int(1)));
+        assert_eq!(vm.eval_str("(let ((x 1)) x)"), Ok(Val::int(1)));
         assert_eq!(
             vm.eval_str("(let ((x 1) (y (+ x 2))) (+ x y))"),
-            Ok(Val::Int(4))
+            Ok(Val::int(4))
         );
     }
 
     #[test]
     fn empty_let_evaluates_body() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(let () 42)"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(let () 42)"), Ok(Val::int(42)));
     }
 
     #[test]
     fn let_with_empty_body_returns_nil() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(let ((x 1)))"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(let ((x 1)))"), Ok(Val::NIL));
     }
 
     #[test]
@@ -1632,7 +1631,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("(let ((x 10)) (+ x 1) (+ x 2))"),
-            Ok(Val::Int(12))
+            Ok(Val::int(12))
         );
     }
 
@@ -1641,7 +1640,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("(+ 1 (let ((x 2)) x) (let ((y 3)) y))"),
-            Ok(Val::Int(6))
+            Ok(Val::int(6))
         );
     }
 
@@ -1650,32 +1649,32 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("((lambda (a) (let ((b (+ a 1))) (+ a b))) 10)"),
-            Ok(Val::Int(21))
+            Ok(Val::int(21))
         );
         assert_eq!(
             vm.eval_str("((lambda (x) (+ (let ((x (+ x 10))) (let ((x (+ x 1))) x)) x)) 5)"),
-            Ok(Val::Int(21))
+            Ok(Val::int(21))
         );
     }
 
     #[test]
     fn sequential_evaluations_isolate_vm_stack() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(+ 1 2)"), Ok(Val::Int(3)));
-        assert_eq!(vm.eval_str("(+ 4 5)"), Ok(Val::Int(9)));
+        assert_eq!(vm.eval_str("(+ 1 2)"), Ok(Val::int(3)));
+        assert_eq!(vm.eval_str("(+ 4 5)"), Ok(Val::int(9)));
     }
 
     #[test]
     fn define_sets_global_and_returns_nil() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(define x 42)"), Ok(Val::Undefined));
-        assert_eq!(vm.eval_str("x"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(define x 42)"), Ok(Val::UNDEFINED));
+        assert_eq!(vm.eval_str("x"), Ok(Val::int(42)));
     }
 
     #[test]
     fn define_followed_by_expression_uses_defined_value() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(define x 10) (+ x 5)"), Ok(Val::Int(15)));
+        assert_eq!(vm.eval_str("(define x 10) (+ x 5)"), Ok(Val::int(15)));
     }
 
     #[test]
@@ -1683,21 +1682,21 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("(define (add-and-inc a b) (+ a b) (+ a b 1)) (add-and-inc 3 4)"),
-            Ok(Val::Int(8))
+            Ok(Val::int(8))
         );
     }
 
     #[test]
     fn define_function_shorthand_with_empty_body_returns_nil() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(define (noop)) (noop)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(define (noop)) (noop)"), Ok(Val::NIL));
     }
 
     #[test]
     fn define_function_shorthand_records_function_name() {
         let mut vm = Vm::new();
         vm.eval_str("(define (add-and-inc a b) (+ a b))").unwrap();
-        let Val::BytecodeFunction(named_fn) = vm.eval_str("add-and-inc").unwrap() else {
+        let ValRepr::BytecodeFunction(named_fn) = vm.eval_str("add-and-inc").unwrap().repr() else {
             panic!("expected bytecode function");
         };
         let add_and_inc = vm.heap_mut().symbols.intern("add-and-inc");
@@ -1710,7 +1709,8 @@ mod tests {
     #[test]
     fn anonymous_lambda_has_no_function_name() {
         let mut vm = Vm::new();
-        let Val::BytecodeFunction(anon_fn) = vm.eval_str("(lambda () 1)").unwrap() else {
+        let ValRepr::BytecodeFunction(anon_fn) = vm.eval_str("(lambda () 1)").unwrap().repr()
+        else {
             panic!("expected bytecode function");
         };
         assert_eq!(
@@ -1722,13 +1722,13 @@ mod tests {
     #[test]
     fn evaluating_source_defaults_to_user_module() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(define x 42)"), Ok(Val::Undefined));
+        assert_eq!(vm.eval_str("(define x 42)"), Ok(Val::UNDEFINED));
         let user_module = vm
             .heap()
             .modules
             .get_by_source(&ModuleSource::internal(symbol!("user")))
             .unwrap();
-        assert_eq!(user_module.get(symbol!("x")), Some(Val::Int(42)));
+        assert_eq!(user_module.get(symbol!("x")), Some(Val::int(42)));
     }
 
     #[test]
@@ -1737,11 +1737,11 @@ mod tests {
         let mod_a = ModuleSource::internal(symbol!("mod_a"));
         let mod_b = ModuleSource::file("examples/mod_b.tl");
 
-        assert_eq!(vm.eval_str_in(&mod_a, "(define x 10)"), Ok(Val::Undefined));
-        assert_eq!(vm.eval_str_in(&mod_b, "(define x 20)"), Ok(Val::Undefined));
+        assert_eq!(vm.eval_str_in(&mod_a, "(define x 10)"), Ok(Val::UNDEFINED));
+        assert_eq!(vm.eval_str_in(&mod_b, "(define x 20)"), Ok(Val::UNDEFINED));
 
-        assert_eq!(vm.eval_str_in(&mod_a, "(+ x 1)"), Ok(Val::Int(11)));
-        assert_eq!(vm.eval_str_in(&mod_b, "(+ x 1)"), Ok(Val::Int(21)));
+        assert_eq!(vm.eval_str_in(&mod_a, "(+ x 1)"), Ok(Val::int(11)));
+        assert_eq!(vm.eval_str_in(&mod_b, "(+ x 1)"), Ok(Val::int(21)));
         assert_eq!(
             vm.heap()
                 .modules
@@ -1755,7 +1755,8 @@ mod tests {
     #[test]
     fn bytecode_function_records_originating_module() {
         let mut vm = Vm::new();
-        let Val::BytecodeFunction(user_fn) = vm.eval_str("(lambda (x) x)").unwrap() else {
+        let ValRepr::BytecodeFunction(user_fn) = vm.eval_str("(lambda (x) x)").unwrap().repr()
+        else {
             panic!("expected bytecode function");
         };
         let user_handle = vm
@@ -1773,8 +1774,10 @@ mod tests {
         );
 
         let custom_mod = ModuleSource::file("lib/math.tl");
-        let Val::BytecodeFunction(custom_fn) =
-            vm.eval_str_in(&custom_mod, "(lambda (x) x)").unwrap()
+        let ValRepr::BytecodeFunction(custom_fn) = vm
+            .eval_str_in(&custom_mod, "(lambda (x) x)")
+            .unwrap()
+            .repr()
         else {
             panic!("expected bytecode function");
         };
@@ -1799,7 +1802,7 @@ mod tests {
             .eval_str_in(&math_mod, "(lambda (v) (+ base v))")
             .unwrap();
 
-        assert_eq!(vm.call(adder, [Val::Int(23)]), Ok(Val::Int(123)));
+        assert_eq!(vm.call(adder, [Val::int(23)]), Ok(Val::int(123)));
 
         // Also verify calling from another module preserves both modules' scopes.
         let run_math = vm.heap_mut().symbols.intern("run-math");
@@ -1810,7 +1813,7 @@ mod tests {
             .insert(run_math, adder);
         assert_eq!(
             vm.eval_str("(define base 1) (+ base (run-math 5))"),
-            Ok(Val::Int(106))
+            Ok(Val::int(106))
         );
     }
 
@@ -1823,7 +1826,7 @@ mod tests {
                 .get_by_source(&ModuleSource::GLOBAL)
                 .unwrap()
                 .get(symbol!("+")),
-            Some(Val::NativeFunction(_))
+            Some(Val(ValRepr::NativeFunction(_)))
         ));
         assert_eq!(
             vm.heap()
@@ -1836,7 +1839,7 @@ mod tests {
 
         vm.eval_str_in(&ModuleSource::GLOBAL, "(define shared 7)")
             .unwrap();
-        assert_eq!(vm.eval_str("(+ shared 3)"), Ok(Val::Int(10)));
+        assert_eq!(vm.eval_str("(+ shared 3)"), Ok(Val::int(10)));
     }
 
     #[test]
@@ -1848,9 +1851,9 @@ mod tests {
         let custom_mod = ModuleSource::internal(symbol!("custom"));
         assert_eq!(
             vm.eval_str_in(&custom_mod, "(define shared 100) (+ shared 3)"),
-            Ok(Val::Int(103))
+            Ok(Val::int(103))
         );
-        assert_eq!(vm.eval_str("shared"), Ok(Val::Int(7)));
+        assert_eq!(vm.eval_str("shared"), Ok(Val::int(7)));
     }
 
     #[test]
@@ -1859,15 +1862,15 @@ mod tests {
         let missing_mod = ModuleSource::internal(symbol!("missing"));
         let (missing_handle, _) = vm.heap.modules.get_or_create(&missing_mod);
         vm.heap.modules.remove(missing_handle);
-        let func = Val::BytecodeFunction(
+        let func = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
                     BytecodeFunctionBuilder {
                         instructions: vec![
-                            Instruction::PushConst(Val::Int(42)),
+                            Instruction::PushConst(Val::int(42)),
                             Instruction::Define(ModuleSlot::new(0)),
-                            Instruction::PushConst(Val::Nil),
+                            Instruction::PushConst(Val::NIL),
                             Instruction::Return,
                         ],
                         ..BytecodeFunctionBuilder::new(missing_handle)
@@ -1886,7 +1889,7 @@ mod tests {
         let math_mod = ModuleSource::file("lib/math.tl");
         assert_eq!(
             vm.eval_str_in(&math_mod, "(define inc (lambda (x) (+ x 1)))"),
-            Ok(Val::Undefined)
+            Ok(Val::UNDEFINED)
         );
         let math_id = vm.heap.modules.source_to_id(&math_mod).unwrap();
         vm.heap
@@ -1897,7 +1900,7 @@ mod tests {
 
         assert_eq!(
             vm.eval_str(r#"(import "lib/math.tl" as m) (m.inc 41)"#),
-            Ok(Val::Int(42))
+            Ok(Val::int(42))
         );
     }
 
@@ -1920,10 +1923,10 @@ mod tests {
     #[test]
     fn reimporting_same_module_under_same_alias_is_allowed() {
         let mut vm = vm_with_loaded_modules(&["lib/math.tl"]);
-        assert_eq!(vm.eval_str(r#"(import "lib/math.tl" as m)"#), Ok(Val::Nil));
+        assert_eq!(vm.eval_str(r#"(import "lib/math.tl" as m)"#), Ok(Val::NIL));
         assert_eq!(
             vm.eval_str(r#"(import "./lib/math.tl" as m) (m.inc 1)"#),
-            Ok(Val::Int(2))
+            Ok(Val::int(2))
         );
     }
 
@@ -1941,7 +1944,7 @@ mod tests {
         );
         assert_eq!(
             vm.eval_str("(m.inc 1)"),
-            Ok(Val::Int(2)),
+            Ok(Val::int(2)),
             "original alias is preserved"
         );
     }
@@ -1953,7 +1956,7 @@ mod tests {
         vm.eval_str_in(&math_mod, "(define inc (lambda (x) (+ x 1)))")
             .unwrap();
 
-        assert_eq!(vm.eval_str("(import math) (math.inc 41)"), Ok(Val::Int(42)));
+        assert_eq!(vm.eval_str("(import math) (math.inc 41)"), Ok(Val::int(42)));
     }
 
     #[test]
@@ -1965,7 +1968,7 @@ mod tests {
 
         assert_eq!(
             vm.eval_str("(import math as m) (m.inc 41)"),
-            Ok(Val::Int(42))
+            Ok(Val::int(42))
         );
     }
 
@@ -1974,7 +1977,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("(import global as g) (define + 10) (g.+ + 5)"),
-            Ok(Val::Int(15))
+            Ok(Val::int(15))
         );
     }
 
@@ -2000,8 +2003,8 @@ mod tests {
         vm.eval_str_in(&math_mod, "(define inc (lambda (x) (+ x 1)))")
             .unwrap();
 
-        assert_eq!(vm.eval_str("(import math as m)"), Ok(Val::Nil));
-        assert_eq!(vm.eval_str("(import math as m) (m.inc 1)"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("(import math as m)"), Ok(Val::NIL));
+        assert_eq!(vm.eval_str("(import math as m) (m.inc 1)"), Ok(Val::int(2)));
     }
 
     #[test]
@@ -2025,7 +2028,7 @@ mod tests {
         );
         assert_eq!(
             vm.eval_str("(m.inc 1)"),
-            Ok(Val::Int(2)),
+            Ok(Val::int(2)),
             "original alias is preserved"
         );
     }
@@ -2048,7 +2051,7 @@ mod tests {
         );
         let result = vm.eval_str(&import_src);
         let _ = std::fs::remove_file(&path);
-        assert_eq!(result, Ok(Val::Int(42)));
+        assert_eq!(result, Ok(Val::int(42)));
     }
 
     #[test]
@@ -2085,7 +2088,7 @@ mod tests {
     #[test]
     fn calling_function_with_undefined_symbol_returns_local_module_not_found() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(define (foo) x)"), Ok(Val::Undefined));
+        assert_eq!(vm.eval_str("(define (foo) x)"), Ok(Val::UNDEFINED));
         assert_vm_err!(
             vm.eval_str("(foo)"),
             VmErrorKind::SymbolNotFound {
@@ -2098,9 +2101,9 @@ mod tests {
     #[test]
     fn defining_symbol_after_function_resolves_on_later_call() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(define (foo) x)"), Ok(Val::Undefined));
-        assert_eq!(vm.eval_str("(define x 12)"), Ok(Val::Undefined));
-        assert_eq!(vm.eval_str("(foo)"), Ok(Val::Int(12)));
+        assert_eq!(vm.eval_str("(define (foo) x)"), Ok(Val::UNDEFINED));
+        assert_eq!(vm.eval_str("(define x 12)"), Ok(Val::UNDEFINED));
+        assert_eq!(vm.eval_str("(foo)"), Ok(Val::int(12)));
     }
 
     #[test]
@@ -2117,14 +2120,14 @@ mod tests {
                 .is_ready()
         );
 
-        let func = Val::BytecodeFunction(
+        let func = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
                     BytecodeFunctionBuilder {
                         instructions: vec![
                             Instruction::MarkLoaded(file_handle),
-                            Instruction::PushConst(Val::Nil),
+                            Instruction::PushConst(Val::NIL),
                             Instruction::Return,
                         ],
                         ..BytecodeFunctionBuilder::new(global_module)
@@ -2134,7 +2137,7 @@ mod tests {
                 .unwrap(),
         );
 
-        assert_eq!(vm.call(func, []), Ok(Val::Nil));
+        assert_eq!(vm.call(func, []), Ok(Val::NIL));
         assert!(
             vm.heap()
                 .modules
@@ -2151,14 +2154,14 @@ mod tests {
         let missing_mod = ModuleSource::file("lib/missing.tl");
         let missing_handle = vm.heap.modules.get_or_create(&missing_mod).0;
         vm.heap.modules.remove(missing_handle);
-        let func = Val::BytecodeFunction(
+        let func = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
                     BytecodeFunctionBuilder {
                         instructions: vec![
                             Instruction::MarkLoaded(missing_handle),
-                            Instruction::PushConst(Val::Nil),
+                            Instruction::PushConst(Val::NIL),
                             Instruction::Return,
                         ],
                         ..BytecodeFunctionBuilder::new(global_module)
@@ -2184,7 +2187,7 @@ mod tests {
                 .is_ready()
         );
 
-        assert_eq!(vm.eval_str_in(&file_mod, "(if #true 1 2)"), Ok(Val::Int(1)));
+        assert_eq!(vm.eval_str_in(&file_mod, "(if #true 1 2)"), Ok(Val::int(1)));
         assert!(
             !vm.heap()
                 .modules
@@ -2205,10 +2208,10 @@ mod tests {
         let res = vm.load_file(&path);
         let _ = std::fs::remove_file(&path);
 
-        assert_eq!(res, Ok(Val::Int(42)));
+        assert_eq!(res, Ok(Val::int(42)));
         let module = vm.heap().modules.get_by_source(&file_mod).unwrap();
         assert!(module.is_ready());
-        assert_eq!(module.get(symbol!("answer")), Some(Val::Int(42)));
+        assert_eq!(module.get(symbol!("answer")), Some(Val::int(42)));
     }
 
     #[test]
@@ -2243,7 +2246,7 @@ mod tests {
         let global_module = vm.heap.modules.global_module();
         let file_mod = ModuleSource::file(&path);
         let file_handle = vm.heap.modules.get_or_create(&file_mod).0;
-        let func = Val::BytecodeFunction(
+        let func = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
@@ -2287,7 +2290,7 @@ mod tests {
         let result = vm.eval_str(&import_src);
 
         let _ = std::fs::remove_file(&path);
-        assert_eq!(result, Ok(Val::Int(42)));
+        assert_eq!(result, Ok(Val::int(42)));
         assert!(
             vm.heap()
                 .modules
@@ -2318,7 +2321,7 @@ mod tests {
         let result = vm.eval_str(&import_src);
 
         let _ = std::fs::remove_file(&path);
-        assert_eq!(result, Ok(Val::Int(52)));
+        assert_eq!(result, Ok(Val::int(52)));
         assert!(
             vm.heap()
                 .modules
@@ -2482,7 +2485,7 @@ mod tests {
         assert_matches!(
             anon,
             StackFrame {
-                func: Val::BytecodeFunction(_),
+                func: Val(ValRepr::BytecodeFunction(_)),
             }
         );
         assert_eq!(
@@ -2494,7 +2497,7 @@ mod tests {
         assert_matches!(
             top,
             StackFrame {
-                func: Val::BytecodeFunction(_),
+                func: Val(ValRepr::BytecodeFunction(_)),
             }
         );
     }
@@ -2531,22 +2534,19 @@ mod tests {
     #[test]
     fn quote_returns_unevaluated_symbol() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("'foo"), Ok(Val::Symbol(symbol!("foo"))));
-        assert_eq!(vm.eval_str("(quote foo)"), Ok(Val::Symbol(symbol!("foo"))));
-        assert_eq!(vm.eval_str("(= (type-of 1) 'int)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("'foo"), Ok(Val::symbol(symbol!("foo"))));
+        assert_eq!(vm.eval_str("(quote foo)"), Ok(Val::symbol(symbol!("foo"))));
+        assert_eq!(vm.eval_str("(= (type-of 1) 'int)"), Ok(Val::TRUE));
     }
 
     #[test]
     fn quote_returns_unevaluated_list() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("'()"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("'()"), Ok(Val::NIL));
         let list = vm.eval_str("'(+ 1 2)").unwrap();
         assert_eq!(list.formatted(vm.heap()).to_string(), "(+ 1 2)");
-        assert_eq!(vm.eval_str("(car '(a b c))"), Ok(Val::Symbol(symbol!("a"))));
-        assert_eq!(
-            vm.eval_str("(= '(1 2 3) (list 1 2 3))"),
-            Ok(Val::Bool(true))
-        );
+        assert_eq!(vm.eval_str("(car '(a b c))"), Ok(Val::symbol(symbol!("a"))));
+        assert_eq!(vm.eval_str("(= '(1 2 3) (list 1 2 3))"), Ok(Val::TRUE));
     }
 
     #[test]
@@ -2562,8 +2562,8 @@ mod tests {
     fn set_updates_existing_module_binding_and_returns_nil() {
         let mut vm = Vm::new();
         vm.eval_str("(define x 1)").unwrap();
-        assert_eq!(vm.eval_str("(set! x 2)"), Ok(Val::Undefined));
-        assert_eq!(vm.eval_str("x"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("(set! x 2)"), Ok(Val::UNDEFINED));
+        assert_eq!(vm.eval_str("x"), Ok(Val::int(2)));
     }
 
     #[test]
@@ -2600,7 +2600,7 @@ mod tests {
                 name: symbol!("+"),
             }
         );
-        assert_eq!(vm.eval_str("(+ 1 2)"), Ok(Val::Int(3)));
+        assert_eq!(vm.eval_str("(+ 1 2)"), Ok(Val::int(3)));
     }
 
     #[test]
@@ -2618,7 +2618,7 @@ mod tests {
 
         assert_eq!(
             vm.eval_str("(define x 100) (set-x 42) x"),
-            Ok(Val::Int(100))
+            Ok(Val::int(100))
         );
         assert_eq!(
             vm.heap()
@@ -2626,7 +2626,7 @@ mod tests {
                 .get_by_source(&mod_a)
                 .unwrap()
                 .get(symbol!("x")),
-            Some(Val::Int(42))
+            Some(Val::int(42))
         );
     }
 
@@ -2635,7 +2635,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("((lambda (x) (set! x 10) x) 1)"),
-            Ok(Val::Int(10))
+            Ok(Val::int(10))
         );
     }
 
@@ -2652,14 +2652,14 @@ mod tests {
                   sum)
                 "
             ),
-            Ok(Val::Int(15))
+            Ok(Val::int(15))
         );
     }
 
     #[test]
     fn set_on_local_in_tail_position_returns_nil() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("((lambda (x) (set! x 42)) 1)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("((lambda (x) (set! x 42)) 1)"), Ok(Val::NIL));
     }
 
     #[test]
@@ -2667,7 +2667,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             vm.eval_str("((lambda (x) ((lambda () (set! x 99))) x) 1)"),
-            Ok(Val::Int(99))
+            Ok(Val::int(99))
         );
     }
 
@@ -2707,7 +2707,7 @@ mod tests {
                 (get)
                 "
             ),
-            Ok(Val::Int(42))
+            Ok(Val::int(42))
         );
     }
 
@@ -2731,14 +2731,14 @@ mod tests {
             .to_string(),
             "(42 (2 1))"
         );
-        assert_eq!(vm.eval_str("(when 0 1)"), Ok(Val::Int(1)));
-        assert_eq!(vm.eval_str("(when '() 1)"), Ok(Val::Int(1)));
+        assert_eq!(vm.eval_str("(when 0 1)"), Ok(Val::int(1)));
+        assert_eq!(vm.eval_str("(when '() 1)"), Ok(Val::int(1)));
     }
 
     #[test]
     fn when_with_false_pred_skips_body_and_returns_nil() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(when #false (1))"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(when #false (1))"), Ok(Val::NIL));
         assert_eq!(
             vm.eval_str(
                 "
@@ -2775,7 +2775,7 @@ mod tests {
     #[test]
     fn when_in_non_tail_position_preserves_result() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(+ (when #true 1 2) 10)"), Ok(Val::Int(12)));
+        assert_eq!(vm.eval_str("(+ (when #true 1 2) 10)"), Ok(Val::int(12)));
         assert_eq!(
             vm.eval_str("(list (when #false 1) (when #true 2))")
                 .unwrap()
@@ -2792,8 +2792,8 @@ mod tests {
             .modules
             .get_or_create(&ModuleSource::USER)
             .1
-            .insert(symbol!("x"), Val::Undefined);
-        assert_eq!(vm.eval_str("x"), Ok(Val::Undefined));
+            .insert(symbol!("x"), Val::UNDEFINED);
+        assert_eq!(vm.eval_str("x"), Ok(Val::UNDEFINED));
     }
 
     #[test]
@@ -2803,8 +2803,8 @@ mod tests {
             .modules
             .get_or_create(&ModuleSource::USER)
             .1
-            .insert(symbol!("x"), Val::Undefined);
-        assert_eq!(vm.eval_str("(set! x 42) x"), Ok(Val::Int(42)));
+            .insert(symbol!("x"), Val::UNDEFINED);
+        assert_eq!(vm.eval_str("(set! x 42) x"), Ok(Val::int(42)));
     }
 
     #[test]
@@ -2815,7 +2815,7 @@ mod tests {
             .modules
             .get_or_create(&ModuleSource::USER)
             .1
-            .insert(symbol!("x"), Val::Undefined);
+            .insert(symbol!("x"), Val::UNDEFINED);
         let bindings = vm.eval_str("(meta.bindings 'user)").unwrap();
         assert_eq!(bindings.formatted(vm.heap()).to_string(), "(x)");
         let doc = vm.eval_str("(meta.docstring 'user 'x)").unwrap();
@@ -2829,12 +2829,12 @@ mod tests {
         let oob = ModuleSlot::new(99);
         let cases = [
             vec![
-                Instruction::PushConst(Val::Int(1)),
+                Instruction::PushConst(Val::int(1)),
                 Instruction::Define(oob),
                 Instruction::Return,
             ],
             vec![
-                Instruction::PushConst(Val::Int(1)),
+                Instruction::PushConst(Val::int(1)),
                 Instruction::Set(oob),
                 Instruction::Return,
             ],
@@ -2844,7 +2844,7 @@ mod tests {
             ],
         ];
         for instructions in cases {
-            let func = Val::BytecodeFunction(
+            let func = Val::bytecode_function(
                 vm.heap_mut()
                     .bytecode_functions
                     .insert(
@@ -2863,7 +2863,7 @@ mod tests {
     #[test]
     fn default_vm_includes_builtins_while_empty_vm_does_not() {
         let mut default_vm = Vm::default();
-        assert_eq!(default_vm.eval_str("(+ 1 2)"), Ok(Val::Int(3)));
+        assert_eq!(default_vm.eval_str("(+ 1 2)"), Ok(Val::int(3)));
 
         let mut empty_vm = Vm::empty();
         assert_vm_err!(
@@ -2881,17 +2881,17 @@ mod tests {
         assert_eq!(vm.get(&custom_mod, "x"), None);
         assert_eq!(vm.get(&custom_mod, long_name), None);
 
-        assert_eq!(vm.define(&custom_mod, "x", Val::Int(10)), None);
-        assert_eq!(vm.define(&custom_mod, long_name, Val::Int(20)), None);
-        assert_eq!(vm.get(&custom_mod, "x"), Some(Val::Int(10)));
-        assert_eq!(vm.get(&custom_mod, long_name), Some(Val::Int(20)));
+        assert_eq!(vm.define(&custom_mod, "x", Val::int(10)), None);
+        assert_eq!(vm.define(&custom_mod, long_name, Val::int(20)), None);
+        assert_eq!(vm.get(&custom_mod, "x"), Some(Val::int(10)));
+        assert_eq!(vm.get(&custom_mod, long_name), Some(Val::int(20)));
         assert_eq!(
-            vm.define(&custom_mod, "x", Val::Int(99)),
-            Some(Val::Int(10))
+            vm.define(&custom_mod, "x", Val::int(99)),
+            Some(Val::int(10))
         );
         assert_eq!(
             vm.eval_str_in(&custom_mod, "(+ x a-very-long-binding-name)"),
-            Ok(Val::Int(119))
+            Ok(Val::int(119))
         );
     }
 
@@ -2900,12 +2900,12 @@ mod tests {
         let mut vm = Vm::new();
         let source = ModuleSource::internal(symbol!("host"));
         let sym = vm.heap_mut().symbols.intern("version");
-        vm.register_module(Module::with_values(source.clone(), [(sym, Val::Int(1))]));
+        vm.register_module(Module::with_values(source.clone(), [(sym, Val::int(1))]));
 
-        assert_eq!(vm.eval_str("(import host) host.version"), Ok(Val::Int(1)));
+        assert_eq!(vm.eval_str("(import host) host.version"), Ok(Val::int(1)));
 
-        vm.register_module(Module::with_values(source, [(sym, Val::Int(2))]));
-        assert_eq!(vm.eval_str("host.version"), Ok(Val::Int(2)));
+        vm.register_module(Module::with_values(source, [(sym, Val::int(2))]));
+        assert_eq!(vm.eval_str("host.version"), Ok(Val::int(2)));
     }
 
     #[test]
@@ -2914,14 +2914,14 @@ mod tests {
         vm.eval_str("(define counter 0)").unwrap();
 
         let compiled = vm.compile("(set! counter (+ counter 1)) counter").unwrap();
-        assert_eq!(vm.get(&ModuleSource::USER, "counter"), Some(Val::Int(0)));
-        assert_eq!(vm.call(compiled, []), Ok(Val::Int(1)));
-        assert_eq!(vm.call(compiled, []), Ok(Val::Int(2)));
+        assert_eq!(vm.get(&ModuleSource::USER, "counter"), Some(Val::int(0)));
+        assert_eq!(vm.call(compiled, []), Ok(Val::int(1)));
+        assert_eq!(vm.call(compiled, []), Ok(Val::int(2)));
 
         let custom_mod = ModuleSource::internal(symbol!("mod"));
-        vm.define(&custom_mod, "base", Val::Int(40));
+        vm.define(&custom_mod, "base", Val::int(40));
         let compiled_in = vm.compile_in(&custom_mod, "(+ base 2)").unwrap();
-        assert_eq!(vm.call(compiled_in, []), Ok(Val::Int(42)));
+        assert_eq!(vm.call(compiled_in, []), Ok(Val::int(42)));
 
         assert_vm_err!(
             vm.compile("(define 123 456)"),

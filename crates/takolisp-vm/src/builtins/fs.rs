@@ -51,7 +51,7 @@ fn write_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             kind: err.kind(),
         })
     })?;
-    Ok(Val::Undefined)
+    Ok(Val::UNDEFINED)
 }
 
 fn mkdir_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -63,7 +63,7 @@ fn mkdir_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             kind: err.kind(),
         })
     })?;
-    Ok(Val::Undefined)
+    Ok(Val::UNDEFINED)
 }
 
 #[cfg(test)]
@@ -91,7 +91,7 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
 
-        assert_eq!(write_res, Ok(Val::Undefined));
+        assert_eq!(write_res, Ok(Val::UNDEFINED));
         assert_eq!(
             read_res.unwrap().try_as_smol_str(vm.heap()).unwrap(),
             "hello"
@@ -113,7 +113,7 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
 
-        assert_eq!(write_res, Ok(Val::Undefined));
+        assert_eq!(write_res, Ok(Val::UNDEFINED));
         assert_eq!(
             read_res.unwrap().try_as_smol_str(vm.heap()).unwrap(),
             expected
@@ -206,7 +206,7 @@ mod tests {
             vm.eval_str("(fs.read 123)"),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(123),
+                actual: Val::int(123),
             }
         );
     }
@@ -223,7 +223,7 @@ mod tests {
             vm.eval_str(r#"(fs.write 123 "body")"#),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(123),
+                actual: Val::int(123),
             }
         );
         let non_string_content = vm.eval_str(&format!(r#"(fs.write "{escaped}" 42)"#));
@@ -234,7 +234,7 @@ mod tests {
             non_string_content,
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(42),
+                actual: Val::int(42),
             }
         );
         assert!(
@@ -258,8 +258,8 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
 
-        assert_eq!(first_res, Ok(Val::Undefined));
-        assert_eq!(second_res, Ok(Val::Undefined));
+        assert_eq!(first_res, Ok(Val::UNDEFINED));
+        assert_eq!(second_res, Ok(Val::UNDEFINED));
         assert!(is_dir);
     }
 
@@ -292,7 +292,7 @@ mod tests {
             vm.eval_str("(fs.mkdir 123)"),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(123),
+                actual: Val::int(123),
             }
         );
     }

@@ -4,7 +4,7 @@ use smol_str::SmolStr;
 use crate::{
     Heap, InvalidHandle, ModuleSource, SlabOverflow, Vm,
     compiler::CompilerError,
-    val::{Symbol, SymbolTable, Val},
+    val::{Symbol, SymbolTable, Val, ValRepr},
 };
 
 #[derive(Debug, PartialEq)]
@@ -115,12 +115,12 @@ pub struct StackFrame {
 
 impl StackFrame {
     pub fn module<'a>(&self, heap: &'a Heap) -> Option<&'a ModuleSource> {
-        let module_handle = match &self.func {
-            Val::BytecodeFunction(handle) => {
-                heap.bytecode_functions.get(*handle).ok()?.module_handle()
+        let module_handle = match self.func.repr() {
+            ValRepr::BytecodeFunction(handle) => {
+                heap.bytecode_functions.get(handle).ok()?.module_handle()
             }
-            Val::ClosureFunction(handle) => {
-                let closure = heap.closure_functions.get(*handle).ok()?;
+            ValRepr::ClosureFunction(handle) => {
+                let closure = heap.closure_functions.get(handle).ok()?;
                 heap.bytecode_functions
                     .get(closure.bytecode)
                     .ok()?
@@ -584,13 +584,13 @@ mod tests {
     fn arity_mismatch_is_readable() {
         let mut vm = Vm::new();
         let global_module = vm.heap.modules.global_module();
-        let anon_fn = Val::BytecodeFunction(
+        let anon_fn = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(BytecodeFunctionBuilder::new(global_module).build())
                 .unwrap(),
         );
-        let named_fn = Val::BytecodeFunction(
+        let named_fn = Val::bytecode_function(
             vm.heap_mut()
                 .bytecode_functions
                 .insert(
@@ -681,7 +681,7 @@ mod tests {
         let abc = vm.heap_mut().strings.insert(SmolStr::new("abc")).unwrap();
         let invalid_val_err = VmError::from(VmErrorKind::InvalidValue {
             expected: "integer string",
-            actual: Val::String(abc),
+            actual: Val::string(abc),
         });
         assert_eq!(
             invalid_val_err.formatted(&vm).to_string(),
@@ -695,7 +695,7 @@ mod tests {
         let abc = vm.heap_mut().strings.insert(SmolStr::new("abc")).unwrap();
         let invalid_val_err = VmError::from(VmErrorKind::InvalidValue {
             expected: "integer string",
-            actual: Val::String(abc),
+            actual: Val::string(abc),
         });
         assert_eq!(
             invalid_val_err.to_string(),
@@ -740,7 +740,7 @@ mod tests {
     #[test]
     fn moduleless_native_frame_displays_without_module_name() {
         fn noop(_: &mut crate::Heap, _: &[Val]) -> Result<Val, VmErrorKind> {
-            Ok(Val::Nil)
+            Ok(Val::NIL)
         }
         static NATIVE: crate::val::function::NativeFunction =
             crate::val::function::NativeFunction::new("", noop, "");
@@ -748,7 +748,7 @@ mod tests {
         let native_err = VmError {
             kind: VmErrorKind::MissingArgument,
             stack_trace: StackTrace::new(vec![StackFrame {
-                func: Val::NativeFunction(&NATIVE),
+                func: Val::native_function(&NATIVE),
             }]),
         };
         assert_eq!(

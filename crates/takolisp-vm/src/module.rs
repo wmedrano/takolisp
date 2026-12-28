@@ -383,16 +383,16 @@ mod tests {
         let b = symbol!("b");
         let c = symbol!("c");
         let d = symbol!("d");
-        module.insert(a, Val::Int(1));
-        module.insert(b, Val::Nil);
-        module.insert(c, Val::Undefined);
+        module.insert(a, Val::int(1));
+        module.insert(b, Val::NIL);
+        module.insert(c, Val::UNDEFINED);
         module.declare(d);
 
         let mut bindings: Vec<(Symbol, Val)> = module.bindings().collect();
         bindings.sort_by_key(|(sym, _)| sym.to_string());
         assert_eq!(
             bindings,
-            vec![(a, Val::Int(1)), (b, Val::Nil), (c, Val::Undefined)]
+            vec![(a, Val::int(1)), (b, Val::NIL), (c, Val::UNDEFINED)]
         );
     }
 
@@ -411,11 +411,11 @@ mod tests {
     fn declaring_existing_symbol_preserves_its_value() {
         let mut module = Module::new(ModuleSource::USER);
         let x = symbol!("x");
-        module.insert(x, Val::Int(42));
+        module.insert(x, Val::int(42));
         module.declare(x);
 
         assert!(module.is_declared(x));
-        assert_eq!(module.get(x), Some(Val::Int(42)));
+        assert_eq!(module.get(x), Some(Val::int(42)));
     }
 
     #[test]
@@ -424,8 +424,8 @@ mod tests {
         let x = symbol!("x");
         module.declare(x);
 
-        assert_eq!(module.insert(x, Val::Int(7)), None);
-        assert_eq!(module.get(x), Some(Val::Int(7)));
+        assert_eq!(module.insert(x, Val::int(7)), None);
+        assert_eq!(module.get(x), Some(Val::int(7)));
     }
 
     #[test]
@@ -455,13 +455,13 @@ mod tests {
 
         assert_eq!(module.get_slot(slot), None);
         assert_eq!(module.get_slot_mut(slot), None);
-        assert!(module.define_slot(slot, Val::Int(10)));
-        assert_eq!(module.get_slot(slot), Some(Val::Int(10)));
-        assert_eq!(module.get(x), Some(Val::Int(10)));
+        assert!(module.define_slot(slot, Val::int(10)));
+        assert_eq!(module.get_slot(slot), Some(Val::int(10)));
+        assert_eq!(module.get(x), Some(Val::int(10)));
 
-        *module.get_slot_mut(slot).unwrap() = Val::Int(20);
-        assert_eq!(module.get_slot(slot), Some(Val::Int(20)));
-        assert_eq!(module.get(x), Some(Val::Int(20)));
+        *module.get_slot_mut(slot).unwrap() = Val::int(20);
+        assert_eq!(module.get_slot(slot), Some(Val::int(20)));
+        assert_eq!(module.get(x), Some(Val::int(20)));
     }
 
     #[test]
@@ -471,18 +471,18 @@ mod tests {
 
         assert_eq!(module.get_slot(oob), None);
         assert_eq!(module.get_slot_mut(oob), None);
-        assert!(!module.define_slot(oob, Val::Int(1)));
+        assert!(!module.define_slot(oob, Val::int(1)));
     }
 
     #[test]
     fn with_values_with_duplicate_symbol_reuses_same_slot() {
         let x = symbol!("x");
-        let module = Module::with_values(ModuleSource::USER, [(x, Val::Int(1)), (x, Val::Int(2))]);
+        let module = Module::with_values(ModuleSource::USER, [(x, Val::int(1)), (x, Val::int(2))]);
 
         let slot = module.slot(x).unwrap();
         assert_eq!(slot.index(), 0);
-        assert_eq!(module.get_slot(slot), Some(Val::Int(2)));
-        assert_eq!(module.values().collect::<Vec<_>>(), vec![Val::Int(2)]);
+        assert_eq!(module.get_slot(slot), Some(Val::int(2)));
+        assert_eq!(module.values().collect::<Vec<_>>(), vec![Val::int(2)]);
     }
 
     #[test]

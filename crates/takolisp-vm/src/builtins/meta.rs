@@ -4,7 +4,7 @@ use crate::{
     Heap, Module, ModuleSource, Slab,
     builtins::{exact_args, register_module},
     error::VmErrorKind,
-    val::{Symbol, Val, function::NativeFunction},
+    val::{Symbol, Val, ValRepr, function::NativeFunction},
 };
 
 pub(super) static DOCSTRING_FN: NativeFunction = NativeFunction::new(
@@ -30,10 +30,10 @@ pub(crate) fn register(heap: &mut Heap) -> Module {
 }
 
 fn val_to_module_source(val: &Val, strings: &Slab<SmolStr>) -> Result<ModuleSource, VmErrorKind> {
-    match val {
-        Val::Symbol(sym) => Ok(ModuleSource::Internal(*sym)),
-        Val::EmptyString => Ok(ModuleSource::file("")),
-        Val::String(handle) => Ok(ModuleSource::file(strings.get(*handle)?.as_str())),
+    match val.repr() {
+        ValRepr::Symbol(sym) => Ok(ModuleSource::Internal(sym)),
+        ValRepr::EmptyString => Ok(ModuleSource::file("")),
+        ValRepr::String(handle) => Ok(ModuleSource::file(strings.get(handle)?.as_str())),
         _ => Err(VmErrorKind::InvalidType {
             expected: "symbol or string",
             actual: *val,
@@ -42,14 +42,14 @@ fn val_to_module_source(val: &Val, strings: &Slab<SmolStr>) -> Result<ModuleSour
 }
 
 fn function_docstring(heap: &Heap, val: &Val) -> Result<&'static str, VmErrorKind> {
-    match val {
-        Val::NativeFunction(native_fn) => Ok(native_fn.docstring()),
-        Val::BytecodeFunction(handle) => {
-            heap.bytecode_functions.get(*handle)?;
+    match val.repr() {
+        ValRepr::NativeFunction(native_fn) => Ok(native_fn.docstring()),
+        ValRepr::BytecodeFunction(handle) => {
+            heap.bytecode_functions.get(handle)?;
             Ok("")
         }
-        Val::ClosureFunction(handle) => {
-            let closure = heap.closure_functions.get(*handle)?;
+        ValRepr::ClosureFunction(handle) => {
+            let closure = heap.closure_functions.get(handle)?;
             heap.bytecode_functions.get(closure.bytecode)?;
             Ok("")
         }
@@ -99,7 +99,7 @@ fn modules_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     file_modules.sort();
 
     let mut vals = Vec::with_capacity(internal_modules.len() + file_modules.len());
-    vals.extend(internal_modules.into_iter().map(Val::Symbol));
+    vals.extend(internal_modules.into_iter().map(Val::symbol));
     for path in file_modules {
         vals.push(heap.alloc_string(path)?);
     }
@@ -117,7 +117,7 @@ fn bindings_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         .ok_or(VmErrorKind::ModuleNotFound(Some(module_source)))?;
     let mut symbols: Vec<Symbol> = module.bindings().map(|(sym, _)| sym).collect();
     symbols.sort_by(|a, b| heap.symbols.resolve(a).cmp(&heap.symbols.resolve(b)));
-    Ok(heap.alloc_list(symbols.into_iter().map(Val::Symbol))?)
+    Ok(heap.alloc_list(symbols.into_iter().map(Val::symbol))?)
 }
 
 #[cfg(test)]
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn docstring_of_native_function_returns_docstring() {
         fn undocumented(_heap: &mut Heap, _args: &[Val]) -> Result<Val, VmErrorKind> {
-            Ok(Val::Nil)
+            Ok(Val::NIL)
         }
         static EMPTY_DOC_FN: NativeFunction = NativeFunction::new("undocumented", undocumented, "");
 
@@ -167,7 +167,7 @@ mod tests {
         );
 
         let empty_doc = DOCSTRING_FN
-            .eval(vm.heap_mut(), &[Val::NativeFunction(&EMPTY_DOC_FN)])
+            .eval(vm.heap_mut(), &[Val::native_function(&EMPTY_DOC_FN)])
             .unwrap();
         assert_eq!(empty_doc.try_as_smol_str(vm.heap()).unwrap(), "");
     }
@@ -296,7 +296,7 @@ mod tests {
     fn bindings_of_user_reflects_defined_bindings_including_nil_and_long_symbols() {
         let mut vm = Vm::new();
         vm.eval_str("(import meta)").unwrap();
-        assert_eq!(vm.eval_str("(meta.bindings 'user)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(meta.bindings 'user)"), Ok(Val::NIL));
 
         let bindings = vm
             .eval_str(
@@ -378,7 +378,7 @@ mod tests {
             vm.eval_str("(meta.bindings 123)"),
             VmErrorKind::InvalidType {
                 expected: "symbol or string",
-                actual: Val::Int(123),
+                actual: Val::int(123),
             }
         );
     }
@@ -527,14 +527,14 @@ mod tests {
             vm.eval_str("(meta.docstring 123 'x)"),
             VmErrorKind::InvalidType {
                 expected: "symbol or string",
-                actual: Val::Int(123),
+                actual: Val::int(123),
             }
         );
         assert_vm_err!(
             vm.eval_str(r#"(meta.docstring 'missing "not-a-symbol")"#),
             matches VmErrorKind::InvalidType {
                 expected: "symbol",
-                actual: Val::String(_),
+                actual: Val(ValRepr::String(_)),
             }
         );
     }
@@ -662,12 +662,12 @@ mod tests {
             .modules
             .get_or_create(&ModuleSource::USER)
             .1
-            .insert(symbol!("bad-fn"), Val::BytecodeFunction(bytecode_handle));
+            .insert(symbol!("bad-fn"), Val::bytecode_function(bytecode_handle));
         vm.heap
             .modules
             .get_or_create(&ModuleSource::USER)
             .1
-            .insert(symbol!("bad-cls"), Val::ClosureFunction(closure_handle));
+            .insert(symbol!("bad-cls"), Val::closure_function(closure_handle));
         vm.eval_str("(import meta)").unwrap();
 
         assert_vm_err!(
@@ -679,7 +679,7 @@ mod tests {
             VmErrorKind::InvalidHandle
         );
 
-        let dangling_closure = Val::ClosureFunction(
+        let dangling_closure = Val::closure_function(
             vm.heap_mut()
                 .closure_functions
                 .insert(ClosureFunction {

@@ -31,15 +31,15 @@ impl Heap {
     pub fn alloc_string(&mut self, s: impl Into<SmolStr>) -> Result<Val, SlabOverflow> {
         let s = s.into();
         if s.is_empty() {
-            Ok(Val::EmptyString)
+            Ok(Val::EMPTY_STRING)
         } else {
-            Ok(Val::String(self.strings.insert(s)?))
+            Ok(Val::string(self.strings.insert(s)?))
         }
     }
 
     /// Allocate a pair on the heap.
     pub fn alloc_pair(&mut self, car: Val, cdr: Val) -> Result<Val, SlabOverflow> {
-        Ok(Val::Pair(self.pairs.insert(Pair::new(car, cdr))?))
+        Ok(Val::pair(self.pairs.insert(Pair::new(car, cdr))?))
     }
 
     /// Allocate a proper list from `items` on the heap.
@@ -51,21 +51,21 @@ impl Heap {
         items
             .into_iter()
             .rev()
-            .try_fold(Val::Nil, |cdr, car| self.alloc_pair(car, cdr))
+            .try_fold(Val::NIL, |cdr, car| self.alloc_pair(car, cdr))
     }
 
     /// Allocate a vector on the heap.
     pub fn alloc_vec(&mut self, items: impl Into<Vec<Val>>) -> Result<Val, SlabOverflow> {
-        Ok(Val::Vec(self.vecs.insert(items.into())?))
+        Ok(Val::vec(self.vecs.insert(items.into())?))
     }
 
     /// Allocate a map on the heap.
     pub fn alloc_map(&mut self, map: Map) -> Result<Val, SlabOverflow> {
-        Ok(Val::Map(self.maps.insert(map)?))
+        Ok(Val::map(self.maps.insert(map)?))
     }
 
     /// Move `value` onto the heap's custom values.
     pub fn alloc_custom<T: Custom>(&mut self, value: T) -> Result<Val, SlabOverflow> {
-        Ok(Val::Custom(self.custom_vals.insert(CustomVal::new(value))?))
+        Ok(Val::custom(self.custom_vals.insert(CustomVal::new(value))?))
     }
 }

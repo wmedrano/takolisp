@@ -1,5 +1,5 @@
 use rustyline::{DefaultEditor, error::ReadlineError};
-use takolisp_vm::{ModuleSource, Val, Vm};
+use takolisp_vm::{ModuleSource, Vm};
 
 pub struct Repl {
     vm: Vm,
@@ -32,7 +32,7 @@ impl Repl {
                     }
                     self.editor.add_history_entry(line.as_str())?;
                     match self.vm.eval_str_in(&self.module_source, &line) {
-                        Ok(Val::Undefined) => println!(),
+                        Ok(val) if val.is_undefined() => println!(),
                         Ok(val) => {
                             self.results_count += 1;
                             let variable_str = format!("${}", self.results_count);

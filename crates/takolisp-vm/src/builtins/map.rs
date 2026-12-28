@@ -63,7 +63,7 @@ fn get_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             std::hint::cold_path();
             return Err(VmErrorKind::MissingArgument);
         }
-        [map_val, key_val] => (map_val, key_val, Val::Nil),
+        [map_val, key_val] => (map_val, key_val, Val::NIL),
         [map_val, key_val, default_val] => (map_val, key_val, *default_val),
         _ => {
             std::hint::cold_path();
@@ -79,7 +79,7 @@ fn contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [map_val, key_val] = exact_args::<2>(args)?;
     let map = map_val.try_as_map(heap)?;
     let key = key_val.try_as_keyword()?;
-    Ok(Val::Bool(map.contains_key(key)))
+    Ok(Val::bool(map.contains_key(key)))
 }
 
 fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -107,7 +107,7 @@ fn remove_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [map_val, key_val] = exact_args::<2>(args)?;
     let map = map_val.try_as_map_mut(heap)?;
     let key = key_val.try_as_keyword()?;
-    Ok(map.remove(key).unwrap_or(Val::Nil))
+    Ok(map.remove(key).unwrap_or(Val::NIL))
 }
 
 fn clear_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -136,7 +136,7 @@ mod tests {
                 ",
             )
             .unwrap();
-        assert_eq!(val, Val::Int(3));
+        assert_eq!(val, Val::int(3));
     }
 
     #[test]
@@ -148,12 +148,12 @@ mod tests {
         vm.eval_str("(import map)").unwrap();
         vm.eval_str("(define m (map #:a 1 #:b 2 #:a 3 #:very-long-keyword-name 4))")
             .unwrap();
-        assert_eq!(vm.eval_str("(len m)"), Ok(Val::Int(3)));
-        assert_eq!(vm.eval_str("(map.get m #:a)"), Ok(Val::Int(3)));
-        assert_eq!(vm.eval_str("(map.get m #:b)"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("(len m)"), Ok(Val::int(3)));
+        assert_eq!(vm.eval_str("(map.get m #:a)"), Ok(Val::int(3)));
+        assert_eq!(vm.eval_str("(map.get m #:b)"), Ok(Val::int(2)));
         assert_eq!(
             vm.eval_str("(map.get m #:very-long-keyword-name)"),
-            Ok(Val::Int(4))
+            Ok(Val::int(4))
         );
     }
 
@@ -166,14 +166,14 @@ mod tests {
             vm.eval_str("(map 'a 1)"),
             VmErrorKind::InvalidType {
                 expected: "keyword",
-                actual: Val::Symbol(crate::symbol!("a")),
+                actual: Val::symbol(crate::symbol!("a")),
             }
         );
         assert_vm_err!(
             vm.eval_str("(map #:a 1 42 2)"),
             VmErrorKind::InvalidType {
                 expected: "keyword",
-                actual: Val::Int(42),
+                actual: Val::int(42),
             }
         );
     }
@@ -189,19 +189,19 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(vm.eval_str("(map.get m #:a)"), Ok(Val::Int(1)));
-        assert_eq!(vm.eval_str("(map.get m #:a 99)"), Ok(Val::Int(1)));
-        assert_eq!(vm.eval_str("(map.get m #:nil-val 99)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(map.get m #:a)"), Ok(Val::int(1)));
+        assert_eq!(vm.eval_str("(map.get m #:a 99)"), Ok(Val::int(1)));
+        assert_eq!(vm.eval_str("(map.get m #:nil-val 99)"), Ok(Val::NIL));
         assert_eq!(
             vm.eval_str("(map.get m #:false-val 99)"),
-            Ok(Val::Bool(false))
+            Ok(Val::bool(false))
         );
         assert_eq!(
             vm.eval_str("(map.get m #:very-long-keyword)"),
-            Ok(Val::Int(42))
+            Ok(Val::int(42))
         );
-        assert_eq!(vm.eval_str("(map.get m #:missing)"), Ok(Val::Nil));
-        assert_eq!(vm.eval_str("(map.get m #:missing 99)"), Ok(Val::Int(99)));
+        assert_eq!(vm.eval_str("(map.get m #:missing)"), Ok(Val::NIL));
+        assert_eq!(vm.eval_str("(map.get m #:missing 99)"), Ok(Val::int(99)));
     }
 
     #[test]
@@ -218,14 +218,14 @@ mod tests {
             vm.eval_str("(map.get 123 #:a)"),
             VmErrorKind::InvalidType {
                 expected: "map",
-                actual: Val::Int(123),
+                actual: Val::int(123),
             }
         );
         assert_vm_err!(
             vm.eval_str("(map.get (map) 'a)"),
             VmErrorKind::InvalidType {
                 expected: "keyword",
-                actual: Val::Symbol(crate::symbol!("a")),
+                actual: Val::symbol(crate::symbol!("a")),
             }
         );
     }
@@ -241,22 +241,22 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(vm.eval_str("(map.contains? m #:a)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(map.contains? m #:a)"), Ok(Val::bool(true)));
         assert_eq!(
             vm.eval_str("(map.contains? m #:nil-val)"),
-            Ok(Val::Bool(true))
+            Ok(Val::bool(true))
         );
         assert_eq!(
             vm.eval_str("(map.contains? m #:false-val)"),
-            Ok(Val::Bool(true))
+            Ok(Val::bool(true))
         );
         assert_eq!(
             vm.eval_str("(map.contains? m #:very-long-keyword)"),
-            Ok(Val::Bool(true))
+            Ok(Val::bool(true))
         );
         assert_eq!(
             vm.eval_str("(map.contains? m #:missing)"),
-            Ok(Val::Bool(false))
+            Ok(Val::bool(false))
         );
     }
 
@@ -273,10 +273,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(vm.eval_str("(eq? returned a)"), Ok(Val::Bool(true)));
-        assert_eq!(vm.eval_str("(len b)"), Ok(Val::Int(2)));
-        assert_eq!(vm.eval_str("(#:x b)"), Ok(Val::Int(10)));
-        assert_eq!(vm.eval_str("(#:y b)"), Ok(Val::Int(30)));
+        assert_eq!(vm.eval_str("(eq? returned a)"), Ok(Val::bool(true)));
+        assert_eq!(vm.eval_str("(len b)"), Ok(Val::int(2)));
+        assert_eq!(vm.eval_str("(#:x b)"), Ok(Val::int(10)));
+        assert_eq!(vm.eval_str("(#:y b)"), Ok(Val::int(30)));
     }
 
     #[test]
@@ -298,18 +298,18 @@ mod tests {
             vm.eval_str("(map.set! 123 #:a 1)"),
             VmErrorKind::InvalidType {
                 expected: "map",
-                actual: Val::Int(123),
+                actual: Val::int(123),
             }
         );
         assert_vm_err!(
             vm.eval_str("(map.set! m #:b 2 99 3)"),
             VmErrorKind::InvalidType {
                 expected: "keyword",
-                actual: Val::Int(99),
+                actual: Val::int(99),
             }
         );
-        assert_eq!(vm.eval_str("(map.contains? m #:b)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(len m)"), Ok(Val::Int(1)));
+        assert_eq!(vm.eval_str("(map.contains? m #:b)"), Ok(Val::bool(false)));
+        assert_eq!(vm.eval_str("(len m)"), Ok(Val::int(1)));
     }
 
     #[test]
@@ -324,15 +324,15 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(vm.eval_str("(map.remove! a #:x)"), Ok(Val::Int(10)));
-        assert_eq!(vm.eval_str("(map.contains? b #:x)"), Ok(Val::Bool(false)));
-        assert_eq!(vm.eval_str("(map.remove! a #:x)"), Ok(Val::Nil));
-        assert_eq!(vm.eval_str("(map.remove! a #:nil-val)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(map.remove! a #:x)"), Ok(Val::int(10)));
+        assert_eq!(vm.eval_str("(map.contains? b #:x)"), Ok(Val::bool(false)));
+        assert_eq!(vm.eval_str("(map.remove! a #:x)"), Ok(Val::NIL));
+        assert_eq!(vm.eval_str("(map.remove! a #:nil-val)"), Ok(Val::NIL));
         assert_eq!(
             vm.eval_str("(map.contains? b #:nil-val)"),
-            Ok(Val::Bool(false))
+            Ok(Val::bool(false))
         );
-        assert_eq!(vm.eval_str("(empty? b)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(empty? b)"), Ok(Val::bool(true)));
     }
 
     #[test]
@@ -342,8 +342,8 @@ mod tests {
             .unwrap();
         let cleared = vm.eval_str("(map.clear! a)").unwrap();
         assert_eq!(cleared.formatted(vm.heap()).to_string(), "(map)");
-        assert_eq!(vm.eval_str("(eq? (map.clear! a) a)"), Ok(Val::Bool(true)));
-        assert_eq!(vm.eval_str("(empty? b)"), Ok(Val::Bool(true)));
-        assert_eq!(vm.eval_str("(len b)"), Ok(Val::Int(0)));
+        assert_eq!(vm.eval_str("(eq? (map.clear! a) a)"), Ok(Val::bool(true)));
+        assert_eq!(vm.eval_str("(empty? b)"), Ok(Val::bool(true)));
+        assert_eq!(vm.eval_str("(len b)"), Ok(Val::int(0)));
     }
 }

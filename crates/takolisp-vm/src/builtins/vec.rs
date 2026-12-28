@@ -67,7 +67,7 @@ fn push_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 fn pop_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
     let vec = vec_val.try_as_vec_mut(heap)?;
-    Ok(vec.pop().unwrap_or(Val::Nil))
+    Ok(vec.pop().unwrap_or(Val::NIL))
 }
 
 fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -144,8 +144,8 @@ mod tests {
         let mut vm = Vm::new();
         vm.eval_str("(import vec) (define a (vec 10 2 3 4)) (define b a)")
             .unwrap();
-        assert_eq!(vm.eval_str("(vec.pop! a)"), Ok(Val::Int(4)));
-        assert_eq!(vm.eval_str("(len b)"), Ok(Val::Int(3)));
+        assert_eq!(vm.eval_str("(vec.pop! a)"), Ok(Val::int(4)));
+        assert_eq!(vm.eval_str("(len b)"), Ok(Val::int(3)));
     }
 
     #[test]
@@ -155,14 +155,14 @@ mod tests {
             .unwrap();
         let cleared = vm.eval_str("(vec.clear! a)").unwrap();
         assert_eq!(cleared.formatted(vm.heap()).to_string(), "(vec)");
-        assert_eq!(vm.eval_str("(empty? b)"), Ok(Val::Bool(true)));
+        assert_eq!(vm.eval_str("(empty? b)"), Ok(Val::bool(true)));
     }
 
     #[test]
     fn pop_on_empty_vec_returns_nil() {
         let mut vm = Vm::new();
         vm.eval_str("(import vec)").unwrap();
-        assert_eq!(vm.eval_str("(vec.pop! (vec))"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(vec.pop! (vec))"), Ok(Val::NIL));
     }
 
     #[test]

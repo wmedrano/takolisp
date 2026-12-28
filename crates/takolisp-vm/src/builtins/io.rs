@@ -42,14 +42,14 @@ fn print_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, heap, args, false)
         .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
-    Ok(Val::Undefined)
+    Ok(Val::UNDEFINED)
 }
 
 fn println_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, heap, args, true)
         .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
-    Ok(Val::Undefined)
+    Ok(Val::UNDEFINED)
 }
 
 #[cfg(test)]
@@ -60,17 +60,17 @@ mod tests {
     #[test]
     fn writing_multiple_values_separates_with_spaces_and_unquotes_strings() {
         let mut heap = Heap::default();
-        let count = Val::String(heap.strings.insert(SmolStr::new("count:")).unwrap());
-        let vec_val = Val::Vec(heap.vecs.insert(vec![Val::Int(1), Val::Int(2)]).unwrap());
+        let count = Val::string(heap.strings.insert(SmolStr::new("count:")).unwrap());
+        let vec_val = Val::vec(heap.vecs.insert(vec![Val::int(1), Val::int(2)]).unwrap());
         let mut buf = Vec::new();
-        write_vals(&mut buf, &heap, &[count, Val::Int(3), vec_val], false).unwrap();
+        write_vals(&mut buf, &heap, &[count, Val::int(3), vec_val], false).unwrap();
         assert_eq!(String::from_utf8(buf).unwrap(), "count: 3 (vec 1 2)");
     }
 
     #[test]
     fn writing_with_newline_appends_trailing_newline() {
         let mut heap = Heap::default();
-        let hello = Val::String(heap.strings.insert(SmolStr::new("hello")).unwrap());
+        let hello = Val::string(heap.strings.insert(SmolStr::new("hello")).unwrap());
         let mut buf = Vec::new();
         write_vals(&mut buf, &heap, &[hello], true).unwrap();
         assert_eq!(String::from_utf8(buf).unwrap(), "hello\n");

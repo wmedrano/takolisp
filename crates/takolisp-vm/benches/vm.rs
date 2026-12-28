@@ -18,10 +18,10 @@ fn bench_fib(c: &mut Criterion) {
     )
     .unwrap();
     let fib = vm.get(&ModuleSource::USER, "fib").unwrap();
-    assert_eq!(vm.call(fib, [Val::Int(20)]), Ok(Val::Int(6765)));
+    assert_eq!(vm.call(fib, [Val::int(20)]), Ok(Val::int(6765)));
 
     c.bench_function("fib_20", |b| {
-        b.iter(|| black_box(vm.call(fib, [Val::Int(black_box(20))]).unwrap()));
+        b.iter(|| black_box(vm.call(fib, [Val::int(black_box(20))]).unwrap()));
     });
 }
 
@@ -40,21 +40,21 @@ fn bench_recursive_sum(c: &mut Criterion) {
     .unwrap();
     let sum = vm.get(&ModuleSource::USER, "sum").unwrap();
     assert_eq!(
-        vm.call(sum, [Val::Int(1000), Val::Int(0)]),
-        Ok(Val::Int(500_500))
+        vm.call(sum, [Val::int(1000), Val::int(0)]),
+        Ok(Val::int(500_500))
     );
 
     c.bench_function("sum_recursive_1000", |b| {
         b.iter(|| {
             black_box(
-                vm.call(sum, [Val::Int(black_box(1000)), Val::Int(0)])
+                vm.call(sum, [Val::int(black_box(1000)), Val::int(0)])
                     .unwrap(),
             )
         });
     });
 }
 
-/// Stress tests heap-allocated `Val::Pair` list and `Val::String` churn on the
+/// Stress tests heap-allocated list and string churn on the
 /// VM stack, including intermediate `Pop` cleanup inside `begin` and drop behavior.
 fn bench_list_churn(c: &mut Criterion) {
     let mut vm = Vm::new();
@@ -70,14 +70,14 @@ fn bench_list_churn(c: &mut Criterion) {
     )
     .unwrap();
     let churn = vm.get(&ModuleSource::USER, "churn").unwrap();
-    assert_eq!(vm.call(churn, [Val::Int(500)]), Ok(Val::Nil));
+    assert_eq!(vm.call(churn, [Val::int(500)]), Ok(Val::NIL));
 
     c.bench_function("list_churn_500", |b| {
-        b.iter(|| black_box(vm.call(churn, [Val::Int(black_box(500))]).unwrap()));
+        b.iter(|| black_box(vm.call(churn, [Val::int(black_box(500))]).unwrap()));
     });
 }
 
-/// Stress tests heap-allocated `Val::Vec` and `Val::String` churn on the VM
+/// Stress tests heap-allocated vec and string churn on the VM
 /// stack, including intermediate `Pop` cleanup inside `begin` and drop behavior.
 fn bench_vec_churn(c: &mut Criterion) {
     let mut vm = Vm::new();
@@ -93,14 +93,14 @@ fn bench_vec_churn(c: &mut Criterion) {
     )
     .unwrap();
     let churn = vm.get(&ModuleSource::USER, "churn").unwrap();
-    assert_eq!(vm.call(churn, [Val::Int(500)]), Ok(Val::Nil));
+    assert_eq!(vm.call(churn, [Val::int(500)]), Ok(Val::NIL));
 
     c.bench_function("vec_churn_500", |b| {
-        b.iter(|| black_box(vm.call(churn, [Val::Int(black_box(500))]).unwrap()));
+        b.iter(|| black_box(vm.call(churn, [Val::int(black_box(500))]).unwrap()));
     });
 }
 
-/// Stress tests dynamic `Val::String` allocation, slicing, splitting, trimming,
+/// Stress tests dynamic string allocation, slicing, splitting, trimming,
 /// substring checks, length queries, and drop churn on the VM stack.
 fn bench_string_churn(c: &mut Criterion) {
     let mut vm = Vm::new();
@@ -124,14 +124,14 @@ fn bench_string_churn(c: &mut Criterion) {
     // For n in 1..=500: (len s) is 17 (9x), 18 (90x), 19 (401x) => 9392;
     // (len (last parts)) is 4 (500x) => 2000; total = 11392.
     assert_eq!(
-        vm.call(churn, [Val::Int(500), Val::Int(0)]),
-        Ok(Val::Int(11_392))
+        vm.call(churn, [Val::int(500), Val::int(0)]),
+        Ok(Val::int(11_392))
     );
 
     c.bench_function("string_churn_500", |b| {
         b.iter(|| {
             black_box(
-                vm.call(churn, [Val::Int(black_box(500)), Val::Int(0)])
+                vm.call(churn, [Val::int(black_box(500)), Val::int(0)])
                     .unwrap(),
             )
         });
@@ -156,14 +156,14 @@ fn bench_short_circuit(c: &mut Criterion) {
     .unwrap();
     let logic = vm.get(&ModuleSource::USER, "logic").unwrap();
     assert_eq!(
-        vm.call(logic, [Val::Int(500), Val::Int(0)]),
-        Ok(Val::Int(499))
+        vm.call(logic, [Val::int(500), Val::int(0)]),
+        Ok(Val::int(499))
     );
 
     c.bench_function("short_circuit_500", |b| {
         b.iter(|| {
             black_box(
-                vm.call(logic, [Val::Int(black_box(500)), Val::Int(0)])
+                vm.call(logic, [Val::int(black_box(500)), Val::int(0)])
                     .unwrap(),
             )
         });
@@ -194,14 +194,14 @@ fn bench_closure_churn(c: &mut Criterion) {
     // Each iteration adds (2n + 5) + (2n + 6) + (2n + 7) = 6n + 18;
     // sum_{n=1}^{500} (6n + 18) = 3 * 500 * 501 + 9000 = 760_500.
     assert_eq!(
-        vm.call(run, [Val::Int(500), Val::Int(0)]),
-        Ok(Val::Int(760_500))
+        vm.call(run, [Val::int(500), Val::int(0)]),
+        Ok(Val::int(760_500))
     );
 
     c.bench_function("closure_churn_500", |b| {
         b.iter(|| {
             black_box(
-                vm.call(run, [Val::Int(black_box(500)), Val::Int(0)])
+                vm.call(run, [Val::int(black_box(500)), Val::int(0)])
                     .unwrap(),
             )
         });
@@ -218,7 +218,7 @@ fn bench_parse_compile_eval(c: &mut Criterion) {
             (+ (fib (- n 1)) (fib (- n 2)))))
         (fib 10)
     ";
-    assert_eq!(Vm::new().eval_str(source), Ok(Val::Int(55)));
+    assert_eq!(Vm::new().eval_str(source), Ok(Val::int(55)));
 
     c.bench_function("parse_compile_eval_fib_10", |b| {
         b.iter(|| black_box(Vm::new().eval_str(black_box(source)).unwrap()));

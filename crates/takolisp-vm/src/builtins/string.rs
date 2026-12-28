@@ -4,7 +4,7 @@ use crate::{
     Heap, Module, ModuleSource,
     builtins::{collection::try_for_each_list_elem, exact_args, register_module},
     error::VmErrorKind,
-    val::{Val, function::NativeFunction},
+    val::{Val, ValRepr, function::NativeFunction},
 };
 
 pub(super) static SLICE_FN: NativeFunction = NativeFunction::new(
@@ -84,7 +84,7 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         std::hint::cold_path();
         return Err(VmErrorKind::InvalidValue {
             expected: "start <= end",
-            actual: Val::Int(start),
+            actual: Val::int(start),
         });
     }
 
@@ -92,7 +92,7 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         std::hint::cold_path();
         return Err(VmErrorKind::InvalidValue {
             expected: "UTF-8 character boundary",
-            actual: Val::Int(start),
+            actual: Val::int(start),
         });
     }
 
@@ -102,7 +102,7 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         std::hint::cold_path();
         return Err(VmErrorKind::InvalidValue {
             expected: "UTF-8 character boundary",
-            actual: Val::Int(end_i64),
+            actual: Val::int(end_i64),
         });
     }
 
@@ -115,7 +115,7 @@ fn split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let text = text_val.try_as_smol_str(heap)?.clone();
     let sep = sep_val.try_as_smol_str(heap)?.clone();
 
-    let mut list = Val::Nil;
+    let mut list = Val::NIL;
     let mut sep_chars = sep.chars();
     match (sep_chars.next(), sep_chars.next()) {
         (None, _) => {
@@ -147,9 +147,9 @@ fn join_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let sep = sep_val.try_as_smol_str(heap)?;
     let mut out = String::new();
     let mut is_first = true;
-    match parts_val {
-        Val::Nil => {}
-        Val::Pair(_) => {
+    match parts_val.repr() {
+        ValRepr::Nil => {}
+        ValRepr::Pair(_) => {
             try_for_each_list_elem(parts_val, &heap.pairs, "list or vec", |elem| {
                 let part = elem.try_as_smol_str(heap)?;
                 if !is_first {
@@ -160,8 +160,8 @@ fn join_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 Ok(())
             })?;
         }
-        Val::Vec(handle) => {
-            let items = heap.vecs.get(*handle)?;
+        ValRepr::Vec(handle) => {
+            let items = heap.vecs.get(handle)?;
             for elem in items {
                 let part = elem.try_as_smol_str(heap)?;
                 if !is_first {
@@ -194,7 +194,7 @@ fn contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [haystack_val, needle_val] = exact_args::<2>(args)?;
     let haystack = haystack_val.try_as_smol_str(heap)?;
     let needle = needle_val.try_as_smol_str(heap)?;
-    Ok(Val::Bool(haystack.contains(needle.as_str())))
+    Ok(Val::bool(haystack.contains(needle.as_str())))
 }
 
 fn trim_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -266,21 +266,21 @@ mod tests {
             vm.eval_str(r#"(str.slice "héllo 🐙" 2)"#),
             VmErrorKind::InvalidValue {
                 expected: "UTF-8 character boundary",
-                actual: Val::Int(2),
+                actual: Val::int(2),
             }
         );
         assert_vm_err!(
             vm.eval_str(r#"(str.slice "héllo 🐙" 0 2)"#),
             VmErrorKind::InvalidValue {
                 expected: "UTF-8 character boundary",
-                actual: Val::Int(2),
+                actual: Val::int(2),
             }
         );
         assert_vm_err!(
             vm.eval_str(r#"(str.slice "héllo 🐙" 0 8)"#),
             VmErrorKind::InvalidValue {
                 expected: "UTF-8 character boundary",
-                actual: Val::Int(8),
+                actual: Val::int(8),
             }
         );
     }
@@ -293,7 +293,7 @@ mod tests {
             vm.eval_str(r#"(str.slice "hello" 4 2)"#),
             VmErrorKind::InvalidValue {
                 expected: "start <= end",
-                actual: Val::Int(4),
+                actual: Val::int(4),
             }
         );
     }
@@ -341,11 +341,11 @@ mod tests {
         vm.eval_str("(import str)").unwrap();
         assert_eq!(
             vm.eval_str(r#"(str.contains? "takolisp" "lisp")"#),
-            Ok(Val::Bool(true))
+            Ok(Val::TRUE)
         );
         assert_eq!(
             vm.eval_str(r#"(str.contains? "takolisp" "scheme")"#),
-            Ok(Val::Bool(false))
+            Ok(Val::FALSE)
         );
     }
 
@@ -367,7 +367,7 @@ mod tests {
             vm.eval_str("(str.trim 42)"),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(42),
+                actual: Val::int(42),
             }
         );
     }
@@ -397,35 +397,35 @@ mod tests {
             vm.eval_str(r#"(str.join 42 ",")"#),
             VmErrorKind::InvalidType {
                 expected: "list or vec",
-                actual: Val::Int(42),
+                actual: Val::int(42),
             }
         );
         assert_vm_err!(
             vm.eval_str(r#"(str.join (cons "a" "b") ",")"#),
             matches VmErrorKind::InvalidType {
                 expected: "list or vec",
-                actual: Val::Pair(_),
+                actual: Val(ValRepr::Pair(_)),
             }
         );
         assert_vm_err!(
             vm.eval_str(r#"(str.join '("a" 1) ",")"#),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(1),
+                actual: Val::int(1),
             }
         );
         assert_vm_err!(
             vm.eval_str(r#"(str.join (vec "a" 1) ",")"#),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(1),
+                actual: Val::int(1),
             }
         );
         assert_vm_err!(
             vm.eval_str(r#"(str.join '() 1)"#),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(1),
+                actual: Val::int(1),
             }
         );
     }
@@ -439,7 +439,7 @@ mod tests {
             vm.eval_str(r#"(str.join p ",")"#),
             matches VmErrorKind::InvalidValue {
                 expected: "acyclic list",
-                actual: Val::Pair(_),
+                actual: Val(ValRepr::Pair(_)),
             }
         );
     }
@@ -478,21 +478,21 @@ mod tests {
             vm.eval_str(r#"(str.replace 1 "a" "b")"#),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(1),
+                actual: Val::int(1),
             }
         );
         assert_vm_err!(
             vm.eval_str(r#"(str.replace "a" 2 "b")"#),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(2),
+                actual: Val::int(2),
             }
         );
         assert_vm_err!(
             vm.eval_str(r#"(str.replace "a" "b" 3)"#),
             VmErrorKind::InvalidType {
                 expected: "string",
-                actual: Val::Int(3),
+                actual: Val::int(3),
             }
         );
     }
@@ -510,31 +510,31 @@ mod tests {
 
         assert_eq!(
             vm.call(
-                Val::NativeFunction(&SLICE_FN),
-                [hello, Val::Int(2), Val::Int(2)]
+                Val::native_function(&SLICE_FN),
+                [hello, Val::int(2), Val::int(2)]
             ),
-            Ok(Val::EmptyString)
+            Ok(Val::EMPTY_STRING)
         );
         assert_eq!(
-            vm.call(Val::NativeFunction(&TRIM_FN), [spaces]),
-            Ok(Val::EmptyString)
+            vm.call(Val::native_function(&TRIM_FN), [spaces]),
+            Ok(Val::EMPTY_STRING)
         );
         assert_eq!(
-            vm.call(Val::NativeFunction(&JOIN_FN), [Val::Nil, comma]),
-            Ok(Val::EmptyString)
+            vm.call(Val::native_function(&JOIN_FN), [Val::NIL, comma]),
+            Ok(Val::EMPTY_STRING)
         );
         assert_eq!(
-            vm.call(Val::NativeFunction(&REPLACE_FN), [a, a, Val::EmptyString]),
-            Ok(Val::EmptyString)
+            vm.call(Val::native_function(&REPLACE_FN), [a, a, Val::EMPTY_STRING]),
+            Ok(Val::EMPTY_STRING)
         );
         let split_result = vm
-            .call(Val::NativeFunction(&SPLIT_FN), [comma, comma])
+            .call(Val::native_function(&SPLIT_FN), [comma, comma])
             .unwrap();
         let first = split_result.try_as_pair(vm.heap()).unwrap();
         let second = first.cdr.try_as_pair(vm.heap()).unwrap();
-        assert_eq!(first.car, Val::EmptyString);
-        assert_eq!(second.car, Val::EmptyString);
-        assert_eq!(second.cdr, Val::Nil);
+        assert_eq!(first.car, Val::EMPTY_STRING);
+        assert_eq!(second.car, Val::EMPTY_STRING);
+        assert_eq!(second.cdr, Val::NIL);
 
         assert_eq!(vm.heap().strings.slots_count(), slots_before);
     }

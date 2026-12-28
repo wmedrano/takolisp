@@ -8,7 +8,7 @@ use crate::{
     heap::Heap,
     upvalue::Upvalue,
     val::{
-        CustomVal, Val,
+        CustomVal, Val, ValRepr,
         function::{BytecodeFunction, ClosureFunction, Instruction},
     },
 };
@@ -123,27 +123,27 @@ impl MarkState {
     }
 
     fn mark(&mut self, heap: &Heap, val: Val) {
-        match val {
-            Val::String(handle) => {
+        match val.repr() {
+            ValRepr::String(handle) => {
                 self.strings.mark(&heap.strings, handle);
             }
-            Val::Pair(handle) => {
+            ValRepr::Pair(handle) => {
                 if self.pairs.mark(&heap.pairs, handle).is_some() {
                     self.work_list.push(WorkItem::Pair(handle));
                 }
             }
-            Val::Map(handle) => {
+            ValRepr::Map(handle) => {
                 if self.maps.mark(&heap.maps, handle).is_some() {
                     self.work_list.push(WorkItem::Map(handle));
                 }
             }
-            Val::Vec(handle) => {
+            ValRepr::Vec(handle) => {
                 if self.vecs.mark(&heap.vecs, handle).is_some() {
                     self.work_list.push(WorkItem::Vec(handle));
                 }
             }
-            Val::BytecodeFunction(handle) => self.mark_bytecode(heap, handle),
-            Val::ClosureFunction(handle) => {
+            ValRepr::BytecodeFunction(handle) => self.mark_bytecode(heap, handle),
+            ValRepr::ClosureFunction(handle) => {
                 if self
                     .closure_functions
                     .mark(&heap.closure_functions, handle)
@@ -152,21 +152,21 @@ impl MarkState {
                     self.work_list.push(WorkItem::ClosureFunction(handle));
                 }
             }
-            Val::Custom(handle) => {
+            ValRepr::Custom(handle) => {
                 if self.custom_vals.mark(&heap.custom_vals, handle).is_some() {
                     self.work_list.push(WorkItem::Custom(handle));
                 }
             }
             // Non garbage collected values.
-            Val::Nil
-            | Val::Undefined
-            | Val::Bool(_)
-            | Val::Int(_)
-            | Val::Float(_)
-            | Val::EmptyString
-            | Val::Symbol(_)
-            | Val::Keyword(_)
-            | Val::NativeFunction(_) => {}
+            ValRepr::Nil
+            | ValRepr::Undefined
+            | ValRepr::Bool(_)
+            | ValRepr::Int(_)
+            | ValRepr::Float(_)
+            | ValRepr::EmptyString
+            | ValRepr::Symbol(_)
+            | ValRepr::Keyword(_)
+            | ValRepr::NativeFunction(_) => {}
         }
     }
 
@@ -340,15 +340,15 @@ mod tests {
         let pair_handle = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::Int(1), Val::Nil))
+            .insert(Pair::new(Val::int(1), Val::NIL))
             .unwrap();
         let map_handle = vm.heap.maps.insert(Map::new()).unwrap();
-        let vec_handle = vm.heap.vecs.insert(vec![Val::Int(2)]).unwrap();
+        let vec_handle = vm.heap.vecs.insert(vec![Val::int(2)]).unwrap();
         let bytecode_handle = alloc_bytecode(&mut vm, vec![Instruction::Return]);
         let upval_handle = vm
             .heap
             .upvalues
-            .insert(Upvalue::Closed(Val::Int(3)))
+            .insert(Upvalue::Closed(Val::int(3)))
             .unwrap();
         let closure_handle = alloc_closure(&mut vm, bytecode_handle, vec![upval_handle]);
 
@@ -380,12 +380,12 @@ mod tests {
             .modules
             .get_or_create(&ModuleSource::USER)
             .1
-            .insert(symbol!("a"), Val::String(user_str));
+            .insert(symbol!("a"), Val::string(user_str));
         vm.heap
             .modules
             .get_or_create(&ModuleSource::internal(symbol!("extra")))
             .1
-            .insert(symbol!("b"), Val::String(extra_str));
+            .insert(symbol!("b"), Val::string(extra_str));
 
         GarbageCollector::new(&mut vm).sweep();
 
@@ -407,13 +407,13 @@ mod tests {
         let dead_str = alloc_str(&mut vm, "unreferenced");
 
         vm.stack.extend([
-            Val::Nil,
-            Val::Undefined,
-            Val::Bool(true),
-            Val::Int(42),
-            Val::Float(3.5),
-            Val::Symbol(symbol!("sym")),
-            Val::String(live_str),
+            Val::NIL,
+            Val::UNDEFINED,
+            Val::TRUE,
+            Val::int(42),
+            Val::float(3.5),
+            Val::symbol(symbol!("sym")),
+            Val::string(live_str),
         ]);
 
         GarbageCollector::new(&mut vm).sweep();
@@ -432,12 +432,12 @@ mod tests {
         let marked_pair = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::String(inner_str), Val::Nil))
+            .insert(Pair::new(Val::string(inner_str), Val::NIL))
             .unwrap();
         let unmarked = alloc_str(&mut vm, "unmarked");
 
         let mut gc = GarbageCollector::new(&mut vm);
-        gc.mark_all([Val::Pair(marked_pair)]);
+        gc.mark_all([Val::pair(marked_pair)]);
         gc.sweep();
 
         assert!(vm.heap.pairs.get(marked_pair).is_ok());
@@ -456,7 +456,7 @@ mod tests {
         let unmarked = alloc_str(&mut vm, "unmarked");
 
         let mut gc = GarbageCollector::new(&mut vm);
-        gc.mark_all([Val::String(bulk_a), Val::Int(1), Val::String(bulk_b)]);
+        gc.mark_all([Val::string(bulk_a), Val::int(1), Val::string(bulk_b)]);
         gc.sweep();
 
         assert_eq!(
@@ -479,22 +479,22 @@ mod tests {
         let inner_pair = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::String(nested_car), Val::String(nested_cdr)))
+            .insert(Pair::new(Val::string(nested_car), Val::string(nested_cdr)))
             .unwrap();
         let outer_pair = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::String(car_str), Val::Pair(inner_pair)))
+            .insert(Pair::new(Val::string(car_str), Val::pair(inner_pair)))
             .unwrap();
 
         let dead_str = alloc_str(&mut vm, "dead");
         let dead_pair = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::String(dead_str), Val::Nil))
+            .insert(Pair::new(Val::string(dead_str), Val::NIL))
             .unwrap();
 
-        vm.stack.push(Val::Pair(outer_pair));
+        vm.stack.push(Val::pair(outer_pair));
 
         GarbageCollector::new(&mut vm).sweep();
 
@@ -514,25 +514,25 @@ mod tests {
         let mut live_strings = Vec::new();
 
         for i in 0..25 {
-            elements.push(Val::Int(i));
+            elements.push(Val::int(i));
             let item_str = alloc_str(&mut vm, &format!("item-{i}"));
             live_strings.push(item_str);
-            elements.push(Val::String(item_str));
+            elements.push(Val::string(item_str));
         }
         let nested_str = alloc_str(&mut vm, "nested");
         let nested_pair = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::String(nested_str), Val::Nil))
+            .insert(Pair::new(Val::string(nested_str), Val::NIL))
             .unwrap();
-        elements.push(Val::Pair(nested_pair));
+        elements.push(Val::pair(nested_pair));
 
         let live_vec = vm.heap.vecs.insert(elements).unwrap();
 
         let dead_elem = alloc_str(&mut vm, "dead-elem");
-        let dead_vec = vm.heap.vecs.insert(vec![Val::String(dead_elem)]).unwrap();
+        let dead_vec = vm.heap.vecs.insert(vec![Val::string(dead_elem)]).unwrap();
 
-        vm.stack.push(Val::Vec(live_vec));
+        vm.stack.push(Val::vec(live_vec));
 
         GarbageCollector::new(&mut vm).sweep();
 
@@ -553,7 +553,7 @@ mod tests {
         let inner_bc = alloc_bytecode(
             &mut vm,
             vec![
-                Instruction::PushConst(Val::String(inner_const)),
+                Instruction::PushConst(Val::string(inner_const)),
                 Instruction::Return,
             ],
         );
@@ -562,7 +562,7 @@ mod tests {
         let outer_bc = alloc_bytecode(
             &mut vm,
             vec![
-                Instruction::PushConst(Val::String(outer_const)),
+                Instruction::PushConst(Val::string(outer_const)),
                 Instruction::Define(ModuleSlot::new(0)),
                 Instruction::MakeClosure(inner_bc),
                 Instruction::Eval(0),
@@ -574,12 +574,12 @@ mod tests {
         let dead_bc = alloc_bytecode(
             &mut vm,
             vec![
-                Instruction::PushConst(Val::String(dead_const)),
+                Instruction::PushConst(Val::string(dead_const)),
                 Instruction::Return,
             ],
         );
 
-        vm.stack.push(Val::BytecodeFunction(outer_bc));
+        vm.stack.push(Val::bytecode_function(outer_bc));
 
         GarbageCollector::new(&mut vm).sweep();
 
@@ -598,18 +598,18 @@ mod tests {
         let bytecode_handle = alloc_bytecode(
             &mut vm,
             vec![
-                Instruction::PushConst(Val::String(bc_const)),
+                Instruction::PushConst(Val::string(bc_const)),
                 Instruction::Return,
             ],
         );
 
         let stack_str = alloc_str(&mut vm, "open-slot");
-        vm.stack.push(Val::String(stack_str));
+        vm.stack.push(Val::string(stack_str));
         let open_upval = vm.heap.upvalues.insert(Upvalue::Open(0)).unwrap();
         let primitive_upval = vm
             .heap
             .upvalues
-            .insert(Upvalue::Closed(Val::Int(9)))
+            .insert(Upvalue::Closed(Val::int(9)))
             .unwrap();
 
         let mut upvalues = vec![open_upval, primitive_upval];
@@ -620,7 +620,7 @@ mod tests {
             let upval = vm
                 .heap
                 .upvalues
-                .insert(Upvalue::Closed(Val::String(captured_str)))
+                .insert(Upvalue::Closed(Val::string(captured_str)))
                 .unwrap();
             closed_strings.push(captured_str);
             closed_upvalues.push(upval);
@@ -634,11 +634,11 @@ mod tests {
         let dead_upval = vm
             .heap
             .upvalues
-            .insert(Upvalue::Closed(Val::String(dead_str)))
+            .insert(Upvalue::Closed(Val::string(dead_str)))
             .unwrap();
         let dead_closure = alloc_closure(&mut vm, dead_bc, vec![dead_upval]);
 
-        vm.stack.push(Val::ClosureFunction(live_closure));
+        vm.stack.push(Val::closure_function(live_closure));
 
         GarbageCollector::new(&mut vm).sweep();
 
@@ -671,25 +671,25 @@ mod tests {
         let pair_handle = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::String(pair_str), Val::Nil))
+            .insert(Pair::new(Val::string(pair_str), Val::NIL))
             .unwrap();
-        vm.heap.pairs.get_mut(pair_handle).unwrap().cdr = Val::Pair(pair_handle);
+        vm.heap.pairs.get_mut(pair_handle).unwrap().cdr = Val::pair(pair_handle);
 
         // Cyclic vec
         let vec_str = alloc_str(&mut vm, "vec-cycle");
-        let vec_handle = vm.heap.vecs.insert(vec![Val::String(vec_str)]).unwrap();
+        let vec_handle = vm.heap.vecs.insert(vec![Val::string(vec_str)]).unwrap();
         vm.heap
             .vecs
             .get_mut(vec_handle)
             .unwrap()
-            .push(Val::Vec(vec_handle));
+            .push(Val::vec(vec_handle));
 
         // Cyclic closure via closed upvalue
         let closure_bc = alloc_bytecode(&mut vm, vec![Instruction::Return]);
-        let closure_upval = vm.heap.upvalues.insert(Upvalue::Closed(Val::Nil)).unwrap();
+        let closure_upval = vm.heap.upvalues.insert(Upvalue::Closed(Val::NIL)).unwrap();
         let closure_handle = alloc_closure(&mut vm, closure_bc, vec![closure_upval]);
         *vm.heap.upvalues.get_mut(closure_upval).unwrap() =
-            Upvalue::Closed(Val::ClosureFunction(closure_handle));
+            Upvalue::Closed(Val::closure_function(closure_handle));
 
         // Self-referencing bytecode
         let bytecode_handle = alloc_bytecode(&mut vm, vec![]);
@@ -700,10 +700,10 @@ mod tests {
         .build();
 
         vm.stack.extend([
-            Val::Pair(pair_handle),
-            Val::Vec(vec_handle),
-            Val::ClosureFunction(closure_handle),
-            Val::BytecodeFunction(bytecode_handle),
+            Val::pair(pair_handle),
+            Val::vec(vec_handle),
+            Val::closure_function(closure_handle),
+            Val::bytecode_function(bytecode_handle),
         ]);
 
         GarbageCollector::new(&mut vm).sweep();
@@ -723,8 +723,8 @@ mod tests {
         let mut vm = Vm::empty();
 
         // Cyclic pair
-        let pair_handle = vm.heap.pairs.insert(Pair::new(Val::Nil, Val::Nil)).unwrap();
-        vm.heap.pairs.get_mut(pair_handle).unwrap().cdr = Val::Pair(pair_handle);
+        let pair_handle = vm.heap.pairs.insert(Pair::new(Val::NIL, Val::NIL)).unwrap();
+        vm.heap.pairs.get_mut(pair_handle).unwrap().cdr = Val::pair(pair_handle);
 
         // Cyclic vec
         let vec_handle = vm.heap.vecs.insert(vec![]).unwrap();
@@ -732,14 +732,14 @@ mod tests {
             .vecs
             .get_mut(vec_handle)
             .unwrap()
-            .push(Val::Vec(vec_handle));
+            .push(Val::vec(vec_handle));
 
         // Cyclic closure via closed upvalue
         let closure_bc = alloc_bytecode(&mut vm, vec![Instruction::Return]);
-        let closure_upval = vm.heap.upvalues.insert(Upvalue::Closed(Val::Nil)).unwrap();
+        let closure_upval = vm.heap.upvalues.insert(Upvalue::Closed(Val::NIL)).unwrap();
         let closure_handle = alloc_closure(&mut vm, closure_bc, vec![closure_upval]);
         *vm.heap.upvalues.get_mut(closure_upval).unwrap() =
-            Upvalue::Closed(Val::ClosureFunction(closure_handle));
+            Upvalue::Closed(Val::closure_function(closure_handle));
 
         // Self-referencing bytecode
         let bytecode_handle = alloc_bytecode(&mut vm, vec![]);
@@ -776,12 +776,12 @@ mod tests {
         let live_pair = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::String(shared_str), Val::Nil))
+            .insert(Pair::new(Val::string(shared_str), Val::NIL))
             .unwrap();
         let dead_pair = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::String(shared_str), Val::Nil))
+            .insert(Pair::new(Val::string(shared_str), Val::NIL))
             .unwrap();
 
         let shared_bc = alloc_bytecode(&mut vm, vec![Instruction::Return]);
@@ -789,13 +789,13 @@ mod tests {
         let shared_upval = vm
             .heap
             .upvalues
-            .insert(Upvalue::Closed(Val::String(captured_str)))
+            .insert(Upvalue::Closed(Val::string(captured_str)))
             .unwrap();
         let live_closure = alloc_closure(&mut vm, shared_bc, vec![shared_upval]);
         let dead_closure = alloc_closure(&mut vm, shared_bc, vec![shared_upval]);
 
         vm.stack
-            .extend([Val::Pair(live_pair), Val::ClosureFunction(live_closure)]);
+            .extend([Val::pair(live_pair), Val::closure_function(live_closure)]);
 
         GarbageCollector::new(&mut vm).sweep();
 
@@ -819,10 +819,10 @@ mod tests {
 
         // Allocate and sweep objects to produce stale handles.
         let stale_str = alloc_str(&mut vm, "stale");
-        let stale_pair = vm.heap.pairs.insert(Pair::new(Val::Nil, Val::Nil)).unwrap();
+        let stale_pair = vm.heap.pairs.insert(Pair::new(Val::NIL, Val::NIL)).unwrap();
         let stale_vec = vm.heap.vecs.insert(vec![]).unwrap();
         let stale_bc = alloc_bytecode(&mut vm, vec![]);
-        let stale_upval = vm.heap.upvalues.insert(Upvalue::Closed(Val::Nil)).unwrap();
+        let stale_upval = vm.heap.upvalues.insert(Upvalue::Closed(Val::NIL)).unwrap();
         let stale_closure = alloc_closure(&mut vm, stale_bc, vec![]);
 
         GarbageCollector::new(&mut vm).sweep();
@@ -832,14 +832,14 @@ mod tests {
         let live_pair = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::Pair(stale_pair), Val::String(pair_sibling)))
+            .insert(Pair::new(Val::pair(stale_pair), Val::string(pair_sibling)))
             .unwrap();
 
         let vec_sibling = alloc_str(&mut vm, "vec-sibling");
         let live_vec = vm
             .heap
             .vecs
-            .insert(vec![Val::Vec(stale_vec), Val::String(vec_sibling)])
+            .insert(vec![Val::vec(stale_vec), Val::string(vec_sibling)])
             .unwrap();
 
         let live_bc = alloc_bytecode(&mut vm, vec![Instruction::Return]);
@@ -847,23 +847,23 @@ mod tests {
         let live_upval = vm
             .heap
             .upvalues
-            .insert(Upvalue::Closed(Val::String(closure_sibling)))
+            .insert(Upvalue::Closed(Val::string(closure_sibling)))
             .unwrap();
         let live_closure = alloc_closure(&mut vm, live_bc, vec![stale_upval, live_upval]);
 
         vm.stack.extend([
-            Val::Pair(live_pair),
-            Val::Vec(live_vec),
-            Val::ClosureFunction(live_closure),
+            Val::pair(live_pair),
+            Val::vec(live_vec),
+            Val::closure_function(live_closure),
         ]);
 
         let mut gc = GarbageCollector::new(&mut vm);
         gc.mark_all([
-            Val::String(stale_str),
-            Val::Pair(stale_pair),
-            Val::Vec(stale_vec),
-            Val::BytecodeFunction(stale_bc),
-            Val::ClosureFunction(stale_closure),
+            Val::string(stale_str),
+            Val::pair(stale_pair),
+            Val::vec(stale_vec),
+            Val::bytecode_function(stale_bc),
+            Val::closure_function(stale_closure),
         ]);
         gc.sweep();
 
@@ -880,7 +880,7 @@ mod tests {
         let kept = alloc_str(&mut vm, "kept");
         let dropped = alloc_str(&mut vm, "dropped");
 
-        vm.stack.extend([Val::String(kept), Val::String(dropped)]);
+        vm.stack.extend([Val::string(kept), Val::string(dropped)]);
 
         GarbageCollector::new(&mut vm).sweep();
         assert!(vm.heap.strings.get(kept).is_ok());
@@ -900,10 +900,10 @@ mod tests {
         let leaf = alloc_str(&mut vm, "deep-leaf");
         let dead = alloc_str(&mut vm, "dead");
 
-        let mut head = Val::String(leaf);
+        let mut head = Val::string(leaf);
         for _ in 0..DEPTH {
-            let pair = vm.heap.pairs.insert(Pair::new(Val::Nil, head)).unwrap();
-            head = Val::Pair(pair);
+            let pair = vm.heap.pairs.insert(Pair::new(Val::NIL, head)).unwrap();
+            head = Val::pair(pair);
         }
 
         vm.stack.push(head);
@@ -923,10 +923,10 @@ mod tests {
         let leaf = alloc_str(&mut vm, "deep-vec-leaf");
         let dead = alloc_str(&mut vm, "dead");
 
-        let mut head = Val::String(leaf);
+        let mut head = Val::string(leaf);
         for _ in 0..DEPTH {
             let vec_handle = vm.heap.vecs.insert(vec![head]).unwrap();
-            head = Val::Vec(vec_handle);
+            head = Val::vec(vec_handle);
         }
 
         vm.stack.push(head);
@@ -949,7 +949,7 @@ mod tests {
         let mut bc = alloc_bytecode(
             &mut vm,
             vec![
-                Instruction::PushConst(Val::String(leaf)),
+                Instruction::PushConst(Val::string(leaf)),
                 Instruction::Return,
             ],
         );
@@ -957,7 +957,7 @@ mod tests {
             bc = alloc_bytecode(&mut vm, vec![Instruction::MakeClosure(bc)]);
         }
 
-        vm.stack.push(Val::BytecodeFunction(bc));
+        vm.stack.push(Val::bytecode_function(bc));
         GarbageCollector::new(&mut vm).sweep();
 
         assert_eq!(
@@ -976,11 +976,11 @@ mod tests {
         let dead = alloc_str(&mut vm, "dead");
 
         let shared_bc = alloc_bytecode(&mut vm, vec![Instruction::Return]);
-        let mut head = Val::String(leaf);
+        let mut head = Val::string(leaf);
         for _ in 0..DEPTH {
             let upval = vm.heap.upvalues.insert(Upvalue::Closed(head)).unwrap();
             let closure = alloc_closure(&mut vm, shared_bc, vec![upval]);
-            head = Val::ClosureFunction(closure);
+            head = Val::closure_function(closure);
         }
 
         vm.stack.push(head);
@@ -1005,7 +1005,7 @@ mod tests {
         let mut vm = Vm::empty();
         let live = vm.heap.custom_vals.insert(CustomVal::new(Token)).unwrap();
         let dead = vm.heap.custom_vals.insert(CustomVal::new(Token)).unwrap();
-        vm.stack.push(Val::Custom(live));
+        vm.stack.push(Val::custom(live));
 
         GarbageCollector::new(&mut vm).sweep();
 
@@ -1020,14 +1020,14 @@ mod tests {
         let dead_val = alloc_str(&mut vm, "dead-map-val");
 
         let mut live_map = Map::new();
-        live_map.set(symbol!("k"), Val::String(live_val));
+        live_map.set(symbol!("k"), Val::string(live_val));
         let live_map_handle = vm.heap.maps.insert(live_map).unwrap();
 
         let mut dead_map = Map::new();
-        dead_map.set(symbol!("k"), Val::String(dead_val));
+        dead_map.set(symbol!("k"), Val::string(dead_val));
         let dead_map_handle = vm.heap.maps.insert(dead_map).unwrap();
 
-        vm.gc_with_roots([Val::Map(live_map_handle)]);
+        vm.gc_with_roots([Val::map(live_map_handle)]);
 
         assert!(vm.heap.maps.get(live_map_handle).is_ok());
         assert_eq!(
@@ -1057,12 +1057,12 @@ mod tests {
         let nested_pair = vm
             .heap
             .pairs
-            .insert(Pair::new(Val::String(nested_str), Val::Nil))
+            .insert(Pair::new(Val::string(nested_str), Val::NIL))
             .unwrap();
         let live_custom = vm
             .heap
             .custom_vals
-            .insert(CustomVal::new(BoxedVals(vec![Val::Pair(nested_pair)])))
+            .insert(CustomVal::new(BoxedVals(vec![Val::pair(nested_pair)])))
             .unwrap();
         // Form a cycle: live_custom -> live_custom.
         vm.heap
@@ -1072,16 +1072,16 @@ mod tests {
             .get_mut::<BoxedVals>()
             .unwrap()
             .0
-            .push(Val::Custom(live_custom));
+            .push(Val::custom(live_custom));
 
         let dead_str = alloc_str(&mut vm, "custom-dead");
         let dead_custom = vm
             .heap
             .custom_vals
-            .insert(CustomVal::new(BoxedVals(vec![Val::String(dead_str)])))
+            .insert(CustomVal::new(BoxedVals(vec![Val::string(dead_str)])))
             .unwrap();
 
-        vm.gc_with_roots([Val::Custom(live_custom)]);
+        vm.gc_with_roots([Val::custom(live_custom)]);
 
         assert!(vm.heap.custom_vals.get(live_custom).is_ok());
         assert!(vm.heap.pairs.get(nested_pair).is_ok());

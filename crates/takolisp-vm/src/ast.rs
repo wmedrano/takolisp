@@ -4,7 +4,7 @@ use crate::{
     Heap, ModuleSource,
     reader::{Atom, Reader, ReaderErrorKind},
     tokenizer::{Span, Token},
-    val::{Symbol, Val},
+    val::{Symbol, Val, ValRepr},
 };
 
 /// An abstract syntax tree that can be converted into executable bytecode.
@@ -69,7 +69,7 @@ pub(crate) enum AstKind {
 
 impl Default for AstKind {
     fn default() -> AstKind {
-        AstKind::Const(Val::Nil)
+        AstKind::Const(Val::NIL)
     }
 }
 
@@ -85,7 +85,7 @@ impl Ast {
         }
         match asts.as_mut_slice() {
             [] => Ok(Ast {
-                kind: AstKind::Const(Val::Nil),
+                kind: AstKind::Const(Val::NIL),
                 span: (0..0).into(),
             }),
             [ast] => Ok(std::mem::take(ast)),
@@ -551,7 +551,7 @@ impl AstKind {
                 let alias = parse_explicit_alias(alias_expr)?.unwrap_or(*name);
                 (ModuleSource::internal(*name), alias)
             }
-            SExprKind::Const(val @ (Val::EmptyString | Val::String(_))) => {
+            SExprKind::Const(val @ Val(ValRepr::EmptyString | ValRepr::String(_))) => {
                 let path = val
                     .try_as_smol_str(heap)
                     .map_err(|_| AstBuilderError {
@@ -621,7 +621,7 @@ impl AstKind {
     fn sexpr_to_val(expr: &SExpr, heap: &mut Heap) -> Result<Val, AstBuilderError> {
         match &expr.kind {
             SExprKind::Ident(sym) | SExprKind::QualifiedIdent { raw: sym, .. } => {
-                Ok(Val::Symbol(*sym))
+                Ok(Val::symbol(*sym))
             }
             SExprKind::Const(val) => Ok(*val),
             SExprKind::List(items) => {
@@ -870,7 +870,7 @@ mod tests {
         assert_eq!(
             Ast::parse_in(ModuleSource::USER, "\n", &mut Heap::default()),
             Ok(Ast {
-                kind: AstKind::Const(Val::Nil),
+                kind: AstKind::Const(Val::NIL),
                 span: (0..0).into(),
             })
         );
@@ -888,19 +888,19 @@ mod tests {
         assert_eq!(
             items[0],
             Ast {
-                kind: AstKind::Const(Val::Int(1)),
+                kind: AstKind::Const(Val::int(1)),
                 span: (0..1).into(),
             }
         );
         assert_eq!(
             items[1],
             Ast {
-                kind: AstKind::Const(Val::Float(2.0)),
+                kind: AstKind::Const(Val::float(2.0)),
                 span: (2..5).into(),
             }
         );
         assert_eq!(items[2].span, (6..13).into());
-        let AstKind::Const(Val::String(hello)) = items[2].kind else {
+        let AstKind::Const(Val(ValRepr::String(hello))) = items[2].kind else {
             panic!("expected string constant");
         };
         assert_eq!(heap.strings.get(hello).map(|s| s.as_str()), Ok("hello"));
@@ -1024,11 +1024,11 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::If {
                     pred: Box::new(Ast {
-                        kind: AstKind::Const(Val::Bool(true)),
+                        kind: AstKind::Const(Val::TRUE),
                         span: (4..9).into()
                     }),
                     then_branch: Box::new(Ast {
-                        kind: AstKind::Const(Val::Int(1)),
+                        kind: AstKind::Const(Val::int(1)),
                         span: (10..11).into()
                     }),
                     else_branch: None,
@@ -1041,15 +1041,15 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::If {
                     pred: Box::new(Ast {
-                        kind: AstKind::Const(Val::Bool(true)),
+                        kind: AstKind::Const(Val::TRUE),
                         span: (4..9).into()
                     }),
                     then_branch: Box::new(Ast {
-                        kind: AstKind::Const(Val::Int(1)),
+                        kind: AstKind::Const(Val::int(1)),
                         span: (10..11).into()
                     }),
                     else_branch: Some(Box::new(Ast {
-                        kind: AstKind::Const(Val::Int(2)),
+                        kind: AstKind::Const(Val::int(2)),
                         span: (12..13).into()
                     })),
                 },
@@ -1098,7 +1098,7 @@ mod tests {
                 kind: AstKind::While {
                     pred: Box::new(Ast {
                         span: (7..12).into(),
-                        kind: AstKind::Const(Val::Bool(true))
+                        kind: AstKind::Const(Val::TRUE)
                     }),
                     body: vec![],
                 },
@@ -1119,20 +1119,20 @@ mod tests {
                 kind: AstKind::While {
                     pred: Box::new(Ast {
                         span: (7..12).into(),
-                        kind: AstKind::Const(Val::Bool(true))
+                        kind: AstKind::Const(Val::TRUE)
                     }),
                     body: vec![
                         Ast {
                             span: (13..14).into(),
-                            kind: AstKind::Const(Val::Int(1))
+                            kind: AstKind::Const(Val::int(1))
                         },
                         Ast {
                             span: (15..16).into(),
-                            kind: AstKind::Const(Val::Int(2))
+                            kind: AstKind::Const(Val::int(2))
                         },
                         Ast {
                             span: (17..18).into(),
-                            kind: AstKind::Const(Val::Int(3))
+                            kind: AstKind::Const(Val::int(3))
                         },
                     ],
                 },
@@ -1183,11 +1183,11 @@ mod tests {
                     parameters: vec![],
                     body: vec![
                         Ast {
-                            kind: AstKind::Const(Val::Int(1)),
+                            kind: AstKind::Const(Val::int(1)),
                             span: (11..12).into(),
                         },
                         Ast {
-                            kind: AstKind::Const(Val::Int(2)),
+                            kind: AstKind::Const(Val::int(2)),
                             span: (13..14).into(),
                         },
                     ],
@@ -1253,7 +1253,7 @@ mod tests {
                         (
                             symbol!("x"),
                             Ast {
-                                kind: AstKind::Const(Val::Int(1)),
+                                kind: AstKind::Const(Val::int(1)),
                                 span: (9..10).into(),
                             },
                         ),
@@ -1277,7 +1277,7 @@ mod tests {
                                             span: (18..19).into(),
                                         },
                                         Ast {
-                                            kind: AstKind::Const(Val::Int(2)),
+                                            kind: AstKind::Const(Val::int(2)),
                                             span: (20..21).into(),
                                         },
                                     ],
@@ -1354,7 +1354,7 @@ mod tests {
                 kind: AstKind::Define {
                     name: symbol!("x"),
                     value: Box::new(Ast {
-                        kind: AstKind::Const(Val::Int(1)),
+                        kind: AstKind::Const(Val::int(1)),
                         span: (10..11).into(),
                     }),
                 },
@@ -1435,7 +1435,7 @@ mod tests {
                 kind: AstKind::Set {
                     name: symbol!("x"),
                     value: Box::new(Ast {
-                        kind: AstKind::Const(Val::Int(1)),
+                        kind: AstKind::Const(Val::int(1)),
                         span: (8..9).into(),
                     }),
                 },
@@ -1537,7 +1537,7 @@ mod tests {
                                             span: (21..24).into(),
                                         },
                                         Ast {
-                                            kind: AstKind::Const(Val::Int(1)),
+                                            kind: AstKind::Const(Val::int(1)),
                                             span: (25..26).into(),
                                         },
                                     ],
@@ -1566,11 +1566,11 @@ mod tests {
                             parameters: vec![],
                             body: vec![
                                 Ast {
-                                    kind: AstKind::Const(Val::Int(1)),
+                                    kind: AstKind::Const(Val::int(1)),
                                     span: (14..15).into(),
                                 },
                                 Ast {
-                                    kind: AstKind::Const(Val::Int(2)),
+                                    kind: AstKind::Const(Val::int(2)),
                                     span: (16..17).into(),
                                 },
                             ],
@@ -1846,11 +1846,11 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::Begin(vec![
                     Ast {
-                        kind: AstKind::Const(Val::Int(1)),
+                        kind: AstKind::Const(Val::int(1)),
                         span: (7..8).into(),
                     },
                     Ast {
-                        kind: AstKind::Const(Val::Int(2)),
+                        kind: AstKind::Const(Val::int(2)),
                         span: (9..10).into(),
                     },
                 ]),
@@ -1873,11 +1873,11 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::And(vec![
                     Ast {
-                        kind: AstKind::Const(Val::Bool(true)),
+                        kind: AstKind::Const(Val::TRUE),
                         span: (5..10).into(),
                     },
                     Ast {
-                        kind: AstKind::Const(Val::Int(1)),
+                        kind: AstKind::Const(Val::int(1)),
                         span: (11..12).into(),
                     },
                 ]),
@@ -1900,11 +1900,11 @@ mod tests {
             Ok(Ast {
                 kind: AstKind::Or(vec![
                     Ast {
-                        kind: AstKind::Const(Val::Bool(false)),
+                        kind: AstKind::Const(Val::FALSE),
                         span: (4..10).into(),
                     },
                     Ast {
-                        kind: AstKind::Const(Val::Int(1)),
+                        kind: AstKind::Const(Val::int(1)),
                         span: (11..12).into(),
                     },
                 ]),
@@ -1922,7 +1922,7 @@ mod tests {
                 &mut Heap::default()
             ),
             Ok(Ast {
-                kind: AstKind::Const(Val::Nil),
+                kind: AstKind::Const(Val::NIL),
                 span: (0..0).into(),
             })
         );
@@ -1946,7 +1946,7 @@ mod tests {
                             name: symbol!("x"),
                             value: Box::new(Ast {
                                 span: (define_end - 2..define_end - 1).into(),
-                                kind: AstKind::Const(Val::Int(1)),
+                                kind: AstKind::Const(Val::int(1)),
                             }),
                         },
                     },
@@ -1970,7 +1970,7 @@ mod tests {
                                 },
                                 Ast {
                                     span: (eval_start + 5..eval_start + 6).into(),
-                                    kind: AstKind::Const(Val::Int(2)),
+                                    kind: AstKind::Const(Val::int(2)),
                                 },
                             ],
                         },
@@ -1986,34 +1986,34 @@ mod tests {
         assert_eq!(
             Ast::parse_in(ModuleSource::USER, "'foo", &mut heap),
             Ok(Ast {
-                kind: AstKind::Const(Val::Symbol(symbol!("foo"))),
+                kind: AstKind::Const(Val::symbol(symbol!("foo"))),
                 span: (0..4).into(),
             })
         );
         assert_eq!(
             Ast::parse_in(ModuleSource::USER, "'42", &mut heap),
             Ok(Ast {
-                kind: AstKind::Const(Val::Int(42)),
+                kind: AstKind::Const(Val::int(42)),
                 span: (0..3).into(),
             })
         );
         assert_eq!(
             Ast::parse_in(ModuleSource::USER, "'#true", &mut heap),
             Ok(Ast {
-                kind: AstKind::Const(Val::Bool(true)),
+                kind: AstKind::Const(Val::TRUE),
                 span: (0..6).into(),
             })
         );
         assert_eq!(
             Ast::parse_in(ModuleSource::USER, "'()", &mut heap),
             Ok(Ast {
-                kind: AstKind::Const(Val::Nil),
+                kind: AstKind::Const(Val::NIL),
                 span: (0..3).into(),
             })
         );
         let ast = Ast::parse_in(ModuleSource::USER, r#"'"hi""#, &mut heap).unwrap();
         assert_eq!(ast.span, (0..5).into());
-        let AstKind::Const(Val::String(handle)) = ast.kind else {
+        let AstKind::Const(Val(ValRepr::String(handle))) = ast.kind else {
             panic!("expected string const");
         };
         assert_eq!(heap.strings.get(handle).map(|s| s.as_str()), Ok("hi"));
@@ -2025,7 +2025,7 @@ mod tests {
         assert_eq!(
             Ast::parse_in(ModuleSource::USER, "(quote foo)", &mut heap),
             Ok(Ast {
-                kind: AstKind::Const(Val::Symbol(symbol!("foo"))),
+                kind: AstKind::Const(Val::symbol(symbol!("foo"))),
                 span: (0..11).into(),
             })
         );
@@ -2072,7 +2072,7 @@ mod tests {
             assert_eq!(
                 Ast::parse_in(ModuleSource::USER, &source, &mut heap),
                 Ok(Ast {
-                    kind: AstKind::Const(Val::Symbol(expected)),
+                    kind: AstKind::Const(Val::symbol(expected)),
                     span: (0..source.len()).into(),
                 }),
                 "{source}"
@@ -2138,7 +2138,7 @@ mod tests {
                 kind: AstKind::When {
                     pred: Box::new(Ast {
                         span: (6..11).into(),
-                        kind: AstKind::Const(Val::Bool(true)),
+                        kind: AstKind::Const(Val::TRUE),
                     }),
                     body: vec![],
                 },
@@ -2155,16 +2155,16 @@ mod tests {
                 kind: AstKind::When {
                     pred: Box::new(Ast {
                         span: (6..11).into(),
-                        kind: AstKind::Const(Val::Bool(true)),
+                        kind: AstKind::Const(Val::TRUE),
                     }),
                     body: vec![
                         Ast {
                             span: (12..13).into(),
-                            kind: AstKind::Const(Val::Int(1)),
+                            kind: AstKind::Const(Val::int(1)),
                         },
                         Ast {
                             span: (14..15).into(),
-                            kind: AstKind::Const(Val::Int(2)),
+                            kind: AstKind::Const(Val::int(2)),
                         },
                     ],
                 },

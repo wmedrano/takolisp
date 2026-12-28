@@ -23,8 +23,11 @@ use crate::{
 static EMPTY_SMOL_STR: SmolStr = SmolStr::new_static("");
 
 /// Contains a value from the Vm.
+#[derive(Copy, Clone, Default, PartialEq)]
+pub struct Val(pub(crate) ValRepr);
+
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
-pub enum Val {
+pub(crate) enum ValRepr {
     #[default]
     Undefined,
     Nil,
@@ -44,7 +47,89 @@ pub enum Val {
     Custom(Handle<CustomVal>),
 }
 
+impl std::fmt::Debug for Val {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
 impl Val {
+    pub const UNDEFINED: Val = Val(ValRepr::Undefined);
+    pub const NIL: Val = Val(ValRepr::Nil);
+    pub const TRUE: Val = Val(ValRepr::Bool(true));
+    pub const FALSE: Val = Val(ValRepr::Bool(false));
+    pub(crate) const EMPTY_STRING: Val = Val(ValRepr::EmptyString);
+
+    #[inline]
+    pub const fn bool(b: bool) -> Val {
+        Val(ValRepr::Bool(b))
+    }
+
+    #[inline]
+    pub const fn int(n: i64) -> Val {
+        Val(ValRepr::Int(n))
+    }
+
+    #[inline]
+    pub const fn float(n: f64) -> Val {
+        Val(ValRepr::Float(n))
+    }
+
+    #[inline]
+    pub const fn symbol(sym: Symbol) -> Val {
+        Val(ValRepr::Symbol(sym))
+    }
+
+    #[inline]
+    pub const fn keyword(sym: Symbol) -> Val {
+        Val(ValRepr::Keyword(sym))
+    }
+
+    #[inline]
+    pub const fn native_function(func: &'static NativeFunction) -> Val {
+        Val(ValRepr::NativeFunction(func))
+    }
+
+    #[inline]
+    pub(crate) const fn repr(self) -> ValRepr {
+        self.0
+    }
+
+    #[inline]
+    pub(crate) const fn string(handle: Handle<SmolStr>) -> Val {
+        Val(ValRepr::String(handle))
+    }
+
+    #[inline]
+    pub(crate) const fn pair(handle: Handle<Pair>) -> Val {
+        Val(ValRepr::Pair(handle))
+    }
+
+    #[inline]
+    pub(crate) const fn map(handle: Handle<Map>) -> Val {
+        Val(ValRepr::Map(handle))
+    }
+
+    #[inline]
+    pub(crate) const fn vec(handle: Handle<Vec<Val>>) -> Val {
+        Val(ValRepr::Vec(handle))
+    }
+
+    #[inline]
+    pub(crate) const fn bytecode_function(handle: Handle<BytecodeFunction>) -> Val {
+        Val(ValRepr::BytecodeFunction(handle))
+    }
+
+    #[inline]
+    pub(crate) const fn closure_function(handle: Handle<ClosureFunction>) -> Val {
+        Val(ValRepr::ClosureFunction(handle))
+    }
+
+    #[inline]
+    pub(crate) const fn custom(handle: Handle<CustomVal>) -> Val {
+        Val(ValRepr::Custom(handle))
+    }
+
     /// Parse `source` into `Val` through an iterator.
     pub fn reader<'a>(
         source: &'a str,
@@ -54,11 +139,99 @@ impl Val {
         reader.iter(source)
     }
 
+    #[inline]
+    pub const fn is_undefined(&self) -> bool {
+        matches!(self.0, ValRepr::Undefined)
+    }
+
+    #[inline]
+    pub const fn is_nil(&self) -> bool {
+        matches!(self.0, ValRepr::Nil)
+    }
+
+    #[inline]
+    pub const fn is_bool(&self) -> bool {
+        matches!(self.0, ValRepr::Bool(_))
+    }
+
+    #[inline]
+    pub const fn is_int(&self) -> bool {
+        matches!(self.0, ValRepr::Int(_))
+    }
+
+    #[inline]
+    pub const fn is_float(&self) -> bool {
+        matches!(self.0, ValRepr::Float(_))
+    }
+
+    #[inline]
+    pub const fn is_number(&self) -> bool {
+        matches!(self.0, ValRepr::Int(_) | ValRepr::Float(_))
+    }
+
+    #[inline]
+    pub const fn is_string(&self) -> bool {
+        matches!(self.0, ValRepr::EmptyString | ValRepr::String(_))
+    }
+
+    #[inline]
+    pub const fn is_symbol(&self) -> bool {
+        matches!(self.0, ValRepr::Symbol(_))
+    }
+
+    #[inline]
+    pub const fn is_keyword(&self) -> bool {
+        matches!(self.0, ValRepr::Keyword(_))
+    }
+
+    #[inline]
+    pub const fn is_pair(&self) -> bool {
+        matches!(self.0, ValRepr::Pair(_))
+    }
+
+    #[inline]
+    pub const fn is_map(&self) -> bool {
+        matches!(self.0, ValRepr::Map(_))
+    }
+
+    #[inline]
+    pub const fn is_vec(&self) -> bool {
+        matches!(self.0, ValRepr::Vec(_))
+    }
+
+    #[inline]
+    pub const fn is_fn(&self) -> bool {
+        matches!(
+            self.0,
+            ValRepr::NativeFunction(_) | ValRepr::BytecodeFunction(_) | ValRepr::ClosureFunction(_)
+        )
+    }
+
+    #[inline]
+    pub const fn is_custom(&self) -> bool {
+        matches!(self.0, ValRepr::Custom(_))
+    }
+
     /// Returns false on falsey values.
     ///
     /// Only the `#false` value is falsey.
     pub fn is_falsey(&self) -> bool {
-        matches!(self, Val::Bool(false))
+        matches!(self.0, ValRepr::Bool(false))
+    }
+
+    /// Return a `bool` if the value is a bool.
+    #[inline]
+    pub fn try_as_bool(&self) -> Result<bool, VmErrorKind> {
+        match self.repr() {
+            ValRepr::Bool(b) => Ok(b),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "bool",
+                    actual: *self,
+                })
+            }
+        }
     }
 
     /// Return an `i64` if the value is an int.
@@ -66,12 +239,29 @@ impl Val {
     /// Note that float values will not coerce to ints.
     #[inline]
     pub fn try_as_int(&self) -> Result<i64, VmErrorKind> {
-        match self {
-            Val::Int(n) => Ok(*n),
+        match self.repr() {
+            ValRepr::Int(n) => Ok(n),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
                     expected: "int",
+                    actual: *self,
+                })
+            }
+        }
+    }
+
+    /// Return an `f64` if the value is a float.
+    ///
+    /// Note that int values will not coerce to floats.
+    #[inline]
+    pub fn try_as_float(&self) -> Result<f64, VmErrorKind> {
+        match self.repr() {
+            ValRepr::Float(n) => Ok(n),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "float",
                     actual: *self,
                 })
             }
@@ -85,9 +275,9 @@ impl Val {
     /// - Cons: Couples string representation to `SmolStr`.
     #[inline]
     pub fn try_as_smol_str<'a>(&self, heap: &'a Heap) -> Result<&'a SmolStr, VmErrorKind> {
-        match self {
-            Val::EmptyString => Ok(&EMPTY_SMOL_STR),
-            Val::String(handle) => Ok(heap.strings.get(*handle)?),
+        match self.repr() {
+            ValRepr::EmptyString => Ok(&EMPTY_SMOL_STR),
+            ValRepr::String(handle) => Ok(heap.strings.get(handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -101,8 +291,8 @@ impl Val {
     /// Return the value as a `Pair`.
     #[inline]
     pub fn try_as_pair<'a>(&self, heap: &'a Heap) -> Result<&'a Pair, VmErrorKind> {
-        match self {
-            Val::Pair(handle) => Ok(heap.pairs.get(*handle)?),
+        match self.repr() {
+            ValRepr::Pair(handle) => Ok(heap.pairs.get(handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -116,8 +306,8 @@ impl Val {
     /// Return the value as a mutable `Pair`.
     #[inline]
     pub fn try_as_pair_mut<'a>(&self, heap: &'a mut Heap) -> Result<&'a mut Pair, VmErrorKind> {
-        match self {
-            Val::Pair(handle) => Ok(heap.pairs.get_mut(*handle)?),
+        match self.repr() {
+            ValRepr::Pair(handle) => Ok(heap.pairs.get_mut(handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -131,8 +321,8 @@ impl Val {
     /// Return the value as a `Map`
     #[inline]
     pub fn try_as_map<'a>(&self, heap: &'a Heap) -> Result<&'a Map, VmErrorKind> {
-        match self {
-            Val::Map(handle) => Ok(heap.maps.get(*handle)?),
+        match self.repr() {
+            ValRepr::Map(handle) => Ok(heap.maps.get(handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -146,8 +336,8 @@ impl Val {
     /// Return the value as a mutable `Map`.
     #[inline]
     pub fn try_as_map_mut<'a>(&self, heap: &'a mut Heap) -> Result<&'a mut Map, VmErrorKind> {
-        match self {
-            Val::Map(handle) => Ok(heap.maps.get_mut(*handle)?),
+        match self.repr() {
+            ValRepr::Map(handle) => Ok(heap.maps.get_mut(handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -161,8 +351,8 @@ impl Val {
     /// Return the value as a `Vec<Val>`
     #[inline]
     pub fn try_as_vec<'a>(&self, heap: &'a Heap) -> Result<&'a Vec<Val>, VmErrorKind> {
-        match self {
-            Val::Vec(handle) => Ok(heap.vecs.get(*handle)?),
+        match self.repr() {
+            ValRepr::Vec(handle) => Ok(heap.vecs.get(handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -176,8 +366,8 @@ impl Val {
     /// Return the value as a mutable `Vec<Val>`.
     #[inline]
     pub fn try_as_vec_mut<'a>(&self, heap: &'a mut Heap) -> Result<&'a mut Vec<Val>, VmErrorKind> {
-        match self {
-            Val::Vec(handle) => Ok(heap.vecs.get_mut(*handle)?),
+        match self.repr() {
+            ValRepr::Vec(handle) => Ok(heap.vecs.get_mut(handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -191,8 +381,8 @@ impl Val {
     /// Return the value as a `Symbol`.
     #[inline]
     pub fn try_as_symbol(&self) -> Result<Symbol, VmErrorKind> {
-        match self {
-            Val::Symbol(sym) => Ok(*sym),
+        match self.repr() {
+            ValRepr::Symbol(sym) => Ok(sym),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -206,8 +396,8 @@ impl Val {
     /// Return the keyword value's `Symbol`.
     #[inline]
     pub fn try_as_keyword(&self) -> Result<Symbol, VmErrorKind> {
-        match self {
-            Val::Keyword(sym) => Ok(*sym),
+        match self.repr() {
+            ValRepr::Keyword(sym) => Ok(sym),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -224,8 +414,8 @@ impl Val {
         &self,
         heap: &'a Heap,
     ) -> Result<&'a T, VmErrorKind> {
-        match self {
-            Val::Custom(handle) => heap.custom_vals.get(*handle)?.get::<T>(),
+        match self.repr() {
+            ValRepr::Custom(handle) => heap.custom_vals.get(handle)?.get::<T>(),
             _ => None,
         }
         .ok_or_else(|| {
@@ -243,8 +433,8 @@ impl Val {
         &self,
         heap: &'a mut Heap,
     ) -> Result<&'a mut T, VmErrorKind> {
-        match self {
-            Val::Custom(handle) => heap.custom_vals.get_mut(*handle)?.get_mut::<T>(),
+        match self.repr() {
+            ValRepr::Custom(handle) => heap.custom_vals.get_mut(handle)?.get_mut::<T>(),
             _ => None,
         }
         .ok_or_else(|| {
@@ -279,47 +469,47 @@ impl Val {
         max_depth: usize,
     ) -> std::fmt::Result {
         let symbols = heap.map(|h| &h.symbols);
-        match self {
-            Val::Nil => f.write_str("nil"),
-            Val::Undefined => f.write_str("#<undefined>"),
-            Val::Bool(true) => f.write_str("#true"),
-            Val::Bool(false) => f.write_str("#false"),
-            Val::Int(n) => write!(f, "{n}"),
-            Val::Float(n) => write!(f, "{n}"),
-            Val::EmptyString => f.write_str("\"\""),
-            Val::String(handle) => match heap.and_then(|h| h.strings.get(*handle).ok()) {
+        match self.repr() {
+            ValRepr::Nil => f.write_str("nil"),
+            ValRepr::Undefined => f.write_str("#<undefined>"),
+            ValRepr::Bool(true) => f.write_str("#true"),
+            ValRepr::Bool(false) => f.write_str("#false"),
+            ValRepr::Int(n) => write!(f, "{n}"),
+            ValRepr::Float(n) => write!(f, "{n}"),
+            ValRepr::EmptyString => f.write_str("\"\""),
+            ValRepr::String(handle) => match heap.and_then(|h| h.strings.get(handle).ok()) {
                 Some(s) => write!(f, "{s:?}"),
                 None => write!(f, "#<string#{}>", handle.index()),
             },
-            Val::Symbol(sym) => fmt_symbol(f, *sym, symbols),
-            Val::Keyword(key) => fmt_keyword(f, *key, symbols),
-            Val::Pair(handle) => {
+            ValRepr::Symbol(sym) => fmt_symbol(f, sym, symbols),
+            ValRepr::Keyword(key) => fmt_keyword(f, key, symbols),
+            ValRepr::Pair(handle) => {
                 let Some(pairs) = heap.map(|h| &h.pairs) else {
                     return write!(f, "#<pair#{}>", handle.index());
                 };
                 if max_depth == 0 {
                     return f.write_str("(...)");
                 }
-                let Ok(mut current) = pairs.get(*handle) else {
+                let Ok(mut current) = pairs.get(handle) else {
                     return write!(f, "#<pair#{}>", handle.index());
                 };
                 f.write_str("(")?;
                 let mut seen = HashSet::new();
-                let mut current_handle = *handle;
+                let mut current_handle = handle;
                 loop {
                     seen.insert(current_handle);
                     current.car.display(f, heap, max_depth - 1)?;
-                    match &current.cdr {
-                        Val::Nil => break,
-                        Val::Pair(next_handle) => {
-                            if seen.contains(next_handle) {
+                    match current.cdr.repr() {
+                        ValRepr::Nil => break,
+                        ValRepr::Pair(next_handle) => {
+                            if seen.contains(&next_handle) {
                                 f.write_str(" . (...)")?;
                                 break;
                             }
-                            match pairs.get(*next_handle) {
+                            match pairs.get(next_handle) {
                                 Ok(next) => {
                                     f.write_str(" ")?;
-                                    current_handle = *next_handle;
+                                    current_handle = next_handle;
                                     current = next;
                                 }
                                 Err(_) => {
@@ -328,17 +518,17 @@ impl Val {
                                 }
                             }
                         }
-                        other => {
+                        _ => {
                             f.write_str(" . ")?;
-                            other.display(f, heap, max_depth - 1)?;
+                            current.cdr.display(f, heap, max_depth - 1)?;
                             break;
                         }
                     }
                 }
                 f.write_str(")")
             }
-            Val::Map(handle) => {
-                let Some(map) = heap.and_then(|h| h.maps.get(*handle).ok()) else {
+            ValRepr::Map(handle) => {
+                let Some(map) = heap.and_then(|h| h.maps.get(handle).ok()) else {
                     return write!(f, "#<map#{}>", handle.index());
                 };
                 if map.is_empty() {
@@ -356,8 +546,8 @@ impl Val {
                 }
                 f.write_str(")")
             }
-            Val::Vec(handle) => {
-                let Some(items) = heap.and_then(|h| h.vecs.get(*handle).ok()) else {
+            ValRepr::Vec(handle) => {
+                let Some(items) = heap.and_then(|h| h.vecs.get(handle).ok()) else {
                     return write!(f, "#<vec#{}>", handle.index());
                 };
                 if items.is_empty() {
@@ -373,15 +563,15 @@ impl Val {
                 }
                 f.write_str(")")
             }
-            Val::NativeFunction(func) => {
+            ValRepr::NativeFunction(func) => {
                 if func.name().is_empty() {
                     f.write_str("#<native-fn>")
                 } else {
                     write!(f, "#<native-fn {}>", func.name())
                 }
             }
-            Val::BytecodeFunction(handle) => {
-                match heap.and_then(|h| h.bytecode_functions.get(*handle).ok()) {
+            ValRepr::BytecodeFunction(handle) => {
+                match heap.and_then(|h| h.bytecode_functions.get(handle).ok()) {
                     Some(func) => match func.name() {
                         Some(name) => {
                             f.write_str("#<fn ")?;
@@ -393,8 +583,8 @@ impl Val {
                     None => write!(f, "#<fn#{}>", handle.index()),
                 }
             }
-            Val::ClosureFunction(handle) => match heap.and_then(|h| {
-                let closure = h.closure_functions.get(*handle).ok()?;
+            ValRepr::ClosureFunction(handle) => match heap.and_then(|h| {
+                let closure = h.closure_functions.get(handle).ok()?;
                 h.bytecode_functions.get(closure.bytecode).ok()
             }) {
                 Some(bytecode) => match bytecode.name() {
@@ -407,7 +597,7 @@ impl Val {
                 },
                 None => write!(f, "#<fn*#{}>", handle.index()),
             },
-            Val::Custom(handle) => match heap.and_then(|h| h.custom_vals.get(*handle).ok()) {
+            ValRepr::Custom(handle) => match heap.and_then(|h| h.custom_vals.get(handle).ok()) {
                 Some(custom) => std::fmt::Display::fmt(custom, f),
                 None => write!(f, "#<custom#{}>", handle.index()),
             },
@@ -431,30 +621,30 @@ impl Val {
             }
         }
 
-        match self {
-            Val::Nil => f.write_str("Nil"),
-            Val::Undefined => f.write_str("Undefined"),
-            Val::Bool(b) => f.debug_tuple("Bool").field(b).finish(),
-            Val::Int(n) => f.debug_tuple("Int").field(n).finish(),
-            Val::Float(n) => f.debug_tuple("Float").field(n).finish(),
-            Val::EmptyString => f.write_str("EmptyString"),
-            Val::String(handle) => match heap.strings.get(*handle) {
+        match self.repr() {
+            ValRepr::Nil => f.write_str("Nil"),
+            ValRepr::Undefined => f.write_str("Undefined"),
+            ValRepr::Bool(b) => f.debug_tuple("Bool").field(&b).finish(),
+            ValRepr::Int(n) => f.debug_tuple("Int").field(&n).finish(),
+            ValRepr::Float(n) => f.debug_tuple("Float").field(&n).finish(),
+            ValRepr::EmptyString => f.write_str("EmptyString"),
+            ValRepr::String(handle) => match heap.strings.get(handle) {
                 Ok(s) => f.debug_tuple("String").field(s).finish(),
-                Err(_) => f.debug_tuple("String").field(handle).finish(),
+                Err(_) => f.debug_tuple("String").field(&handle).finish(),
             },
-            Val::Symbol(sym) => match sym.resolve(Some(&heap.symbols)) {
+            ValRepr::Symbol(sym) => match sym.resolve(Some(&heap.symbols)) {
                 ResolvedSymbol::Str(s) => write!(f, "Symbol({s:?})"),
                 ResolvedSymbol::Unresolved(id) => write!(f, "Symbol(#{id})"),
             },
-            Val::Keyword(key) => match key.resolve(Some(&heap.symbols)) {
+            ValRepr::Keyword(key) => match key.resolve(Some(&heap.symbols)) {
                 ResolvedSymbol::Str(k) => write!(f, "Keyword({k:?})"),
                 ResolvedSymbol::Unresolved(id) => write!(f, "Keyword(#{id})"),
             },
-            Val::Pair(handle) => {
+            ValRepr::Pair(handle) => {
                 if max_depth == 0 {
                     return f.write_str("Pair(...)");
                 }
-                match heap.pairs.get(*handle) {
+                match heap.pairs.get(handle) {
                     Ok(pair) => f
                         .debug_tuple("Pair")
                         .field(&DepthDebug {
@@ -468,14 +658,14 @@ impl Val {
                             max_depth: max_depth - 1,
                         })
                         .finish(),
-                    Err(_) => f.debug_tuple("Pair").field(handle).finish(),
+                    Err(_) => f.debug_tuple("Pair").field(&handle).finish(),
                 }
             }
-            Val::Vec(handle) => {
+            ValRepr::Vec(handle) => {
                 if max_depth == 0 {
                     return f.write_str("Vec(...)");
                 }
-                match heap.vecs.get(*handle) {
+                match heap.vecs.get(handle) {
                     Ok(items) => {
                         f.write_str("Vec(")?;
                         let mut list = f.debug_list();
@@ -489,21 +679,21 @@ impl Val {
                         list.finish()?;
                         f.write_str(")")
                     }
-                    Err(_) => f.debug_tuple("Vec").field(handle).finish(),
+                    Err(_) => f.debug_tuple("Vec").field(&handle).finish(),
                 }
             }
-            Val::Map(handle) => {
+            ValRepr::Map(handle) => {
                 if max_depth == 0 {
                     return f.write_str("Map(...)");
                 }
-                match heap.maps.get(*handle) {
+                match heap.maps.get(handle) {
                     Ok(map) => {
                         f.write_str("Map(")?;
                         let mut entries = f.debug_map();
                         for (key, val) in map.iter() {
                             entries.entry(
                                 &DepthDebug {
-                                    val: &Val::Keyword(key),
+                                    val: &Val::keyword(key),
                                     heap,
                                     max_depth: max_depth - 1,
                                 },
@@ -517,21 +707,21 @@ impl Val {
                         entries.finish()?;
                         f.write_str(")")
                     }
-                    Err(_) => f.debug_tuple("Map").field(handle).finish(),
+                    Err(_) => f.debug_tuple("Map").field(&handle).finish(),
                 }
             }
-            Val::NativeFunction(func) => f.debug_tuple("NativeFunction").field(func).finish(),
-            Val::BytecodeFunction(handle) => match heap.bytecode_functions.get(*handle) {
+            ValRepr::NativeFunction(func) => f.debug_tuple("NativeFunction").field(&func).finish(),
+            ValRepr::BytecodeFunction(handle) => match heap.bytecode_functions.get(handle) {
                 Ok(func) => f.debug_tuple("BytecodeFunction").field(func).finish(),
-                Err(_) => f.debug_tuple("BytecodeFunction").field(handle).finish(),
+                Err(_) => f.debug_tuple("BytecodeFunction").field(&handle).finish(),
             },
-            Val::ClosureFunction(handle) => match heap.closure_functions.get(*handle) {
+            ValRepr::ClosureFunction(handle) => match heap.closure_functions.get(handle) {
                 Ok(func) => f.debug_tuple("ClosureFunction").field(func).finish(),
-                Err(_) => f.debug_tuple("ClosureFunction").field(handle).finish(),
+                Err(_) => f.debug_tuple("ClosureFunction").field(&handle).finish(),
             },
-            Val::Custom(handle) => match heap.custom_vals.get(*handle) {
+            ValRepr::Custom(handle) => match heap.custom_vals.get(handle) {
                 Ok(custom) => f.debug_tuple("Custom").field(custom).finish(),
-                Err(_) => f.debug_tuple("Custom").field(handle).finish(),
+                Err(_) => f.debug_tuple("Custom").field(&handle).finish(),
             },
         }
     }
@@ -598,14 +788,14 @@ mod tests {
 
     #[test]
     fn false_bool_is_falsey() {
-        assert!(Val::Bool(false).is_falsey());
+        assert!(Val::FALSE.is_falsey());
     }
 
     #[test]
     fn non_false_values_are_not_falsey() {
         let mut heap = Heap::default();
         let empty_str = heap.strings.insert(SmolStr::default()).unwrap();
-        let pair = heap.alloc_pair(Val::Bool(false), Val::Nil).unwrap();
+        let pair = heap.alloc_pair(Val::FALSE, Val::NIL).unwrap();
         let empty_vec = heap.alloc_vec([]).unwrap();
         #[derive(Debug)]
         struct Token;
@@ -613,12 +803,12 @@ mod tests {
             const NAME: &'static str = "token";
         }
         let custom = heap.alloc_custom(Token).unwrap();
-        assert!(!Val::Bool(true).is_falsey());
-        assert!(!Val::Nil.is_falsey());
-        assert!(!Val::Int(0).is_falsey());
-        assert!(!Val::Float(0.0).is_falsey());
-        assert!(!Val::String(empty_str).is_falsey());
-        assert!(!Val::Symbol(symbol!("false")).is_falsey());
+        assert!(!Val::TRUE.is_falsey());
+        assert!(!Val::NIL.is_falsey());
+        assert!(!Val::int(0).is_falsey());
+        assert!(!Val::float(0.0).is_falsey());
+        assert!(!Val::string(empty_str).is_falsey());
+        assert!(!Val::symbol(symbol!("false")).is_falsey());
         assert!(!pair.is_falsey());
         assert!(!empty_vec.is_falsey());
         assert!(!custom.is_falsey());
@@ -628,21 +818,21 @@ mod tests {
     fn primitives_display_as_lisp_literals() {
         let mut vm = Vm::new();
         let newline_str = vm.heap_mut().strings.insert(SmolStr::new("a\nb")).unwrap();
-        assert_eq!(Val::Nil.formatted(vm.heap()).to_string(), "nil");
+        assert_eq!(Val::NIL.formatted(vm.heap()).to_string(), "nil");
         assert_eq!(
-            Val::Undefined.formatted(vm.heap()).to_string(),
+            Val::UNDEFINED.formatted(vm.heap()).to_string(),
             "#<undefined>"
         );
-        assert_eq!(Val::Bool(true).formatted(vm.heap()).to_string(), "#true");
-        assert_eq!(Val::Bool(false).formatted(vm.heap()).to_string(), "#false");
-        assert_eq!(Val::Int(-42).formatted(vm.heap()).to_string(), "-42");
-        assert_eq!(Val::Float(3.5).formatted(vm.heap()).to_string(), "3.5");
+        assert_eq!(Val::TRUE.formatted(vm.heap()).to_string(), "#true");
+        assert_eq!(Val::FALSE.formatted(vm.heap()).to_string(), "#false");
+        assert_eq!(Val::int(-42).formatted(vm.heap()).to_string(), "-42");
+        assert_eq!(Val::float(3.5).formatted(vm.heap()).to_string(), "3.5");
         assert_eq!(
-            Val::String(newline_str).formatted(vm.heap()).to_string(),
+            Val::string(newline_str).formatted(vm.heap()).to_string(),
             r#""a\nb""#
         );
         assert_eq!(
-            Val::Symbol(symbol!("foo")).formatted(vm.heap()).to_string(),
+            Val::symbol(symbol!("foo")).formatted(vm.heap()).to_string(),
             "foo"
         );
         let long_sym = vm
@@ -650,17 +840,17 @@ mod tests {
             .symbols
             .intern("very-long-interned-symbol-name");
         assert_eq!(
-            Val::Symbol(long_sym).formatted(vm.heap()).to_string(),
+            Val::symbol(long_sym).formatted(vm.heap()).to_string(),
             "very-long-interned-symbol-name"
         );
         assert_eq!(
-            Val::Keyword(symbol!("foo"))
+            Val::keyword(symbol!("foo"))
                 .formatted(vm.heap())
                 .to_string(),
             "#:foo"
         );
         assert_eq!(
-            Val::Keyword(long_sym).formatted(vm.heap()).to_string(),
+            Val::keyword(long_sym).formatted(vm.heap()).to_string(),
             "#:very-long-interned-symbol-name"
         );
     }
@@ -668,8 +858,8 @@ mod tests {
     #[test]
     fn unresolved_interned_keyword_formats_with_keyword_placeholder() {
         let mut other = Heap::default();
-        let foreign_long = Val::Keyword(other.symbols.intern("very-long-foreign-keyword"));
-        let inline = Val::Keyword(symbol!("foo"));
+        let foreign_long = Val::keyword(other.symbols.intern("very-long-foreign-keyword"));
+        let inline = Val::keyword(symbol!("foo"));
         let empty_heap = Heap::default();
 
         assert_eq!(
@@ -697,18 +887,18 @@ mod tests {
     fn native_functions_display_with_optional_name() {
         let vm = Vm::new();
         fn noop(_: &mut Heap, _: &[Val]) -> Result<Val, VmErrorKind> {
-            Ok(Val::Nil)
+            Ok(Val::NIL)
         }
         static NATIVE: NativeFunction = NativeFunction::new("", noop, "");
         assert_eq!(
-            Val::NativeFunction(&NATIVE)
+            Val::native_function(&NATIVE)
                 .formatted(vm.heap())
                 .to_string(),
             "#<native-fn>"
         );
         static NAMED_NATIVE: NativeFunction = NativeFunction::new("add", noop, "");
         assert_eq!(
-            Val::NativeFunction(&NAMED_NATIVE)
+            Val::native_function(&NAMED_NATIVE)
                 .formatted(vm.heap())
                 .to_string(),
             "#<native-fn add>"
@@ -735,7 +925,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            Val::BytecodeFunction(named_fn)
+            Val::bytecode_function(named_fn)
                 .formatted(vm.heap())
                 .to_string(),
             "#<fn add>"
@@ -754,7 +944,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            Val::BytecodeFunction(long_named_fn)
+            Val::bytecode_function(long_named_fn)
                 .formatted(vm.heap())
                 .to_string(),
             "#<fn a-very-long-function-name>"
@@ -766,7 +956,7 @@ mod tests {
             .insert(BytecodeFunctionBuilder::new(test_module).build())
             .unwrap();
         assert_eq!(
-            Val::BytecodeFunction(anon_fn)
+            Val::bytecode_function(anon_fn)
                 .formatted(vm.heap())
                 .to_string(),
             "#<fn>"
@@ -788,7 +978,7 @@ mod tests {
                 .build(),
             )
             .unwrap();
-        let named_closure = Val::ClosureFunction(
+        let named_closure = Val::closure_function(
             vm.heap_mut()
                 .closure_functions
                 .insert(ClosureFunction {
@@ -830,7 +1020,7 @@ mod tests {
 
         let empty_heap = Heap::default();
         assert_eq!(
-            Val::BytecodeFunction(named_fn)
+            Val::bytecode_function(named_fn)
                 .formatted(&empty_heap)
                 .to_string(),
             "#<fn#0>"
@@ -842,19 +1032,19 @@ mod tests {
     fn proper_and_dotted_pairs_display_as_lisp_lists() {
         let mut vm = Vm::new();
         let empty = vm.heap_mut().alloc_list([]).unwrap();
-        let one = vm.heap_mut().alloc_list([Val::Int(1)]).unwrap();
+        let one = vm.heap_mut().alloc_list([Val::int(1)]).unwrap();
         let three = vm
             .heap_mut()
-            .alloc_list([Val::Int(1), Val::Int(2), Val::Int(3)])
+            .alloc_list([Val::int(1), Val::int(2), Val::int(3)])
             .unwrap();
-        let dotted = vm.heap_mut().alloc_pair(Val::Int(1), Val::Int(2)).unwrap();
-        let tail = vm.heap_mut().alloc_pair(Val::Int(2), Val::Int(3)).unwrap();
-        let dotted_chain = vm.heap_mut().alloc_pair(Val::Int(1), tail).unwrap();
+        let dotted = vm.heap_mut().alloc_pair(Val::int(1), Val::int(2)).unwrap();
+        let tail = vm.heap_mut().alloc_pair(Val::int(2), Val::int(3)).unwrap();
+        let dotted_chain = vm.heap_mut().alloc_pair(Val::int(1), tail).unwrap();
         let inner_list = vm
             .heap_mut()
-            .alloc_list([Val::Int(1), Val::Int(2)])
+            .alloc_list([Val::int(1), Val::int(2)])
             .unwrap();
-        let inner_pair = vm.heap_mut().alloc_pair(Val::Int(3), Val::Int(4)).unwrap();
+        let inner_pair = vm.heap_mut().alloc_pair(Val::int(3), Val::int(4)).unwrap();
         let nested = vm.heap_mut().alloc_list([inner_list, inner_pair]).unwrap();
 
         assert_eq!(empty.formatted(vm.heap()).to_string(), "nil");
@@ -868,7 +1058,7 @@ mod tests {
     #[test]
     fn shared_non_cyclic_pairs_display_without_truncation() {
         let mut vm = Vm::new();
-        let shared = vm.heap_mut().alloc_list([Val::Int(1)]).unwrap();
+        let shared = vm.heap_mut().alloc_list([Val::int(1)]).unwrap();
         let list = vm.heap_mut().alloc_list([shared, shared]).unwrap();
         assert_eq!(list.formatted(vm.heap()).to_string(), "((1) (1))");
     }
@@ -876,9 +1066,9 @@ mod tests {
     #[test]
     fn deeply_nested_pairs_truncate_with_ellipsis() {
         let mut vm = Vm::new();
-        let mut deep = Val::Int(1);
+        let mut deep = Val::int(1);
         for _ in 0..100 {
-            deep = vm.heap_mut().alloc_pair(deep, Val::Nil).unwrap();
+            deep = vm.heap_mut().alloc_pair(deep, Val::NIL).unwrap();
         }
         assert!(deep.formatted(vm.heap()).to_string().contains("(...)"));
     }
@@ -889,27 +1079,27 @@ mod tests {
         let self_cdr = vm
             .heap_mut()
             .pairs
-            .insert(Pair::new(Val::Int(1), Val::Nil))
+            .insert(Pair::new(Val::int(1), Val::NIL))
             .unwrap();
-        vm.heap_mut().pairs.get_mut(self_cdr).unwrap().cdr = Val::Pair(self_cdr);
+        vm.heap_mut().pairs.get_mut(self_cdr).unwrap().cdr = Val::pair(self_cdr);
         assert_eq!(
-            Val::Pair(self_cdr).formatted(vm.heap()).to_string(),
+            Val::pair(self_cdr).formatted(vm.heap()).to_string(),
             "(1 . (...))"
         );
 
         let second = vm
             .heap_mut()
             .pairs
-            .insert(Pair::new(Val::Int(2), Val::Nil))
+            .insert(Pair::new(Val::int(2), Val::NIL))
             .unwrap();
         let first = vm
             .heap_mut()
             .pairs
-            .insert(Pair::new(Val::Int(1), Val::Pair(second)))
+            .insert(Pair::new(Val::int(1), Val::pair(second)))
             .unwrap();
-        vm.heap_mut().pairs.get_mut(second).unwrap().cdr = Val::Pair(first);
+        vm.heap_mut().pairs.get_mut(second).unwrap().cdr = Val::pair(first);
         assert_eq!(
-            Val::Pair(first).formatted(vm.heap()).to_string(),
+            Val::pair(first).formatted(vm.heap()).to_string(),
             "(1 2 . (...))"
         );
     }
@@ -917,7 +1107,7 @@ mod tests {
     #[test]
     fn invalid_pair_handle_displays_without_panicking() {
         let mut other = Heap::default();
-        let foreign = other.alloc_pair(Val::Int(1), Val::Nil).unwrap();
+        let foreign = other.alloc_pair(Val::int(1), Val::NIL).unwrap();
         let vm = Vm::new();
 
         assert_eq!(foreign.formatted(vm.heap()).to_string(), "#<pair#0>");
@@ -927,9 +1117,9 @@ mod tests {
     fn vecs_display_with_vec_constructor() {
         let mut vm = Vm::new();
         let empty = vm.heap_mut().alloc_vec([]).unwrap();
-        let inner = vm.heap_mut().alloc_vec([Val::Int(3)]).unwrap();
-        let mid = vm.heap_mut().alloc_vec([Val::Int(2), inner]).unwrap();
-        let nested = vm.heap_mut().alloc_vec([Val::Int(1), mid]).unwrap();
+        let inner = vm.heap_mut().alloc_vec([Val::int(3)]).unwrap();
+        let mid = vm.heap_mut().alloc_vec([Val::int(2), inner]).unwrap();
+        let nested = vm.heap_mut().alloc_vec([Val::int(1), mid]).unwrap();
 
         assert_eq!(empty.formatted(vm.heap()).to_string(), "(vec)");
         assert_eq!(
@@ -941,7 +1131,7 @@ mod tests {
     #[test]
     fn nested_vecs_beyond_max_depth_truncate_with_ellipsis() {
         let mut vm = Vm::new();
-        let mut deep = Val::Int(1);
+        let mut deep = Val::int(1);
         for _ in 0..100 {
             deep = vm.heap_mut().alloc_vec([deep]).unwrap();
         }
@@ -952,7 +1142,7 @@ mod tests {
     #[test]
     fn invalid_vec_handle_displays_without_panicking() {
         let mut other = Heap::default();
-        let foreign = other.alloc_vec([Val::Int(1)]).unwrap();
+        let foreign = other.alloc_vec([Val::int(1)]).unwrap();
         let vm = Vm::new();
 
         assert_eq!(foreign.formatted(vm.heap()).to_string(), "#<vec#0>");
@@ -967,7 +1157,7 @@ mod tests {
 
         let long_key = vm.heap_mut().symbols.intern("long-map-key");
         let mut inner_map = Map::new();
-        inner_map.set(long_key, Val::Int(2));
+        inner_map.set(long_key, Val::int(2));
         let inner = vm.heap_mut().alloc_map(inner_map).unwrap();
 
         let mut outer_map = Map::new();
@@ -984,8 +1174,8 @@ mod tests {
         );
 
         let mut multi_map = Map::new();
-        multi_map.set(symbol!("a"), Val::Int(1));
-        multi_map.set(symbol!("b"), Val::Int(2));
+        multi_map.set(symbol!("a"), Val::int(1));
+        multi_map.set(symbol!("b"), Val::int(2));
         let multi = vm.heap_mut().alloc_map(multi_map).unwrap();
         let displayed = multi.formatted(vm.heap()).to_string();
         assert!(
@@ -997,7 +1187,7 @@ mod tests {
     #[test]
     fn nested_maps_beyond_max_depth_truncate_with_ellipsis() {
         let mut vm = Vm::new();
-        let mut deep = Val::Int(1);
+        let mut deep = Val::int(1);
         for _ in 0..100 {
             let mut map = Map::new();
             map.set(symbol!("k"), deep);
@@ -1012,9 +1202,9 @@ mod tests {
     fn invalid_map_handle_displays_and_debugs_without_panicking() {
         let mut other = Heap::default();
         let mut map = Map::new();
-        map.set(symbol!("a"), Val::Int(1));
+        map.set(symbol!("a"), Val::int(1));
         let foreign_handle = other.maps.insert(map).unwrap();
-        let foreign = Val::Map(foreign_handle);
+        let foreign = Val::map(foreign_handle);
         let vm = Vm::new();
 
         assert_eq!(foreign.formatted(vm.heap()).to_string(), "#<map#0>");
@@ -1028,22 +1218,22 @@ mod tests {
     fn empty_string_sentinel_does_not_allocate_in_slab() {
         let mut heap = Heap::default();
         let empty = heap.alloc_string("").unwrap();
-        assert_eq!(empty, Val::EmptyString);
+        assert_eq!(empty, Val::EMPTY_STRING);
         assert_eq!(heap.strings.slots_count(), 0);
         assert_eq!(empty.try_as_smol_str(&heap).map(SmolStr::as_str), Ok(""));
 
         let non_empty = heap.alloc_string("hello").unwrap();
-        assert!(matches!(non_empty, Val::String(_)));
+        assert!(non_empty.is_string());
         assert_eq!(heap.strings.slots_count(), 1);
     }
 
     #[test]
     fn empty_string_sentinel_is_truthy_and_formats_as_empty_quotes() {
         let heap = Heap::default();
-        assert!(!Val::EmptyString.is_falsey());
-        assert_eq!(Val::EmptyString.formatted(&heap).to_string(), r#""""#);
+        assert!(!Val::EMPTY_STRING.is_falsey());
+        assert_eq!(Val::EMPTY_STRING.formatted(&heap).to_string(), r#""""#);
         assert_eq!(
-            format!("{:?}", Val::EmptyString.formatted(&heap)),
+            format!("{:?}", Val::EMPTY_STRING.formatted(&heap)),
             "EmptyString"
         );
     }
@@ -1058,7 +1248,7 @@ mod tests {
 
         let mut heap = Heap::default();
         let handle = heap.custom_vals.insert(CustomVal::new(Widget)).unwrap();
-        let val = Val::Custom(handle);
+        let val = Val::custom(handle);
         assert_eq!(val.formatted(&heap).to_string(), "#<custom widget>");
         assert_eq!(
             format!("{:?}", val.formatted(&heap)),
@@ -1075,7 +1265,7 @@ mod tests {
         }
 
         let mut other = Heap::default();
-        let foreign = Val::Custom(other.custom_vals.insert(CustomVal::new(Widget)).unwrap());
+        let foreign = Val::custom(other.custom_vals.insert(CustomVal::new(Widget)).unwrap());
         let empty_heap = Heap::default();
         assert_eq!(foreign.formatted(&empty_heap).to_string(), "#<custom#0>");
     }
@@ -1106,10 +1296,10 @@ mod tests {
             })
         );
         assert_eq!(
-            Val::Int(1).try_as_custom::<Foo>(&heap),
+            Val::int(1).try_as_custom::<Foo>(&heap),
             Err(VmErrorKind::InvalidType {
                 expected: "foo",
-                actual: Val::Int(1),
+                actual: Val::int(1),
             })
         );
 
@@ -1147,10 +1337,10 @@ mod tests {
             })
         );
         assert_eq!(
-            Val::Int(1).try_as_custom_mut::<Foo>(&mut heap),
+            Val::int(1).try_as_custom_mut::<Foo>(&mut heap),
             Err(VmErrorKind::InvalidType {
                 expected: "foo",
-                actual: Val::Int(1),
+                actual: Val::int(1),
             })
         );
 

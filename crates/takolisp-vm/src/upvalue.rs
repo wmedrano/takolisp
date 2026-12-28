@@ -49,7 +49,7 @@ impl OpenUpvalues {
             upvalue,
         } in self.0
         {
-            let val = stack.get(stack_idx).copied().unwrap_or(Val::Undefined);
+            let val = stack.get(stack_idx).copied().unwrap_or(Val::UNDEFINED);
             let Ok(entry) = slab.get_mut(upvalue) else {
                 std::hint::cold_path();
                 continue;
@@ -108,12 +108,12 @@ mod tests {
 
         let u0 = open.open(0, &mut slab).unwrap();
         let u2 = open.open(2, &mut slab).unwrap();
-        let stack = [Val::Int(10), Val::Int(20), Val::Int(30)];
+        let stack = [Val::int(10), Val::int(20), Val::int(30)];
 
         open.close(&stack, &mut slab);
 
-        assert!(matches!(slab.get(u0), Ok(Upvalue::Closed(Val::Int(10)))));
-        assert!(matches!(slab.get(u2), Ok(Upvalue::Closed(Val::Int(30)))));
+        assert!(matches!(slab.get(u0), Ok(Upvalue::Closed(v)) if *v == Val::int(10)));
+        assert!(matches!(slab.get(u2), Ok(Upvalue::Closed(v)) if *v == Val::int(30)));
     }
 
     #[test]
@@ -122,9 +122,9 @@ mod tests {
         let mut open = OpenUpvalues::default();
 
         let u5 = open.open(5, &mut slab).unwrap();
-        open.close(&[Val::Int(10)], &mut slab);
+        open.close(&[Val::int(10)], &mut slab);
 
-        assert!(matches!(slab.get(u5), Ok(Upvalue::Closed(Val::Undefined))));
+        assert!(matches!(slab.get(u5), Ok(Upvalue::Closed(Val::UNDEFINED))));
     }
 
     #[test]
@@ -136,9 +136,9 @@ mod tests {
         let u1 = open.open(1, &mut slab).unwrap();
         slab.retain(|h| h != u0);
 
-        open.close(&[Val::Int(10), Val::Int(20)], &mut slab);
+        open.close(&[Val::int(10), Val::int(20)], &mut slab);
 
         assert!(slab.get(u0).is_err());
-        assert!(matches!(slab.get(u1), Ok(Upvalue::Closed(Val::Int(20)))));
+        assert!(matches!(slab.get(u1), Ok(Upvalue::Closed(v)) if *v == Val::int(20)));
     }
 }

@@ -2,7 +2,7 @@ use crate::{
     Heap, Pair, Slab,
     builtins::exact_args,
     error::VmErrorKind,
-    val::{Val, function::NativeFunction},
+    val::{Val, ValRepr, function::NativeFunction},
 };
 
 pub(super) static CONS_FN: NativeFunction = NativeFunction::new(
@@ -36,25 +36,25 @@ pub(super) static LIST_FN: NativeFunction = NativeFunction::new(
     "(list val ...)\nCreate a new proper list containing the given arguments.",
 );
 
-/// Returns `true` if `val` is a proper finite list (`Val::Nil` or a finite
-/// `Val::Pair` chain ending in `Val::Nil`).
+/// Returns `true` if `val` is a proper finite list (`Val::NIL` or a finite
+/// pair chain ending in `Val::NIL`).
 pub(crate) fn is_proper_list(val: &Val, pairs: &Slab<Pair>) -> Result<bool, VmErrorKind> {
-    let mut slow = match val {
-        Val::Nil => return Ok(true),
-        Val::Pair(handle) => *handle,
+    let mut slow = match val.repr() {
+        ValRepr::Nil => return Ok(true),
+        ValRepr::Pair(handle) => handle,
         _ => return Ok(false),
     };
     let mut fast = slow;
     loop {
         for _ in 0..2 {
-            match &pairs.get(fast)?.cdr {
-                Val::Nil => return Ok(true),
-                Val::Pair(next) => fast = *next,
+            match pairs.get(fast)?.cdr.repr() {
+                ValRepr::Nil => return Ok(true),
+                ValRepr::Pair(next) => fast = next,
                 _ => return Ok(false),
             }
         }
-        if let Val::Pair(next) = &pairs.get(slow)?.cdr {
-            slow = *next;
+        if let ValRepr::Pair(next) = pairs.get(slow)?.cdr.repr() {
+            slow = next;
         }
         if slow == fast {
             return Ok(false);
@@ -107,20 +107,20 @@ mod tests {
         let mut vm = Vm::new();
         let val = vm.eval_str("(cons 1 2)").unwrap();
         assert_eq!(val.formatted(vm.heap()).to_string(), "(1 . 2)");
-        assert_eq!(vm.eval_str("(car (cons 1 2))"), Ok(Val::Int(1)));
-        assert_eq!(vm.eval_str("(cdr (cons 1 2))"), Ok(Val::Int(2)));
+        assert_eq!(vm.eval_str("(car (cons 1 2))"), Ok(Val::int(1)));
+        assert_eq!(vm.eval_str("(cdr (cons 1 2))"), Ok(Val::int(2)));
     }
 
     #[test]
     fn list_constructor_builds_nil_terminated_pair_chain() {
         let mut vm = Vm::new();
-        assert_eq!(vm.eval_str("(list)"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(list)"), Ok(Val::NIL));
         let val = vm.eval_str(r#"(list 1 "two" #true)"#).unwrap();
         assert_eq!(val.formatted(vm.heap()).to_string(), r#"(1 "two" #true)"#);
-        assert_eq!(vm.eval_str("(car (list 10 20 30))"), Ok(Val::Int(10)));
+        assert_eq!(vm.eval_str("(car (list 10 20 30))"), Ok(Val::int(10)));
         let cdr = vm.eval_str("(cdr (list 10 20 30))").unwrap();
         assert_eq!(cdr.formatted(vm.heap()).to_string(), "(20 30)");
-        assert_eq!(vm.eval_str("(cdr (list 10))"), Ok(Val::Nil));
+        assert_eq!(vm.eval_str("(cdr (list 10))"), Ok(Val::NIL));
     }
 
     #[test]
@@ -130,14 +130,14 @@ mod tests {
             vm.eval_str("(car (list))"),
             VmErrorKind::InvalidType {
                 expected: "pair",
-                actual: Val::Nil,
+                actual: Val::NIL,
             }
         );
         assert_vm_err!(
             vm.eval_str("(cdr (vec 1 2))"),
             matches VmErrorKind::InvalidType {
                 expected: "pair",
-                actual: Val::Vec(_),
+                actual: Val(ValRepr::Vec(_)),
             }
         );
     }
@@ -157,8 +157,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(val.formatted(vm.heap()).to_string(), "(10 . 20)");
-        assert_eq!(vm.eval_str("(car a)"), Ok(Val::Int(10)));
-        assert_eq!(vm.eval_str("(cdr a)"), Ok(Val::Int(20)));
+        assert_eq!(vm.eval_str("(car a)"), Ok(Val::int(10)));
+        assert_eq!(vm.eval_str("(cdr a)"), Ok(Val::int(20)));
     }
 
     #[test]
@@ -168,14 +168,14 @@ mod tests {
             vm.eval_str("(set-car! (list) 1)"),
             VmErrorKind::InvalidType {
                 expected: "pair",
-                actual: Val::Nil,
+                actual: Val::NIL,
             }
         );
         assert_vm_err!(
             vm.eval_str("(set-cdr! 42 1)"),
             VmErrorKind::InvalidType {
                 expected: "pair",
-                actual: Val::Int(42),
+                actual: Val::int(42),
             }
         );
     }
