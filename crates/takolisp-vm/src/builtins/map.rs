@@ -1,6 +1,6 @@
 use crate::{
     Heap, Map, Module, ModuleSource,
-    builtins::{exact_args, register_module},
+    builtins::exact_args,
     error::VmErrorKind,
     val::{Val, function::NativeFunction},
 };
@@ -40,7 +40,7 @@ pub(crate) const BUILTINS: &[&NativeFunction] =
     &[&GET_FN, &CONTAINS_FN, &SET_FN, &REMOVE_FN, &CLEAR_FN];
 
 pub(crate) fn register(heap: &mut Heap) -> Module {
-    register_module(ModuleSource::MAP, BUILTINS, heap)
+    Module::new(ModuleSource::MAP).with_functions(&mut heap.symbols, BUILTINS.iter().copied())
 }
 
 fn map_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

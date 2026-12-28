@@ -82,21 +82,8 @@ const BUILTINS: &[&NativeFunction] = &[
     &PRINTLN_FN,
 ];
 
-pub(crate) fn register_module(
-    source: ModuleSource,
-    builtins: &[&'static NativeFunction],
-    heap: &mut Heap,
-) -> Module {
-    Module::with_values(
-        source,
-        builtins
-            .iter()
-            .map(|&func| (heap.symbols.intern(func.name()), Val::native_function(func))),
-    )
-}
-
 pub(crate) fn register(heap: &mut Heap) -> Module {
-    register_module(ModuleSource::GLOBAL, BUILTINS, heap)
+    Module::new(ModuleSource::GLOBAL).with_functions(&mut heap.symbols, BUILTINS.iter().copied())
 }
 
 #[inline]

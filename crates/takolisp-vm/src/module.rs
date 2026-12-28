@@ -5,7 +5,7 @@ use std::{
 
 use crate::{
     Handle, Slab,
-    val::{Symbol, SymbolTable, Val},
+    val::{Symbol, SymbolTable, Val, function::NativeFunction},
 };
 
 // TODO: Refactor `ModuleSource` to avoid exposing raw normalized filesystem paths
@@ -138,18 +138,25 @@ impl Module {
         }
     }
 
-    /// Create a new module with the given [`ModuleSource`] and values.
-    ///
-    /// Essentially a wrapper around [`Module::new`] and [`Module::insert`].
-    pub fn with_values(
-        source: ModuleSource,
-        values: impl IntoIterator<Item = (Symbol, Val)>,
-    ) -> Self {
-        let mut module = Self::new(source);
+    /// Insert the given values into this module and return it.
+    pub fn with_values(mut self, values: impl IntoIterator<Item = (Symbol, Val)>) -> Self {
         for (sym, val) in values {
-            module.insert(sym, val);
+            self.insert(sym, val);
         }
-        module
+        self
+    }
+
+    /// Insert the given native functions into this module, interning their names in `symbols`,
+    /// and return it.
+    pub fn with_functions(
+        mut self,
+        symbols: &mut SymbolTable,
+        functions: impl IntoIterator<Item = &'static NativeFunction>,
+    ) -> Self {
+        for func in functions {
+            self.insert(symbols.intern(func.name()), Val::native_function(func));
+        }
+        self
     }
 
     /// The source for the module.
@@ -477,7 +484,8 @@ mod tests {
     #[test]
     fn with_values_with_duplicate_symbol_reuses_same_slot() {
         let x = symbol!("x");
-        let module = Module::with_values(ModuleSource::USER, [(x, Val::int(1)), (x, Val::int(2))]);
+        let module =
+            Module::new(ModuleSource::USER).with_values([(x, Val::int(1)), (x, Val::int(2))]);
 
         let slot = module.slot(x).unwrap();
         assert_eq!(slot.index(), 0);

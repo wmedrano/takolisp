@@ -2,7 +2,7 @@ use smol_str::SmolStr;
 
 use crate::{
     Heap, Module, ModuleSource, Slab,
-    builtins::{exact_args, register_module},
+    builtins::exact_args,
     error::VmErrorKind,
     val::{Symbol, Val, ValRepr, function::NativeFunction},
 };
@@ -26,7 +26,7 @@ pub(super) static BINDINGS_FN: NativeFunction = NativeFunction::new(
 pub(crate) const BUILTINS: &[&NativeFunction] = &[&DOCSTRING_FN, &MODULES_FN, &BINDINGS_FN];
 
 pub(crate) fn register(heap: &mut Heap) -> Module {
-    register_module(ModuleSource::META, BUILTINS, heap)
+    Module::new(ModuleSource::META).with_functions(&mut heap.symbols, BUILTINS.iter().copied())
 }
 
 fn val_to_module_source(val: &Val, strings: &Slab<SmolStr>) -> Result<ModuleSource, VmErrorKind> {

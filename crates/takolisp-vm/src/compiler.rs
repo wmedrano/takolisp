@@ -766,14 +766,10 @@ mod tests {
     #[test]
     fn lookup_defined_in_local_and_global_module_emits_local_lookup() {
         let mut heap = Heap::default();
-        heap.modules.insert(Module::with_values(
-            ModuleSource::GLOBAL,
-            [(symbol!("+"), Val::int(0))],
-        ));
-        heap.modules.insert(Module::with_values(
-            ModuleSource::USER,
-            [(symbol!("+"), Val::int(1))],
-        ));
+        heap.modules
+            .insert(Module::new(ModuleSource::GLOBAL).with_values([(symbol!("+"), Val::int(0))]));
+        heap.modules
+            .insert(Module::new(ModuleSource::USER).with_values([(symbol!("+"), Val::int(1))]));
         let ast = Ast::parse_in(ModuleSource::USER, "+", &mut heap).unwrap();
         let bytecode = Compiler::for_module(ModuleSource::USER, &mut heap)
             .compile(&ast)
@@ -1730,10 +1726,8 @@ mod tests {
         let mut heap = Heap::default();
         let existing = heap.symbols.intern("existing");
         let module_source = ModuleSource::file("examples/new_mod.tl");
-        heap.modules.insert(Module::with_values(
-            module_source.clone(),
-            [(existing, Val::int(7))],
-        ));
+        heap.modules
+            .insert(Module::new(module_source.clone()).with_values([(existing, Val::int(7))]));
 
         Compiler::for_module(module_source.clone(), &mut heap);
         assert_eq!(
@@ -1845,10 +1839,8 @@ mod tests {
         let mut heap = Heap::default();
         let existing = heap.symbols.intern("existing");
         let current = ModuleSource::USER;
-        heap.modules.insert(Module::with_values(
-            current.clone(),
-            [(existing, Val::int(99))],
-        ));
+        heap.modules
+            .insert(Module::new(current.clone()).with_values([(existing, Val::int(99))]));
 
         let expr = Ast::parse_in(
             current.clone(),

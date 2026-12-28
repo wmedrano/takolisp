@@ -2900,11 +2900,11 @@ mod tests {
         let mut vm = Vm::new();
         let source = ModuleSource::internal(symbol!("host"));
         let sym = vm.heap_mut().symbols.intern("version");
-        vm.register_module(Module::with_values(source.clone(), [(sym, Val::int(1))]));
+        vm.register_module(Module::new(source.clone()).with_values([(sym, Val::int(1))]));
 
         assert_eq!(vm.eval_str("(import host) host.version"), Ok(Val::int(1)));
 
-        vm.register_module(Module::with_values(source, [(sym, Val::int(2))]));
+        vm.register_module(Module::new(source).with_values([(sym, Val::int(2))]));
         assert_eq!(vm.eval_str("host.version"), Ok(Val::int(2)));
     }
 
