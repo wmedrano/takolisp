@@ -1,5 +1,7 @@
 use std::{any::Any, fmt};
 
+use crate::gc::GcTracer;
+
 #[derive(Debug)]
 pub struct CustomVal(Box<dyn CustomSealed>);
 
@@ -23,6 +25,10 @@ impl CustomVal {
     pub fn get_mut<T: Custom>(&mut self) -> Option<&mut T> {
         (self.0.as_mut() as &mut dyn Any).downcast_mut()
     }
+
+    pub(crate) fn trace(&self, tracer: &mut GcTracer<'_>) {
+        self.0.trace(tracer);
+    }
 }
 
 impl fmt::Display for CustomVal {
@@ -40,11 +46,19 @@ pub trait Custom: Send + Sync + Any + fmt::Debug {
     fn fmt_display(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "#<custom {}>", Self::NAME)
     }
+
+    /// Trace any [`crate::Val`]s stored inside this value so the garbage
+    /// collector keeps them alive.
+    ///
+    /// Call [`GcTracer::trace`] for each held [`crate::Val`]. Types that do not
+    /// store VM values can use the default no-op implementation.
+    fn trace(&self, _tracer: &mut GcTracer<'_>) {}
 }
 
 trait CustomSealed: Send + Sync + Any + fmt::Debug {
     fn name(&self) -> &'static str;
     fn fmt_display(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result;
+    fn trace(&self, tracer: &mut GcTracer<'_>);
 }
 
 impl<T: Custom> CustomSealed for T {
@@ -54,6 +68,10 @@ impl<T: Custom> CustomSealed for T {
 
     fn fmt_display(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         Custom::fmt_display(self, f)
+    }
+
+    fn trace(&self, tracer: &mut GcTracer<'_>) {
+        Custom::trace(self, tracer);
     }
 }
 

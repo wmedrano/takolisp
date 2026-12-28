@@ -8,6 +8,7 @@ use crate::{
     builtins,
     compiler::Compiler,
     error::{IoError, StackFrame, StackTrace, VmError, VmErrorKind},
+    gc::GarbageCollector,
     heap::Heap,
     module::{LoadState, Module, ModuleSource},
     upvalue::{OpenUpvalues, Upvalue},
@@ -158,6 +159,16 @@ impl Vm {
                 .set_load_state(LoadState::Unloaded);
         }
         eval_res
+    }
+
+    /// Run a mark-and-sweep garbage collection cycle on the VM heap.
+    ///
+    /// Module bindings and values on the VM stack are rooted automatically.
+    /// Pass any externally held [`Val`]s that must survive collection in `roots`.
+    pub fn run_gc(&mut self, roots: impl IntoIterator<Item = Val>) {
+        let mut gc = GarbageCollector::new(self);
+        gc.mark_all(roots);
+        gc.sweep();
     }
 
     fn compile_source_in(

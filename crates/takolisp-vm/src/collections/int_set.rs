@@ -40,8 +40,9 @@ impl IntSet {
     /// Returns the exclusive upper bound on values this set can store (always
     /// a multiple of 64, and at least the `capacity` passed to
     /// [`IntSet::with_capacity`]).
+    #[cfg(test)]
     #[inline]
-    pub(crate) fn capacity(&self) -> usize {
+    fn capacity(&self) -> usize {
         self.words.len().saturating_mul(u64::BITS as usize)
     }
 
@@ -85,19 +86,15 @@ impl IntSet {
         was_present
     }
 
-    /// Removes all values from the set without reallocating.
-    #[inline]
-    pub(crate) fn clear(&mut self) {
-        self.words.fill(0);
-    }
-
     /// Returns the number of values currently in the set.
-    pub(crate) fn len(&self) -> usize {
+    #[cfg(test)]
+    fn len(&self) -> usize {
         self.words.iter().map(|w| w.count_ones() as usize).sum()
     }
 
     /// Returns `true` if the set contains no values.
-    pub(crate) fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
         self.words.iter().all(|&w| w == 0)
     }
 }
@@ -322,27 +319,6 @@ mod tests {
         assert_eq!(set.insert(64), Ok(true));
         assert!(set.contains(64));
         assert_eq!(set.len(), 1);
-    }
-
-    #[test]
-    fn clearing_set_empties_values_and_keeps_capacity() {
-        let mut set = IntSet::with_capacity(200);
-        let initial_capacity = set.capacity();
-        for v in [0, 63, 64, 199] {
-            set.insert(v).unwrap();
-        }
-
-        set.clear();
-        assert!(set.is_empty());
-        assert_eq!(set.len(), 0);
-        assert_eq!(set.capacity(), initial_capacity);
-        for v in [0, 63, 64, 199] {
-            assert!(!set.contains(v));
-        }
-
-        assert_eq!(set.insert(0), Ok(true));
-        assert_eq!(set.insert(199), Ok(true));
-        assert_eq!(set.len(), 2);
     }
 
     #[test]

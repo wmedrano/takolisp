@@ -46,6 +46,7 @@ impl Repl {
                 Err(ReadlineError::Eof) => break,
                 Err(err) => return Err(err),
             }
+            self.vm.run_gc(std::iter::empty());
         }
         Ok(())
     }

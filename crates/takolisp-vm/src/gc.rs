@@ -13,14 +13,29 @@ use crate::{
     },
 };
 
-struct GarbageCollector<'a> {
+/// Handle passed to [`crate::Custom::trace`] to mark [`Val`]s held inside
+/// custom heap values as reachable during garbage collection.
+pub struct GcTracer<'a> {
+    heap: &'a Heap,
+    state: &'a mut MarkState,
+}
+
+impl<'a> GcTracer<'a> {
+    /// Mark `val` as reachable so it and its transitive references survive
+    /// garbage collection.
+    pub fn trace(&mut self, val: Val) {
+        self.state.mark(self.heap, val);
+    }
+}
+
+pub(crate) struct GarbageCollector<'a> {
     heap: &'a mut Heap,
     state: MarkState,
 }
 
 impl<'a> GarbageCollector<'a> {
     #[must_use]
-    fn new(vm: &'a mut Vm) -> Self {
+    pub(crate) fn new(vm: &'a mut Vm) -> Self {
         let heap = &mut vm.heap;
         let mut state = MarkState::new(heap);
         for (_, module) in heap.modules.iter() {
@@ -35,25 +50,23 @@ impl<'a> GarbageCollector<'a> {
         GarbageCollector { heap, state }
     }
 
-    fn mark(&mut self, val: Val) {
-        self.state.mark(self.heap, val);
-        self.state.drain(self.heap);
-    }
-
-    fn mark_all(&mut self, vals: &[Val]) {
+    pub(crate) fn mark_all(&mut self, vals: impl IntoIterator<Item = Val>) {
         for val in vals {
-            self.state.mark(self.heap, *val);
+            self.state.mark(self.heap, val);
         }
         self.state.drain(self.heap);
     }
 
-    fn sweep(self) {
+    pub(crate) fn sweep(self) {
         self.heap
             .strings
             .retain(|handle| self.state.strings.is_marked(handle));
         self.heap
             .pairs
             .retain(|handle| self.state.pairs.is_marked(handle));
+        self.heap
+            .maps
+            .retain(|handle| self.state.maps.is_marked(handle));
         self.heap
             .vecs
             .retain(|handle| self.state.vecs.is_marked(handle));
@@ -91,6 +104,7 @@ enum WorkItem {
     Vec(Handle<Vec<Val>>),
     BytecodeFunction(Handle<BytecodeFunction>),
     ClosureFunction(Handle<ClosureFunction>),
+    Custom(Handle<CustomVal>),
 }
 
 impl MarkState {
@@ -139,7 +153,9 @@ impl MarkState {
                 }
             }
             Val::Custom(handle) => {
-                self.custom_vals.mark(&heap.custom_vals, handle);
+                if self.custom_vals.mark(&heap.custom_vals, handle).is_some() {
+                    self.work_list.push(WorkItem::Custom(handle));
+                }
             }
             // Non garbage collected values.
             Val::Nil
@@ -237,6 +253,14 @@ impl MarkState {
                     }
                     self.mark_bytecode(heap, closure.bytecode);
                 }
+                WorkItem::Custom(handle) => {
+                    let Ok(custom) = heap.custom_vals.get(handle) else {
+                        std::hint::cold_path();
+                        continue;
+                    };
+                    let mut gc_tracer = GcTracer { heap, state: self };
+                    custom.trace(&mut gc_tracer);
+                }
             }
         }
     }
@@ -318,6 +342,7 @@ mod tests {
             .pairs
             .insert(Pair::new(Val::Int(1), Val::Nil))
             .unwrap();
+        let map_handle = vm.heap.maps.insert(Map::new()).unwrap();
         let vec_handle = vm.heap.vecs.insert(vec![Val::Int(2)]).unwrap();
         let bytecode_handle = alloc_bytecode(&mut vm, vec![Instruction::Return]);
         let upval_handle = vm
@@ -331,6 +356,7 @@ mod tests {
 
         assert_eq!(vm.heap.strings.get(str_handle), Err(InvalidHandle));
         assert_eq!(vm.heap.pairs.get(pair_handle), Err(InvalidHandle));
+        assert!(vm.heap.maps.get(map_handle).is_err());
         assert_eq!(vm.heap.vecs.get(vec_handle), Err(InvalidHandle));
         assert_eq!(
             vm.heap.bytecode_functions.get(bytecode_handle),
@@ -411,7 +437,7 @@ mod tests {
         let unmarked = alloc_str(&mut vm, "unmarked");
 
         let mut gc = GarbageCollector::new(&mut vm);
-        gc.mark(Val::Pair(marked_pair));
+        gc.mark_all([Val::Pair(marked_pair)]);
         gc.sweep();
 
         assert!(vm.heap.pairs.get(marked_pair).is_ok());
@@ -430,7 +456,7 @@ mod tests {
         let unmarked = alloc_str(&mut vm, "unmarked");
 
         let mut gc = GarbageCollector::new(&mut vm);
-        gc.mark_all(&[Val::String(bulk_a), Val::Int(1), Val::String(bulk_b)]);
+        gc.mark_all([Val::String(bulk_a), Val::Int(1), Val::String(bulk_b)]);
         gc.sweep();
 
         assert_eq!(
@@ -832,7 +858,7 @@ mod tests {
         ]);
 
         let mut gc = GarbageCollector::new(&mut vm);
-        gc.mark_all(&[
+        gc.mark_all([
             Val::String(stale_str),
             Val::Pair(stale_pair),
             Val::Vec(stale_vec),
@@ -985,5 +1011,85 @@ mod tests {
 
         assert!(vm.heap.custom_vals.get(live).is_ok());
         assert!(vm.heap.custom_vals.get(dead).is_err());
+    }
+
+    #[test]
+    fn rooted_map_retains_values_and_unrooted_map_is_collected() {
+        let mut vm = Vm::default();
+        let live_val = alloc_str(&mut vm, "live-map-val");
+        let dead_val = alloc_str(&mut vm, "dead-map-val");
+
+        let mut live_map = Map::new();
+        live_map.set(symbol!("k"), Val::String(live_val));
+        let live_map_handle = vm.heap.maps.insert(live_map).unwrap();
+
+        let mut dead_map = Map::new();
+        dead_map.set(symbol!("k"), Val::String(dead_val));
+        let dead_map_handle = vm.heap.maps.insert(dead_map).unwrap();
+
+        vm.run_gc([Val::Map(live_map_handle)]);
+
+        assert!(vm.heap.maps.get(live_map_handle).is_ok());
+        assert_eq!(
+            vm.heap.strings.get(live_val).map(SmolStr::as_str),
+            Ok("live-map-val")
+        );
+        assert!(vm.heap.maps.get(dead_map_handle).is_err());
+        assert_eq!(vm.heap.strings.get(dead_val), Err(InvalidHandle));
+    }
+
+    #[test]
+    fn custom_val_trace_retains_transitive_references_and_cycles() {
+        #[derive(Debug)]
+        struct BoxedVals(Vec<Val>);
+        impl crate::Custom for BoxedVals {
+            const NAME: &'static str = "boxed-vals";
+
+            fn trace(&self, tracer: &mut GcTracer<'_>) {
+                for &val in &self.0 {
+                    tracer.trace(val);
+                }
+            }
+        }
+
+        let mut vm = Vm::default();
+        let nested_str = alloc_str(&mut vm, "custom-nested");
+        let nested_pair = vm
+            .heap
+            .pairs
+            .insert(Pair::new(Val::String(nested_str), Val::Nil))
+            .unwrap();
+        let live_custom = vm
+            .heap
+            .custom_vals
+            .insert(CustomVal::new(BoxedVals(vec![Val::Pair(nested_pair)])))
+            .unwrap();
+        // Form a cycle: live_custom -> live_custom.
+        vm.heap
+            .custom_vals
+            .get_mut(live_custom)
+            .unwrap()
+            .get_mut::<BoxedVals>()
+            .unwrap()
+            .0
+            .push(Val::Custom(live_custom));
+
+        let dead_str = alloc_str(&mut vm, "custom-dead");
+        let dead_custom = vm
+            .heap
+            .custom_vals
+            .insert(CustomVal::new(BoxedVals(vec![Val::String(dead_str)])))
+            .unwrap();
+
+        vm.run_gc([Val::Custom(live_custom)]);
+
+        assert!(vm.heap.custom_vals.get(live_custom).is_ok());
+        assert!(vm.heap.pairs.get(nested_pair).is_ok());
+        assert_eq!(
+            vm.heap.strings.get(nested_str).map(SmolStr::as_str),
+            Ok("custom-nested")
+        );
+        assert!(vm.heap.custom_vals.get(dead_custom).is_err());
+        assert_eq!(vm.heap.strings.get(dead_str), Err(InvalidHandle));
     }
 }

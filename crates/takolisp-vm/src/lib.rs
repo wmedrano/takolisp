@@ -9,7 +9,6 @@ mod compiler;
 /// Takolisp error types.
 mod error;
 /// Garbage collector.
-#[cfg(test)]
 mod gc;
 /// Managed heap storage for VM objects.
 mod heap;
@@ -29,6 +28,7 @@ mod vm;
 pub use ast::{AstBuilderError, AstBuilderErrorKind};
 pub use collections::{Handle, InvalidHandle, Slab, SlabOverflow};
 pub use error::{FormattedVmError, IoError, StackFrame, StackTrace, VmError, VmErrorKind};
+pub use gc::GcTracer;
 pub use heap::Heap;
 pub use module::{LoadState, Module, ModuleRegistry, ModuleSlot, ModuleSource};
 pub use tokenizer::Span;
