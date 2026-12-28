@@ -32,7 +32,7 @@ pub(crate) fn register(heap: &mut Heap) -> Module {
 fn val_to_module_source(val: &Val, strings: &Slab<SmolStr>) -> Result<ModuleSource, VmErrorKind> {
     match val.repr() {
         ValRepr::Symbol(sym) => Ok(ModuleSource::Internal(sym)),
-        ValRepr::EmptyString => Ok(ModuleSource::file("")),
+        ValRepr::ShortString(s) => Ok(ModuleSource::file(s.as_str())),
         ValRepr::String(handle) => Ok(ModuleSource::file(strings.get(handle)?.as_str())),
         _ => Err(VmErrorKind::InvalidType {
             expected: "symbol or string",
@@ -137,11 +137,11 @@ mod tests {
         let default_doc = vm.eval_str("(import meta) (meta.docstring +)").unwrap();
         let alias_doc = vm.eval_str("(import meta as m) (m.docstring +)").unwrap();
         assert_eq!(
-            default_doc.try_as_smol_str(vm.heap()).unwrap(),
+            default_doc.try_as_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
         assert_eq!(
-            alias_doc.try_as_smol_str(vm.heap()).unwrap(),
+            alias_doc.try_as_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
     }
@@ -155,21 +155,18 @@ mod tests {
 
         let mut vm = Vm::new();
         let plus_doc = vm.eval_str("(import meta) (meta.docstring +)").unwrap();
-        assert_eq!(
-            plus_doc.try_as_smol_str(vm.heap()).unwrap(),
-            PLUS_FN.docstring()
-        );
+        assert_eq!(plus_doc.try_as_str(vm.heap()).unwrap(), PLUS_FN.docstring());
 
         let self_doc = vm.eval_str("(meta.docstring meta.docstring)").unwrap();
         assert_eq!(
-            self_doc.try_as_smol_str(vm.heap()).unwrap(),
+            self_doc.try_as_str(vm.heap()).unwrap(),
             DOCSTRING_FN.docstring()
         );
 
         let empty_doc = DOCSTRING_FN
             .eval(vm.heap_mut(), &[Val::native_function(&EMPTY_DOC_FN)])
             .unwrap();
-        assert_eq!(empty_doc.try_as_smol_str(vm.heap()).unwrap(), "");
+        assert_eq!(empty_doc.try_as_str(vm.heap()).unwrap(), "");
     }
 
     #[test]
@@ -191,7 +188,7 @@ mod tests {
             "(meta.docstring add1)",
         ] {
             let doc = vm.eval_str(expr).unwrap();
-            assert_eq!(doc.try_as_smol_str(vm.heap()).unwrap(), "");
+            assert_eq!(doc.try_as_str(vm.heap()).unwrap(), "");
         }
     }
 
@@ -208,7 +205,7 @@ mod tests {
             "(meta.docstring (vec 1))",
         ] {
             let doc = vm.eval_str(expr).unwrap();
-            assert_eq!(doc.try_as_smol_str(vm.heap()).unwrap(), "");
+            assert_eq!(doc.try_as_str(vm.heap()).unwrap(), "");
         }
     }
 
@@ -398,14 +395,11 @@ mod tests {
         .unwrap();
 
         let plus_doc = vm.eval_str("(meta.docstring 'global '+)").unwrap();
-        assert_eq!(
-            plus_doc.try_as_smol_str(vm.heap()).unwrap(),
-            PLUS_FN.docstring()
-        );
+        assert_eq!(plus_doc.try_as_str(vm.heap()).unwrap(), PLUS_FN.docstring());
 
         let self_doc = vm.eval_str("(meta.docstring 'meta 'docstring)").unwrap();
         assert_eq!(
-            self_doc.try_as_smol_str(vm.heap()).unwrap(),
+            self_doc.try_as_str(vm.heap()).unwrap(),
             DOCSTRING_FN.docstring()
         );
 
@@ -413,7 +407,7 @@ mod tests {
             let doc = vm
                 .eval_str(&format!("(meta.docstring 'user '{name})"))
                 .unwrap();
-            assert_eq!(doc.try_as_smol_str(vm.heap()).unwrap(), "");
+            assert_eq!(doc.try_as_str(vm.heap()).unwrap(), "");
         }
     }
 
@@ -449,14 +443,14 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
 
-        assert_eq!(int_norm.unwrap().try_as_smol_str(vm.heap()).unwrap(), "");
-        assert_eq!(fn_unnorm.unwrap().try_as_smol_str(vm.heap()).unwrap(), "");
+        assert_eq!(int_norm.unwrap().try_as_str(vm.heap()).unwrap(), "");
+        assert_eq!(fn_unnorm.unwrap().try_as_str(vm.heap()).unwrap(), "");
         assert_eq!(
-            plus_norm.unwrap().try_as_smol_str(vm.heap()).unwrap(),
+            plus_norm.unwrap().try_as_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
         assert_eq!(
-            plus_unnorm.unwrap().try_as_smol_str(vm.heap()).unwrap(),
+            plus_unnorm.unwrap().try_as_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
     }
@@ -475,10 +469,10 @@ mod tests {
 
         vm.eval_str("(define + 99)").unwrap();
         let user_plus = vm.eval_str("(meta.docstring 'user '+)").unwrap();
-        assert_eq!(user_plus.try_as_smol_str(vm.heap()).unwrap(), "");
+        assert_eq!(user_plus.try_as_str(vm.heap()).unwrap(), "");
         let global_plus = vm.eval_str("(meta.docstring 'global '+)").unwrap();
         assert_eq!(
-            global_plus.try_as_smol_str(vm.heap()).unwrap(),
+            global_plus.try_as_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
     }
@@ -534,8 +528,8 @@ mod tests {
             vm.eval_str(r#"(meta.docstring 'missing "not-a-symbol")"#),
             matches VmErrorKind::InvalidType {
                 expected: "symbol",
-                actual: Val(ValRepr::String(_)),
-            }
+                actual,
+            } if actual.is_string()
         );
     }
 

@@ -551,14 +551,11 @@ impl AstKind {
                 let alias = parse_explicit_alias(alias_expr)?.unwrap_or(*name);
                 (ModuleSource::internal(*name), alias)
             }
-            SExprKind::Const(val @ Val(ValRepr::EmptyString | ValRepr::String(_))) => {
-                let path = val
-                    .try_as_smol_str(heap)
-                    .map_err(|_| AstBuilderError {
-                        kind: AstBuilderErrorKind::InvalidHandle,
-                        span: target_expr.span,
-                    })?
-                    .clone();
+            SExprKind::Const(val @ Val(ValRepr::ShortString(_) | ValRepr::String(_))) => {
+                let path = val.try_as_smol_str(heap).map_err(|_| AstBuilderError {
+                    kind: AstBuilderErrorKind::InvalidHandle,
+                    span: target_expr.span,
+                })?;
                 let import_path = Path::new(path.as_str());
                 let alias = match parse_explicit_alias(alias_expr)? {
                     Some(alias) => alias,
@@ -900,10 +897,10 @@ mod tests {
             }
         );
         assert_eq!(items[2].span, (6..13).into());
-        let AstKind::Const(Val(ValRepr::String(hello))) = items[2].kind else {
+        let AstKind::Const(hello) = items[2].kind else {
             panic!("expected string constant");
         };
-        assert_eq!(heap.strings.get(hello).map(|s| s.as_str()), Ok("hello"));
+        assert_eq!(hello.try_as_str(&heap), Ok("hello"));
     }
 
     #[test]
@@ -2013,10 +2010,10 @@ mod tests {
         );
         let ast = Ast::parse_in(ModuleSource::USER, r#"'"hi""#, &mut heap).unwrap();
         assert_eq!(ast.span, (0..5).into());
-        let AstKind::Const(Val(ValRepr::String(handle))) = ast.kind else {
+        let AstKind::Const(val) = ast.kind else {
             panic!("expected string const");
         };
-        assert_eq!(heap.strings.get(handle).map(|s| s.as_str()), Ok("hi"));
+        assert_eq!(val.try_as_str(&heap), Ok("hi"));
     }
 
     #[test]

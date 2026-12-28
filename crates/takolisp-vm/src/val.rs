@@ -6,10 +6,12 @@ pub(crate) mod custom;
 pub(crate) mod function;
 pub(crate) mod map;
 pub(crate) mod pair;
+pub(crate) mod short_str;
 pub(crate) mod symbol;
 
 pub use custom::{Custom, CustomVal};
 use function::{BytecodeFunction, NativeFunction};
+pub(crate) use short_str::ShortStr;
 use symbol::ResolvedSymbol;
 pub use symbol::{Symbol, SymbolTable};
 
@@ -19,8 +21,6 @@ use crate::{
     reader::{Reader, ValReadError, ValReader},
     val::function::ClosureFunction,
 };
-
-static EMPTY_SMOL_STR: SmolStr = SmolStr::new_static("");
 
 /// Contains a value from the Vm.
 #[derive(Copy, Clone, Default, PartialEq)]
@@ -34,7 +34,7 @@ pub(crate) enum ValRepr {
     Bool(bool),
     Int(i64),
     Float(f64),
-    EmptyString,
+    ShortString(ShortStr),
     String(Handle<SmolStr>),
     Symbol(Symbol),
     Keyword(Symbol),
@@ -58,7 +58,7 @@ impl Val {
     pub const NIL: Val = Val(ValRepr::Nil);
     pub const TRUE: Val = Val(ValRepr::Bool(true));
     pub const FALSE: Val = Val(ValRepr::Bool(false));
-    pub(crate) const EMPTY_STRING: Val = Val(ValRepr::EmptyString);
+    pub(crate) const EMPTY_STRING: Val = Val(ValRepr::ShortString(ShortStr::EMPTY));
 
     #[inline]
     pub const fn bool(b: bool) -> Val {
@@ -93,6 +93,11 @@ impl Val {
     #[inline]
     pub(crate) const fn repr(self) -> ValRepr {
         self.0
+    }
+
+    #[inline]
+    pub(crate) const fn short_string(s: ShortStr) -> Val {
+        Val(ValRepr::ShortString(s))
     }
 
     #[inline]
@@ -171,7 +176,7 @@ impl Val {
 
     #[inline]
     pub const fn is_string(&self) -> bool {
-        matches!(self.0, ValRepr::EmptyString | ValRepr::String(_))
+        matches!(self.0, ValRepr::ShortString(_) | ValRepr::String(_))
     }
 
     #[inline]
@@ -268,16 +273,28 @@ impl Val {
         }
     }
 
-    /// Returns the value as a `SmolStr`.
-    ///
-    /// TODO: Consider if it is worth exposing the `SmolStr` instead of the `&str`.
-    /// - Pros: Allows cheaper cloning of long strings.
-    /// - Cons: Couples string representation to `SmolStr`.
+    /// Returns the value as a `&str`.
     #[inline]
-    pub fn try_as_smol_str<'a>(&self, heap: &'a Heap) -> Result<&'a SmolStr, VmErrorKind> {
-        match self.repr() {
-            ValRepr::EmptyString => Ok(&EMPTY_SMOL_STR),
-            ValRepr::String(handle) => Ok(heap.strings.get(handle)?),
+    pub fn try_as_str<'a>(&'a self, heap: &'a Heap) -> Result<&'a str, VmErrorKind> {
+        match &self.0 {
+            ValRepr::ShortString(s) => Ok(s.as_str()),
+            ValRepr::String(handle) => Ok(heap.strings.get(*handle)?.as_str()),
+            _ => {
+                std::hint::cold_path();
+                Err(VmErrorKind::InvalidType {
+                    expected: "string",
+                    actual: *self,
+                })
+            }
+        }
+    }
+
+    /// Returns the value as an owned `SmolStr`.
+    #[inline]
+    pub(crate) fn try_as_smol_str(&self, heap: &Heap) -> Result<SmolStr, VmErrorKind> {
+        match &self.0 {
+            ValRepr::ShortString(s) => Ok(SmolStr::new_inline(s.as_str())),
+            ValRepr::String(handle) => Ok(heap.strings.get(*handle)?.clone()),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -476,7 +493,7 @@ impl Val {
             ValRepr::Bool(false) => f.write_str("#false"),
             ValRepr::Int(n) => write!(f, "{n}"),
             ValRepr::Float(n) => write!(f, "{n}"),
-            ValRepr::EmptyString => f.write_str("\"\""),
+            ValRepr::ShortString(s) => write!(f, "{:?}", s.as_str()),
             ValRepr::String(handle) => match heap.and_then(|h| h.strings.get(handle).ok()) {
                 Some(s) => write!(f, "{s:?}"),
                 None => write!(f, "#<string#{}>", handle.index()),
@@ -627,7 +644,7 @@ impl Val {
             ValRepr::Bool(b) => f.debug_tuple("Bool").field(&b).finish(),
             ValRepr::Int(n) => f.debug_tuple("Int").field(&n).finish(),
             ValRepr::Float(n) => f.debug_tuple("Float").field(&n).finish(),
-            ValRepr::EmptyString => f.write_str("EmptyString"),
+            ValRepr::ShortString(s) => f.debug_tuple("ShortString").field(&s.as_str()).finish(),
             ValRepr::String(handle) => match heap.strings.get(handle) {
                 Ok(s) => f.debug_tuple("String").field(s).finish(),
                 Err(_) => f.debug_tuple("String").field(&handle).finish(),
@@ -1215,15 +1232,45 @@ mod tests {
     }
 
     #[test]
-    fn empty_string_sentinel_does_not_allocate_in_slab() {
+    fn short_strings_do_not_allocate_in_slab_and_long_strings_do() {
         let mut heap = Heap::default();
+
         let empty = heap.alloc_string("").unwrap();
         assert_eq!(empty, Val::EMPTY_STRING);
-        assert_eq!(heap.strings.slots_count(), 0);
-        assert_eq!(empty.try_as_smol_str(&heap).map(SmolStr::as_str), Ok(""));
+        assert_eq!(empty.try_as_str(&heap), Ok(""));
 
-        let non_empty = heap.alloc_string("hello").unwrap();
-        assert!(non_empty.is_string());
+        let s14 = "0123456789abcd";
+        let s15 = "0123456789abcde";
+        let utf8_15 = "héllo 🐙 123"; // 1 + 2 + 3 + 1 + 4 + 1 + 3 = 15 bytes
+        let nul_15 = "a\0b\0c\0d\0e\0f\0g\0\0";
+        assert_eq!(s14.len(), 14);
+        assert_eq!(s15.len(), 15);
+        assert_eq!(utf8_15.len(), 15);
+        assert_eq!(nul_15.len(), 15);
+
+        for s in ["hello", s14, s15, utf8_15, nul_15, "\0"] {
+            let val = heap.alloc_string(s).unwrap();
+            assert!(val.is_string());
+            assert!(matches!(val.repr(), ValRepr::ShortString(_)));
+            assert_eq!(val.try_as_str(&heap), Ok(s));
+            assert_eq!(val.formatted(&heap).to_string(), format!("{s:?}"));
+            assert_eq!(
+                format!("{:?}", val.formatted(&heap)),
+                format!("ShortString({s:?})")
+            );
+        }
+        assert_eq!(heap.strings.slots_count(), 0);
+
+        let s16 = "0123456789abcdef";
+        assert_eq!(s16.len(), 16);
+        let long = heap.alloc_string(s16).unwrap();
+        assert!(long.is_string());
+        assert!(matches!(long.repr(), ValRepr::String(_)));
+        assert_eq!(long.try_as_str(&heap), Ok(s16));
+        assert_eq!(
+            format!("{:?}", long.formatted(&heap)),
+            format!("String({s16:?})")
+        );
         assert_eq!(heap.strings.slots_count(), 1);
     }
 
@@ -1234,7 +1281,7 @@ mod tests {
         assert_eq!(Val::EMPTY_STRING.formatted(&heap).to_string(), r#""""#);
         assert_eq!(
             format!("{:?}", Val::EMPTY_STRING.formatted(&heap)),
-            "EmptyString"
+            r#"ShortString("")"#
         );
     }
 

@@ -114,7 +114,9 @@ pub(crate) fn exact_args<const N: usize>(args: &[Val]) -> Result<&[Val; N], VmEr
 #[inline]
 pub(crate) fn write_val_unquoted(out: &mut impl std::fmt::Write, heap: &Heap, value: &Val) {
     match value.repr() {
-        ValRepr::EmptyString => {}
+        ValRepr::ShortString(s) => {
+            let _ = out.write_str(s.as_str());
+        }
         ValRepr::String(handle) => match heap.strings.get(handle) {
             Ok(text) => {
                 let _ = out.write_str(text);
@@ -180,7 +182,7 @@ mod tests {
                 let doc = vm
                     .eval_str(&format!("(meta.docstring '{module} '{})", func.name()))
                     .unwrap();
-                assert_eq!(doc.try_as_smol_str(vm.heap()).unwrap(), func.docstring());
+                assert_eq!(doc.try_as_str(vm.heap()).unwrap(), func.docstring());
             }
         }
     }

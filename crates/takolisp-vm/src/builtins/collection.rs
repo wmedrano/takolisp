@@ -1,10 +1,8 @@
-use smol_str::SmolStr;
-
 use crate::{
     Heap, Pair, Slab,
     builtins::{exact_args, vec::checked_index},
     error::VmErrorKind,
-    val::{Val, ValRepr, function::NativeFunction},
+    val::{ShortStr, Val, ValRepr, function::NativeFunction},
 };
 
 pub(super) static LEN_FN: NativeFunction = NativeFunction::new(
@@ -112,7 +110,7 @@ fn len_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         }
         ValRepr::Vec(handle) => heap.vecs.get(handle)?.len(),
         ValRepr::Map(handle) => heap.maps.get(handle)?.len(),
-        ValRepr::EmptyString => 0,
+        ValRepr::ShortString(s) => s.len(),
         ValRepr::String(handle) => heap.strings.get(handle)?.len(),
         _ => {
             return Err(VmErrorKind::InvalidType {
@@ -135,7 +133,7 @@ fn empty_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         }
         ValRepr::Vec(handle) => heap.vecs.get(handle)?.is_empty(),
         ValRepr::Map(handle) => heap.maps.get(handle)?.is_empty(),
-        ValRepr::EmptyString => true,
+        ValRepr::ShortString(s) => s.is_empty(),
         ValRepr::String(handle) => heap.strings.get(handle)?.is_empty(),
         _ => {
             return Err(VmErrorKind::InvalidType {
@@ -248,9 +246,8 @@ fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             let elem_index = checked_index(index, items.len())?;
             Ok(items[elem_index])
         }
-        ValRepr::EmptyString => Err(VmErrorKind::IndexOutOfBounds { index, len: 0 }),
-        ValRepr::String(handle) => {
-            let text = heap.strings.get(handle)?;
+        ValRepr::ShortString(_) | ValRepr::String(_) => {
+            let text = collection.try_as_str(heap)?;
             let byte_offset = checked_index(index, text.len())?;
             let Some(tail) = text.get(byte_offset..) else {
                 std::hint::cold_path();
@@ -266,8 +263,8 @@ fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                     len: text.len(),
                 }
             })?;
-            let ch_str = SmolStr::new(&tail[..ch.len_utf8()]);
-            Ok(heap.alloc_string(ch_str)?)
+            let ch_short = ShortStr::try_new(&tail[..ch.len_utf8()]).unwrap();
+            Ok(Val::short_string(ch_short))
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "list, vec, or string",
@@ -473,22 +470,10 @@ mod tests {
         assert_eq!(vm.eval_str("(nth (list 10 20 30) 0)"), Ok(Val::int(10)));
         assert_eq!(vm.eval_str("(nth (list 10 20 30) 2)"), Ok(Val::int(30)));
         assert_eq!(vm.eval_str("(nth (vec 10 20 30) 1)"), Ok(Val::int(20)));
-        let ValRepr::String(ch_handle) = vm.eval_str(r#"(nth "héllo 🐙" 1)"#).unwrap().repr()
-        else {
-            panic!("expected string");
-        };
-        assert_eq!(
-            vm.heap().strings.get(ch_handle).map(SmolStr::as_str),
-            Ok("é")
-        );
-        let ValRepr::String(ch_handle) = vm.eval_str(r#"(nth "héllo 🐙" 7)"#).unwrap().repr()
-        else {
-            panic!("expected string");
-        };
-        assert_eq!(
-            vm.heap().strings.get(ch_handle).map(SmolStr::as_str),
-            Ok("🐙")
-        );
+        let ch = vm.eval_str(r#"(nth "héllo 🐙" 1)"#).unwrap();
+        assert_eq!(ch.try_as_str(vm.heap()), Ok("é"));
+        let ch = vm.eval_str(r#"(nth "héllo 🐙" 7)"#).unwrap();
+        assert_eq!(ch.try_as_str(vm.heap()), Ok("🐙"));
     }
 
     #[test]
@@ -551,8 +536,8 @@ mod tests {
             Err::<Val, _>(err),
             matches VmErrorKind::InvalidType {
                 expected: "int",
-                actual: Val(ValRepr::String(handle)),
-            } if vm.heap().strings.get(handle).map(SmolStr::as_str) == Ok("0")
+                actual,
+            } if actual.try_as_str(vm.heap()) == Ok("0")
         );
     }
 

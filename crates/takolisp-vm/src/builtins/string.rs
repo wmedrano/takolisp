@@ -1,10 +1,10 @@
-use smol_str::SmolStr;
+use smol_str::{SmolStr, SmolStrBuilder};
 
 use crate::{
     Heap, Module, ModuleSource,
     builtins::{collection::try_for_each_list_elem, exact_args, register_module},
     error::VmErrorKind,
-    val::{Val, ValRepr, function::NativeFunction},
+    val::{ShortStr, Val, ValRepr, function::NativeFunction},
 };
 
 pub(super) static SLICE_FN: NativeFunction = NativeFunction::new(
@@ -69,7 +69,7 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         _ => return Err(VmErrorKind::TooManyArguments),
     };
 
-    let text = text_val.try_as_smol_str(heap)?;
+    let text = text_val.try_as_str(heap)?;
     let start = start_val.try_as_int()?;
     let end = end_val.map(Val::try_as_int).transpose()?;
 
@@ -106,14 +106,18 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         });
     }
 
+    if start_byte == 0 && end_byte == byte_len {
+        return Ok(*text_val);
+    }
+
     let slice = SmolStr::new(&text[start_byte..end_byte]);
     Ok(heap.alloc_string(slice)?)
 }
 
 fn split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [text_val, sep_val] = exact_args::<2>(args)?;
-    let text = text_val.try_as_smol_str(heap)?.clone();
-    let sep = sep_val.try_as_smol_str(heap)?.clone();
+    let text = text_val.try_as_smol_str(heap)?;
+    let sep = sep_val.try_as_smol_str(heap)?;
 
     let mut list = Val::NIL;
     let mut sep_chars = sep.chars();
@@ -121,8 +125,8 @@ fn split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         (None, _) => {
             let mut utf8_buf = [0u8; 4];
             for ch in text.chars().rev() {
-                let ch_val = heap.alloc_string(ch.encode_utf8(&mut utf8_buf))?;
-                list = heap.alloc_pair(ch_val, list)?;
+                let ch_short = ShortStr::try_new(ch.encode_utf8(&mut utf8_buf)).unwrap();
+                list = heap.alloc_pair(Val::short_string(ch_short), list)?;
             }
         }
         (Some(ch), None) => {
@@ -144,14 +148,14 @@ fn split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 fn join_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [parts_val, sep_val] = exact_args::<2>(args)?;
-    let sep = sep_val.try_as_smol_str(heap)?;
-    let mut out = String::new();
+    let sep = sep_val.try_as_str(heap)?;
+    let mut out = SmolStrBuilder::new();
     let mut is_first = true;
     match parts_val.repr() {
         ValRepr::Nil => {}
         ValRepr::Pair(_) => {
             try_for_each_list_elem(parts_val, &heap.pairs, "list or vec", |elem| {
-                let part = elem.try_as_smol_str(heap)?;
+                let part = elem.try_as_str(heap)?;
                 if !is_first {
                     out.push_str(sep);
                 }
@@ -163,7 +167,7 @@ fn join_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         ValRepr::Vec(handle) => {
             let items = heap.vecs.get(handle)?;
             for elem in items {
-                let part = elem.try_as_smol_str(heap)?;
+                let part = elem.try_as_str(heap)?;
                 if !is_first {
                     out.push_str(sep);
                 }
@@ -178,29 +182,46 @@ fn join_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             });
         }
     }
-    Ok(heap.alloc_string(out)?)
+    Ok(heap.alloc_string(out.finish())?)
 }
 
 fn replace_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [text_val, from_val, to_val] = exact_args::<3>(args)?;
-    let text = text_val.try_as_smol_str(heap)?;
-    let from = from_val.try_as_smol_str(heap)?;
-    let to = to_val.try_as_smol_str(heap)?;
-    let replaced = text.replace(from.as_str(), to.as_str());
-    Ok(heap.alloc_string(replaced)?)
+    let text = text_val.try_as_str(heap)?;
+    let from = from_val.try_as_str(heap)?;
+    let to = to_val.try_as_str(heap)?;
+
+    let mut matches = text.match_indices(from).peekable();
+    if matches.peek().is_none() {
+        return Ok(*text_val);
+    }
+
+    let mut out = SmolStrBuilder::new();
+    let mut last_end = 0;
+    for (start, part) in matches {
+        out.push_str(&text[last_end..start]);
+        out.push_str(to);
+        last_end = start + part.len();
+    }
+    out.push_str(&text[last_end..]);
+    Ok(heap.alloc_string(out.finish())?)
 }
 
 fn contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [haystack_val, needle_val] = exact_args::<2>(args)?;
-    let haystack = haystack_val.try_as_smol_str(heap)?;
-    let needle = needle_val.try_as_smol_str(heap)?;
-    Ok(Val::bool(haystack.contains(needle.as_str())))
+    let haystack = haystack_val.try_as_str(heap)?;
+    let needle = needle_val.try_as_str(heap)?;
+    Ok(Val::bool(haystack.contains(needle)))
 }
 
 fn trim_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [text_val] = exact_args::<1>(args)?;
-    let text = text_val.try_as_smol_str(heap)?;
-    let trimmed = SmolStr::new(text.trim());
+    let text = text_val.try_as_str(heap)?;
+    let trimmed = text.trim();
+    if trimmed.len() == text.len() {
+        return Ok(*text_val);
+    }
+    let trimmed = SmolStr::new(trimmed);
     Ok(heap.alloc_string(trimmed)?)
 }
 
@@ -211,7 +232,7 @@ mod tests {
 
     fn eval_string(vm: &mut Vm, source: &str) -> String {
         let val = vm.eval_str(source).unwrap();
-        val.try_as_smol_str(vm.heap())
+        val.try_as_str(vm.heap())
             .unwrap_or_else(|_| panic!("expected string for {source}"))
             .to_string()
     }

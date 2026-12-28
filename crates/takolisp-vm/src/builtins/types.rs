@@ -163,7 +163,7 @@ fn type_of_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         ValRepr::Bool(_) => Symbol::BOOL,
         ValRepr::Int(_) => Symbol::INT,
         ValRepr::Float(_) => Symbol::FLOAT,
-        ValRepr::EmptyString | ValRepr::String(_) => Symbol::STRING,
+        ValRepr::ShortString(_) | ValRepr::String(_) => Symbol::STRING,
         ValRepr::Symbol(_) => Symbol::SYMBOL,
         ValRepr::Keyword(_) => Symbol::KEYWORD,
         ValRepr::Pair(_) => Symbol::PAIR,
@@ -208,12 +208,8 @@ fn int_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             }
             Ok(Val::int(truncated as i64))
         }
-        ValRepr::EmptyString => Err(VmErrorKind::InvalidValue {
-            expected: "integer string",
-            actual: *val,
-        }),
-        ValRepr::String(handle) => {
-            let s = heap.strings.get(handle)?;
+        ValRepr::ShortString(_) | ValRepr::String(_) => {
+            let s = val.try_as_str(heap)?;
             s.trim()
                 .parse::<i64>()
                 .map(Val::int)
@@ -234,12 +230,8 @@ fn float_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     match val.repr() {
         ValRepr::Float(x) => Ok(Val::float(x)),
         ValRepr::Int(n) => Ok(Val::float(n as f64)),
-        ValRepr::EmptyString => Err(VmErrorKind::InvalidValue {
-            expected: "float string",
-            actual: *val,
-        }),
-        ValRepr::String(handle) => {
-            let s = heap.strings.get(handle)?;
+        ValRepr::ShortString(_) | ValRepr::String(_) => {
+            let s = val.try_as_str(heap)?;
             s.trim()
                 .parse::<f64>()
                 .map(Val::float)
@@ -257,8 +249,6 @@ fn float_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 #[cfg(test)]
 mod tests {
-    use smol_str::SmolStr;
-
     use super::*;
     use crate::{Vm, error::assert_vm_err};
 
@@ -387,18 +377,12 @@ mod tests {
     fn str_concatenates_formatted_values() {
         let mut vm = Vm::new();
         let empty = vm.eval_str("(str)").unwrap();
-        assert_eq!(
-            empty.try_as_smol_str(vm.heap()).map(SmolStr::as_str),
-            Ok("")
-        );
-        let Val(ValRepr::String(formatted_handle)) = vm
+        assert_eq!(empty.try_as_str(vm.heap()), Ok(""));
+        let formatted = vm
             .eval_str(r#"(str "x = " 42 ", ok=" #true ", xs=" (list 1 2) ", vs=" (vec 3 4))"#)
-            .unwrap()
-        else {
-            panic!("expected string");
-        };
+            .unwrap();
         assert_eq!(
-            vm.heap().strings.get(formatted_handle).map(SmolStr::as_str),
+            formatted.try_as_str(vm.heap()),
             Ok("x = 42, ok=#true, xs=(1 2), vs=(vec 3 4)")
         );
     }
@@ -420,8 +404,8 @@ mod tests {
             Err::<Val, _>(err),
             matches VmErrorKind::InvalidValue {
                 expected: "integer string",
-                actual: Val(ValRepr::String(h)),
-            } if vm.heap().strings.get(h).map(SmolStr::as_str) == Ok("nope")
+                actual,
+            } if actual.try_as_str(vm.heap()) == Ok("nope")
         );
     }
 
@@ -481,8 +465,8 @@ mod tests {
             Err::<Val, _>(err),
             matches VmErrorKind::InvalidValue {
                 expected: "float string",
-                actual: Val(ValRepr::String(h)),
-            } if vm.heap().strings.get(h).map(SmolStr::as_str) == Ok("nope")
+                actual,
+            } if actual.try_as_str(vm.heap()) == Ok("nope")
         );
     }
 

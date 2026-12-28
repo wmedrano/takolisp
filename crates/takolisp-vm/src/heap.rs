@@ -6,7 +6,7 @@ use crate::{
     module::ModuleRegistry,
     upvalue::Upvalue,
     val::{
-        Custom, CustomVal, SymbolTable, Val,
+        Custom, CustomVal, ShortStr, SymbolTable, Val,
         function::{BytecodeFunction, ClosureFunction},
     },
 };
@@ -27,11 +27,11 @@ pub struct Heap {
 }
 
 impl Heap {
-    /// Allocate a string value on the heap.
+    /// Allocate a string value on the heap (or inline as a short string).
     pub fn alloc_string(&mut self, s: impl Into<SmolStr>) -> Result<Val, SlabOverflow> {
         let s = s.into();
-        if s.is_empty() {
-            Ok(Val::EMPTY_STRING)
+        if let Some(short) = ShortStr::try_new(s.as_str()) {
+            Ok(Val::short_string(short))
         } else {
             Ok(Val::string(self.strings.insert(s)?))
         }

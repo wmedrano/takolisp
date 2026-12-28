@@ -326,10 +326,10 @@ fn vals_equal_atom(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKin
         (ValRepr::Int(a), ValRepr::Float(b)) | (ValRepr::Float(b), ValRepr::Int(a)) => {
             Ok((a as f64) == b)
         }
-        (ValRepr::EmptyString, ValRepr::EmptyString) => Ok(true),
-        (ValRepr::EmptyString, ValRepr::String(handle))
-        | (ValRepr::String(handle), ValRepr::EmptyString) => {
-            Ok(heap.strings.get(handle)?.is_empty())
+        (ValRepr::ShortString(a), ValRepr::ShortString(b)) => Ok(a == b),
+        (ValRepr::ShortString(short), ValRepr::String(handle))
+        | (ValRepr::String(handle), ValRepr::ShortString(short)) => {
+            Ok(heap.strings.get(handle)?.as_str() == short.as_str())
         }
         (ValRepr::String(a), ValRepr::String(b)) => {
             let lhs_str = heap.strings.get(a)?;
@@ -514,7 +514,7 @@ fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         ValRepr::Float(a) => matches!(rhs.repr(), ValRepr::Float(b) if a == b),
         ValRepr::Symbol(a) => matches!(rhs.repr(), ValRepr::Symbol(b) if a == b),
         ValRepr::Keyword(a) => matches!(rhs.repr(), ValRepr::Keyword(b) if a == b),
-        ValRepr::EmptyString => matches!(rhs.repr(), ValRepr::EmptyString),
+        ValRepr::ShortString(a) => matches!(rhs.repr(), ValRepr::ShortString(b) if a == b),
         ValRepr::String(a) => matches!(rhs.repr(), ValRepr::String(b) if a == b),
         ValRepr::Pair(a) => matches!(rhs.repr(), ValRepr::Pair(b) if a == b),
         ValRepr::Map(a) => matches!(rhs.repr(), ValRepr::Map(b) if a == b),
@@ -578,8 +578,8 @@ mod tests {
             Err::<Val, _>(err),
             matches VmErrorKind::InvalidType {
                 expected: "number",
-                actual: Val(ValRepr::String(h)),
-            } if vm.heap().strings.get(h).map(SmolStr::as_str) == Ok("a")
+                actual,
+            } if actual.try_as_str(vm.heap()) == Ok("a")
         );
     }
 
@@ -620,8 +620,8 @@ mod tests {
             Err::<Val, _>(err),
             matches VmErrorKind::InvalidType {
                 expected: "number",
-                actual: Val(ValRepr::String(h)),
-            } if vm.heap().strings.get(h).map(SmolStr::as_str) == Ok("a")
+                actual,
+            } if actual.try_as_str(vm.heap()) == Ok("a")
         );
     }
 
@@ -780,10 +780,14 @@ mod tests {
         );
         assert_eq!(
             vm.eval_str(r#"(eq? (str "a" "b") (str "a" "b"))"#),
+            Ok(Val::TRUE)
+        );
+        assert_eq!(
+            vm.eval_str(r#"(eq? (str "01234567" "89abcdef") (str "01234567" "89abcdef"))"#),
             Ok(Val::FALSE)
         );
         assert_eq!(
-            vm.eval_str(r#"(define s (str "a" "b")) (eq? s s)"#),
+            vm.eval_str(r#"(define s (str "01234567" "89abcdef")) (eq? s s)"#),
             Ok(Val::TRUE)
         );
         assert_eq!(
@@ -1061,6 +1065,17 @@ mod tests {
                 Val::native_function(&EQUAL_FN),
                 [heap_empty, Val::EMPTY_STRING]
             ),
+            Ok(Val::TRUE)
+        );
+
+        let heap_short = Val::string(vm.heap_mut().strings.insert(SmolStr::new("hello")).unwrap());
+        let inline_short = vm.heap_mut().alloc_string("hello").unwrap();
+        assert_eq!(
+            vm.call(Val::native_function(&EQUAL_FN), [inline_short, heap_short]),
+            Ok(Val::TRUE)
+        );
+        assert_eq!(
+            vm.call(Val::native_function(&EQUAL_FN), [heap_short, inline_short]),
             Ok(Val::TRUE)
         );
     }

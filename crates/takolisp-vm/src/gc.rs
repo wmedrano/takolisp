@@ -163,7 +163,7 @@ impl MarkState {
             | ValRepr::Bool(_)
             | ValRepr::Int(_)
             | ValRepr::Float(_)
-            | ValRepr::EmptyString
+            | ValRepr::ShortString(_)
             | ValRepr::Symbol(_)
             | ValRepr::Keyword(_)
             | ValRepr::NativeFunction(_) => {}
