@@ -298,6 +298,11 @@ impl ModuleRegistry {
         self.modules.get(handle).ok()
     }
 
+    pub fn get_by_source(&self, source: &ModuleSource) -> Option<&Module> {
+        let handle = self.source_to_id(source)?;
+        self.get(handle)
+    }
+
     pub fn get_mut(&mut self, handle: Handle<Module>) -> Option<&mut Module> {
         self.modules.get_mut(handle).ok()
     }

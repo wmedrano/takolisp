@@ -59,21 +59,21 @@ fn push_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     if items.is_empty() {
         return Err(VmErrorKind::MissingArgument);
     }
-    let vec = vec_val.try_as_vec_mut(&mut heap.vecs)?;
+    let vec = vec_val.try_as_vec_mut(heap)?;
     vec.extend(items.iter().cloned());
     Ok(*vec_val)
 }
 
 fn pop_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
-    let vec = vec_val.try_as_vec_mut(&mut heap.vecs)?;
+    let vec = vec_val.try_as_vec_mut(heap)?;
     Ok(vec.pop().unwrap_or(Val::Nil))
 }
 
 fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val, index_val, value] = exact_args::<3>(args)?;
     let index = index_val.try_as_int()?;
-    let vec = vec_val.try_as_vec_mut(&mut heap.vecs)?;
+    let vec = vec_val.try_as_vec_mut(heap)?;
     let elem_index = checked_index(index, vec.len())?;
     vec[elem_index] = *value;
     Ok(*vec_val)
@@ -81,7 +81,7 @@ fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 fn clear_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [vec_val] = exact_args::<1>(args)?;
-    let vec = vec_val.try_as_vec_mut(&mut heap.vecs)?;
+    let vec = vec_val.try_as_vec_mut(heap)?;
     vec.clear();
     Ok(*vec_val)
 }

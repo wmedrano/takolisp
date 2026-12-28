@@ -749,13 +749,13 @@ mod tests {
         let long_b = Val::Keyword(vm.heap_mut().symbols.intern("very-long-keyword-name"));
 
         for func in [Val::NativeFunction(&EQ_FN), Val::NativeFunction(&EQUAL_FN)] {
-            assert_eq!(vm.eval(func, [inline_foo, inline_foo]), Ok(Val::Bool(true)));
-            assert_eq!(vm.eval(func, [long_a, long_b]), Ok(Val::Bool(true)));
+            assert_eq!(vm.call(func, [inline_foo, inline_foo]), Ok(Val::Bool(true)));
+            assert_eq!(vm.call(func, [long_a, long_b]), Ok(Val::Bool(true)));
             assert_eq!(
-                vm.eval(func, [inline_foo, inline_bar]),
+                vm.call(func, [inline_foo, inline_bar]),
                 Ok(Val::Bool(false))
             );
-            assert_eq!(vm.eval(func, [inline_foo, sym_foo]), Ok(Val::Bool(false)));
+            assert_eq!(vm.call(func, [inline_foo, sym_foo]), Ok(Val::Bool(false)));
         }
     }
 
@@ -948,15 +948,15 @@ mod tests {
         let vec_a = vm.heap_mut().alloc_vec([Val::Int(1), Val::Int(2)]).unwrap();
 
         assert_eq!(
-            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a, list_b]),
+            vm.call(Val::NativeFunction(&EQUAL_FN), [list_a, list_b]),
             Ok(Val::Bool(true))
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a, list_c]),
+            vm.call(Val::NativeFunction(&EQUAL_FN), [list_a, list_c]),
             Ok(Val::Bool(false))
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&EQUAL_FN), [list_a, vec_a]),
+            vm.call(Val::NativeFunction(&EQUAL_FN), [list_a, vec_a]),
             Ok(Val::Bool(false))
         );
     }
@@ -974,11 +974,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            vm.eval(Val::NativeFunction(&EQ_FN), [list_a, list_a]),
+            vm.call(Val::NativeFunction(&EQ_FN), [list_a, list_a]),
             Ok(Val::Bool(true))
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&EQ_FN), [list_a, list_b]),
+            vm.call(Val::NativeFunction(&EQ_FN), [list_a, list_b]),
             Ok(Val::Bool(false))
         );
     }
@@ -1006,21 +1006,21 @@ mod tests {
         vm.heap_mut().pairs.get_mut(cyc3).unwrap().cdr = Val::Pair(cyc3);
 
         assert_eq!(
-            vm.eval(
+            vm.call(
                 Val::NativeFunction(&EQUAL_FN),
                 [Val::Pair(cyc1), Val::Pair(cyc1)]
             ),
             Ok(Val::Bool(true))
         );
         assert_eq!(
-            vm.eval(
+            vm.call(
                 Val::NativeFunction(&EQUAL_FN),
                 [Val::Pair(cyc1), Val::Pair(cyc2)]
             ),
             Ok(Val::Bool(true))
         );
         assert_eq!(
-            vm.eval(
+            vm.call(
                 Val::NativeFunction(&EQUAL_FN),
                 [Val::Pair(cyc1), Val::Pair(cyc3)]
             ),
@@ -1050,14 +1050,14 @@ mod tests {
 
         let heap_empty = Val::String(vm.heap_mut().strings.insert(SmolStr::default()).unwrap());
         assert_eq!(
-            vm.eval(
+            vm.call(
                 Val::NativeFunction(&EQUAL_FN),
                 [Val::EmptyString, heap_empty]
             ),
             Ok(Val::Bool(true))
         );
         assert_eq!(
-            vm.eval(
+            vm.call(
                 Val::NativeFunction(&EQUAL_FN),
                 [heap_empty, Val::EmptyString]
             ),

@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn unreachable_objects_are_collected() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let str_handle = alloc_str(&mut vm, "dead");
         let pair_handle = vm
             .heap
@@ -402,7 +402,7 @@ mod tests {
 
     #[test]
     fn stack_values_are_retained() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let live_str = alloc_str(&mut vm, "on-stack");
         let dead_str = alloc_str(&mut vm, "unreferenced");
 
@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn explicitly_marked_value_retains_transitive_references() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let inner_str = alloc_str(&mut vm, "inner");
         let marked_pair = vm
             .heap
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn bulk_marked_values_are_retained() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let bulk_a = alloc_str(&mut vm, "bulk-a");
         let bulk_b = alloc_str(&mut vm, "bulk-b");
         let unmarked = alloc_str(&mut vm, "unmarked");
@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn rooted_pair_retains_car_and_cdr() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let car_str = alloc_str(&mut vm, "car");
         let nested_car = alloc_str(&mut vm, "nested-car");
         let nested_cdr = alloc_str(&mut vm, "nested-cdr");
@@ -509,7 +509,7 @@ mod tests {
 
     #[test]
     fn large_vec_retains_all_elements() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let mut elements = Vec::new();
         let mut live_strings = Vec::new();
 
@@ -548,7 +548,7 @@ mod tests {
 
     #[test]
     fn bytecode_retains_constants_and_nested_functions() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let inner_const = alloc_str(&mut vm, "inner-const");
         let inner_bc = alloc_bytecode(
             &mut vm,
@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn closure_retains_bytecode_and_upvalues() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let bc_const = alloc_str(&mut vm, "bc-const");
         let bytecode_handle = alloc_bytecode(
             &mut vm,
@@ -664,7 +664,7 @@ mod tests {
 
     #[test]
     fn reachable_cycles_are_retained() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
 
         // Cyclic pair
         let pair_str = alloc_str(&mut vm, "pair-cycle");
@@ -720,7 +720,7 @@ mod tests {
 
     #[test]
     fn unreachable_cycles_are_collected() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
 
         // Cyclic pair
         let pair_handle = vm.heap.pairs.insert(Pair::new(Val::Nil, Val::Nil)).unwrap();
@@ -770,7 +770,7 @@ mod tests {
 
     #[test]
     fn shared_objects_survive_partial_collection() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
 
         let shared_str = alloc_str(&mut vm, "shared");
         let live_pair = vm
@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn stale_handles_preserve_valid_siblings() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
 
         // Allocate and sweep objects to produce stale handles.
         let stale_str = alloc_str(&mut vm, "stale");
@@ -876,7 +876,7 @@ mod tests {
 
     #[test]
     fn unrooted_objects_are_collected_on_next_cycle() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let kept = alloc_str(&mut vm, "kept");
         let dropped = alloc_str(&mut vm, "dropped");
 
@@ -896,7 +896,7 @@ mod tests {
     #[test]
     fn deeply_nested_pairs_do_not_overflow_stack() {
         const DEPTH: usize = 100_000;
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let leaf = alloc_str(&mut vm, "deep-leaf");
         let dead = alloc_str(&mut vm, "dead");
 
@@ -919,7 +919,7 @@ mod tests {
     #[test]
     fn deeply_nested_vecs_do_not_overflow_stack() {
         const DEPTH: usize = 50_000;
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let leaf = alloc_str(&mut vm, "deep-vec-leaf");
         let dead = alloc_str(&mut vm, "dead");
 
@@ -942,7 +942,7 @@ mod tests {
     #[test]
     fn deeply_nested_bytecode_does_not_overflow_stack() {
         const DEPTH: usize = 25_000;
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let leaf = alloc_str(&mut vm, "deep-bytecode-leaf");
         let dead = alloc_str(&mut vm, "dead");
 
@@ -971,7 +971,7 @@ mod tests {
     #[test]
     fn deeply_nested_closures_do_not_overflow_stack() {
         const DEPTH: usize = 25_000;
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let leaf = alloc_str(&mut vm, "deep-closure-leaf");
         let dead = alloc_str(&mut vm, "dead");
 
@@ -1002,7 +1002,7 @@ mod tests {
             const NAME: &'static str = "token";
         }
 
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let live = vm.heap.custom_vals.insert(CustomVal::new(Token)).unwrap();
         let dead = vm.heap.custom_vals.insert(CustomVal::new(Token)).unwrap();
         vm.stack.push(Val::Custom(live));
@@ -1015,7 +1015,7 @@ mod tests {
 
     #[test]
     fn rooted_map_retains_values_and_unrooted_map_is_collected() {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let live_val = alloc_str(&mut vm, "live-map-val");
         let dead_val = alloc_str(&mut vm, "dead-map-val");
 
@@ -1027,7 +1027,7 @@ mod tests {
         dead_map.set(symbol!("k"), Val::String(dead_val));
         let dead_map_handle = vm.heap.maps.insert(dead_map).unwrap();
 
-        vm.run_gc([Val::Map(live_map_handle)]);
+        vm.gc_with_roots([Val::Map(live_map_handle)]);
 
         assert!(vm.heap.maps.get(live_map_handle).is_ok());
         assert_eq!(
@@ -1052,7 +1052,7 @@ mod tests {
             }
         }
 
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let nested_str = alloc_str(&mut vm, "custom-nested");
         let nested_pair = vm
             .heap
@@ -1081,7 +1081,7 @@ mod tests {
             .insert(CustomVal::new(BoxedVals(vec![Val::String(dead_str)])))
             .unwrap();
 
-        vm.run_gc([Val::Custom(live_custom)]);
+        vm.gc_with_roots([Val::Custom(live_custom)]);
 
         assert!(vm.heap.custom_vals.get(live_custom).is_ok());
         assert!(vm.heap.pairs.get(nested_pair).is_ok());

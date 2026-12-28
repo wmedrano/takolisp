@@ -16,6 +16,15 @@ impl SymbolTable {
         Self::default()
     }
 
+    pub fn get(&self, s: &str) -> Option<Symbol> {
+        if let Some(sym) = Symbol::try_inline(s) {
+            return Some(sym);
+        }
+        self.ids
+            .get(s)
+            .map(|&id| Symbol::from_id(SymbolTag::Interned, id))
+    }
+
     pub fn intern(&mut self, s: &str) -> Symbol {
         if let Some(sym) = Symbol::try_inline(s) {
             return sym;

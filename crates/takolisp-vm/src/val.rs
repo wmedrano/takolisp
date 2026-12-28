@@ -14,7 +14,7 @@ use symbol::ResolvedSymbol;
 pub use symbol::{Symbol, SymbolTable};
 
 use crate::{
-    Handle, Heap, Map, Pair, Slab,
+    Handle, Heap, Map, Pair,
     error::VmErrorKind,
     reader::{Reader, ValReadError, ValReader},
     val::function::ClosureFunction,
@@ -84,13 +84,10 @@ impl Val {
     /// - Pros: Allows cheaper cloning of long strings.
     /// - Cons: Couples string representation to `SmolStr`.
     #[inline]
-    pub fn try_as_smol_str<'a>(
-        &self,
-        strings: &'a Slab<SmolStr>,
-    ) -> Result<&'a SmolStr, VmErrorKind> {
+    pub fn try_as_smol_str<'a>(&self, heap: &'a Heap) -> Result<&'a SmolStr, VmErrorKind> {
         match self {
             Val::EmptyString => Ok(&EMPTY_SMOL_STR),
-            Val::String(handle) => Ok(strings.get(*handle)?),
+            Val::String(handle) => Ok(heap.strings.get(*handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -103,9 +100,9 @@ impl Val {
 
     /// Return the value as a `Pair`.
     #[inline]
-    pub fn try_as_pair<'a>(&self, pairs: &'a Slab<Pair>) -> Result<&'a Pair, VmErrorKind> {
+    pub fn try_as_pair<'a>(&self, heap: &'a Heap) -> Result<&'a Pair, VmErrorKind> {
         match self {
-            Val::Pair(handle) => Ok(pairs.get(*handle)?),
+            Val::Pair(handle) => Ok(heap.pairs.get(*handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -118,12 +115,9 @@ impl Val {
 
     /// Return the value as a mutable `Pair`.
     #[inline]
-    pub fn try_as_pair_mut<'a>(
-        &self,
-        pairs: &'a mut Slab<Pair>,
-    ) -> Result<&'a mut Pair, VmErrorKind> {
+    pub fn try_as_pair_mut<'a>(&self, heap: &'a mut Heap) -> Result<&'a mut Pair, VmErrorKind> {
         match self {
-            Val::Pair(handle) => Ok(pairs.get_mut(*handle)?),
+            Val::Pair(handle) => Ok(heap.pairs.get_mut(*handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -136,9 +130,9 @@ impl Val {
 
     /// Return the value as a `Map`
     #[inline]
-    pub fn try_as_map<'a>(&self, maps: &'a Slab<Map>) -> Result<&'a Map, VmErrorKind> {
+    pub fn try_as_map<'a>(&self, heap: &'a Heap) -> Result<&'a Map, VmErrorKind> {
         match self {
-            Val::Map(handle) => Ok(maps.get(*handle)?),
+            Val::Map(handle) => Ok(heap.maps.get(*handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -151,9 +145,9 @@ impl Val {
 
     /// Return the value as a mutable `Map`.
     #[inline]
-    pub fn try_as_map_mut<'a>(&self, maps: &'a mut Slab<Map>) -> Result<&'a mut Map, VmErrorKind> {
+    pub fn try_as_map_mut<'a>(&self, heap: &'a mut Heap) -> Result<&'a mut Map, VmErrorKind> {
         match self {
-            Val::Map(handle) => Ok(maps.get_mut(*handle)?),
+            Val::Map(handle) => Ok(heap.maps.get_mut(*handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -166,9 +160,9 @@ impl Val {
 
     /// Return the value as a `Vec<Val>`
     #[inline]
-    pub fn try_as_vec<'a>(&self, vecs: &'a Slab<Vec<Val>>) -> Result<&'a Vec<Val>, VmErrorKind> {
+    pub fn try_as_vec<'a>(&self, heap: &'a Heap) -> Result<&'a Vec<Val>, VmErrorKind> {
         match self {
-            Val::Vec(handle) => Ok(vecs.get(*handle)?),
+            Val::Vec(handle) => Ok(heap.vecs.get(*handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -181,12 +175,9 @@ impl Val {
 
     /// Return the value as a mutable `Vec<Val>`.
     #[inline]
-    pub fn try_as_vec_mut<'a>(
-        &self,
-        vecs: &'a mut Slab<Vec<Val>>,
-    ) -> Result<&'a mut Vec<Val>, VmErrorKind> {
+    pub fn try_as_vec_mut<'a>(&self, heap: &'a mut Heap) -> Result<&'a mut Vec<Val>, VmErrorKind> {
         match self {
-            Val::Vec(handle) => Ok(vecs.get_mut(*handle)?),
+            Val::Vec(handle) => Ok(heap.vecs.get_mut(*handle)?),
             _ => {
                 std::hint::cold_path();
                 Err(VmErrorKind::InvalidType {
@@ -231,10 +222,10 @@ impl Val {
     #[inline]
     pub fn try_as_custom<'a, T: custom::Custom>(
         &self,
-        custom_vals: &'a Slab<CustomVal>,
+        heap: &'a Heap,
     ) -> Result<&'a T, VmErrorKind> {
         match self {
-            Val::Custom(handle) => custom_vals.get(*handle)?.get::<T>(),
+            Val::Custom(handle) => heap.custom_vals.get(*handle)?.get::<T>(),
             _ => None,
         }
         .ok_or_else(|| {
@@ -250,10 +241,10 @@ impl Val {
     #[inline]
     pub fn try_as_custom_mut<'a, T: custom::Custom>(
         &self,
-        custom_vals: &'a mut Slab<CustomVal>,
+        heap: &'a mut Heap,
     ) -> Result<&'a mut T, VmErrorKind> {
         match self {
-            Val::Custom(handle) => custom_vals.get_mut(*handle)?.get_mut::<T>(),
+            Val::Custom(handle) => heap.custom_vals.get_mut(*handle)?.get_mut::<T>(),
             _ => None,
         }
         .ok_or_else(|| {
@@ -1039,10 +1030,7 @@ mod tests {
         let empty = heap.alloc_string("").unwrap();
         assert_eq!(empty, Val::EmptyString);
         assert_eq!(heap.strings.slots_count(), 0);
-        assert_eq!(
-            empty.try_as_smol_str(&heap.strings).map(SmolStr::as_str),
-            Ok("")
-        );
+        assert_eq!(empty.try_as_smol_str(&heap).map(SmolStr::as_str), Ok(""));
 
         let non_empty = heap.alloc_string("hello").unwrap();
         assert!(matches!(non_empty, Val::String(_)));
@@ -1109,16 +1097,16 @@ mod tests {
         let mut heap = Heap::default();
         let foo = heap.alloc_custom(Foo(42)).unwrap();
 
-        assert_eq!(foo.try_as_custom::<Foo>(&heap.custom_vals), Ok(&Foo(42)));
+        assert_eq!(foo.try_as_custom::<Foo>(&heap), Ok(&Foo(42)));
         assert_eq!(
-            foo.try_as_custom::<Bar>(&heap.custom_vals),
+            foo.try_as_custom::<Bar>(&heap),
             Err(VmErrorKind::InvalidType {
                 expected: "bar",
                 actual: foo,
             })
         );
         assert_eq!(
-            Val::Int(1).try_as_custom::<Foo>(&heap.custom_vals),
+            Val::Int(1).try_as_custom::<Foo>(&heap),
             Err(VmErrorKind::InvalidType {
                 expected: "foo",
                 actual: Val::Int(1),
@@ -1127,7 +1115,7 @@ mod tests {
 
         let empty_heap = Heap::default();
         assert_eq!(
-            foo.try_as_custom::<Foo>(&empty_heap.custom_vals),
+            foo.try_as_custom::<Foo>(&empty_heap),
             Err(VmErrorKind::InvalidHandle)
         );
     }
@@ -1149,19 +1137,17 @@ mod tests {
         let mut heap = Heap::default();
         let foo = heap.alloc_custom(Foo(1)).unwrap();
 
-        foo.try_as_custom_mut::<Foo>(&mut heap.custom_vals)
-            .unwrap()
-            .0 = 99;
-        assert_eq!(foo.try_as_custom::<Foo>(&heap.custom_vals), Ok(&Foo(99)));
+        foo.try_as_custom_mut::<Foo>(&mut heap).unwrap().0 = 99;
+        assert_eq!(foo.try_as_custom::<Foo>(&heap), Ok(&Foo(99)));
         assert_eq!(
-            foo.try_as_custom_mut::<Bar>(&mut heap.custom_vals),
+            foo.try_as_custom_mut::<Bar>(&mut heap),
             Err(VmErrorKind::InvalidType {
                 expected: "bar",
                 actual: foo,
             })
         );
         assert_eq!(
-            Val::Int(1).try_as_custom_mut::<Foo>(&mut heap.custom_vals),
+            Val::Int(1).try_as_custom_mut::<Foo>(&mut heap),
             Err(VmErrorKind::InvalidType {
                 expected: "foo",
                 actual: Val::Int(1),
@@ -1170,7 +1156,7 @@ mod tests {
 
         let mut empty_heap = Heap::default();
         assert_eq!(
-            foo.try_as_custom_mut::<Foo>(&mut empty_heap.custom_vals),
+            foo.try_as_custom_mut::<Foo>(&mut empty_heap),
             Err(VmErrorKind::InvalidHandle)
         );
     }

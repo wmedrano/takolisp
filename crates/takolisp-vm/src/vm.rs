@@ -53,20 +53,16 @@ pub(crate) struct CallFrame {
 }
 
 impl Default for Vm {
-    /// Create a minimal `Vm` without any builtins.
+    /// Create a new virtual machine that includes all the builtins.
     fn default() -> Vm {
-        let heap = Heap::default();
-        let stack = Vec::with_capacity(256);
-        Vm { heap, stack }
+        Vm::new()
     }
 }
 
 impl Vm {
     /// Create a new virtual machine that includes all the builtins.
-    ///
-    /// Note: This is different from `Vm::default()` which does not include bulitins.
     pub fn new() -> Vm {
-        let mut vm = Vm::default();
+        let mut vm = Vm::empty();
         let all_builtins = [
             builtins::fs::register,
             builtins::map::register,
@@ -77,9 +73,16 @@ impl Vm {
         ];
         for register in all_builtins {
             let module = register(&mut vm.heap);
-            vm.heap.modules.insert(module);
+            vm.register_module(module);
         }
         vm
+    }
+
+    /// Create a minimal `Vm` without any builtins.
+    pub fn empty() -> Vm {
+        let heap = Heap::default();
+        let stack = Vec::with_capacity(256);
+        Vm { heap, stack }
     }
 
     /// Get a reference to the heap.
@@ -92,16 +95,31 @@ impl Vm {
         &mut self.heap
     }
 
-    /// Get a module by its source.
-    pub fn module(&self, module_source: &ModuleSource) -> Option<&Module> {
-        let id = self.heap.modules.source_to_id(module_source)?;
-        self.heap.modules.get(id)
+    /// Register a [`Module`] on the VM, replacing any existing module with the same source.
+    pub fn register_module(&mut self, module: Module) {
+        self.heap.modules.insert(module);
     }
 
-    /// Evaluate the function `func_val` with the given `args`.
+    /// Look up the value bound to `name` in `module`.
+    pub fn get(&self, module: &ModuleSource, name: &str) -> Option<Val> {
+        let sym = self.heap.symbols.get(name)?;
+        self.heap.modules.get_by_source(module)?.get(sym)
+    }
+
+    /// Define or overwrite a binding for `name` in `module`, creating the module if needed.
     ///
-    /// `func_val` must be a valid native or bytecode function.
-    pub fn eval(
+    /// Returns the previous value if `name` was already bound.
+    pub fn define(&mut self, module: &ModuleSource, name: &str, val: Val) -> Option<Val> {
+        let sym = self.heap.symbols.intern(name);
+        let (_, module) = self.heap.modules.get_or_create(module);
+        module.insert(sym, val)
+    }
+
+    /// Call the function `func_val` with the given `args`.
+    ///
+    /// `func_val` must be a valid callable value (native function, bytecode function,
+    /// closure, or keyword).
+    pub fn call(
         &mut self,
         func_val: Val,
         args: impl IntoIterator<Item = Val>,
@@ -128,19 +146,41 @@ impl Vm {
         self.run(call_frames)
     }
 
+    /// Compile `source` as takolisp code in [`ModuleSource::USER`] without executing it.
+    ///
+    /// Returns a callable bytecode function value that can be invoked with [`Vm::call`].
+    pub fn compile(&mut self, source: &str) -> Result<Val, VmError> {
+        self.compile_in(&ModuleSource::USER, source)
+    }
+
+    /// Compile `source` as takolisp code within `module` without executing it.
+    ///
+    /// Returns a callable bytecode function value that can be invoked with [`Vm::call`].
+    pub fn compile_in(&mut self, module: &ModuleSource, source: &str) -> Result<Val, VmError> {
+        let bytecode = self.compile_source_in(module, SmolStr::from(source), false)?;
+        let handle = self
+            .heap
+            .bytecode_functions
+            .insert(bytecode)
+            .map_err(VmErrorKind::from)?;
+        Ok(Val::BytecodeFunction(handle))
+    }
+
     /// Evaluate `source` as takolisp code.
     ///
     /// Similar to [`Vm::eval_str_in`] but always evaluates in [`ModuleSource::USER`].
     pub fn eval_str(&mut self, source: &str) -> Result<Val, VmError> {
-        self.eval_str_in(ModuleSource::USER, source)
+        self.eval_str_in(&ModuleSource::USER, source)
     }
 
     /// Evaluate `source` as takolisp code within `module`.
-    pub fn eval_str_in(&mut self, module: ModuleSource, source: &str) -> Result<Val, VmError> {
+    pub fn eval_str_in(&mut self, module: &ModuleSource, source: &str) -> Result<Val, VmError> {
         self.eval_source_in(module, SmolStr::from(source), false)
     }
 
-    /// Load a file as a module.
+    /// Load and execute a file as a module.
+    ///
+    /// Always reads and evaluates the file, reloading it if it was already loaded.
     pub fn load_file(&mut self, path: impl AsRef<std::path::Path>) -> Result<Val, VmError> {
         let path = path.as_ref();
         let module_source = ModuleSource::file(path);
@@ -150,7 +190,7 @@ impl Vm {
             .get_or_create(&module_source)
             .1
             .set_load_state(LoadState::Loading);
-        let eval_res = self.eval_source_in(module_source.clone(), source, true);
+        let eval_res = self.eval_source_in(&module_source, source, true);
         if eval_res.is_err() {
             self.heap
                 .modules
@@ -164,23 +204,33 @@ impl Vm {
     /// Run a mark-and-sweep garbage collection cycle on the VM heap.
     ///
     /// Module bindings and values on the VM stack are rooted automatically.
+    /// Use [`Vm::gc_with_roots`] if you hold external [`Val`]s that must survive collection.
+    pub fn gc(&mut self) {
+        self.gc_with_roots(std::iter::empty());
+    }
+
+    /// Run a mark-and-sweep garbage collection cycle on the VM heap, keeping `roots` alive.
+    ///
+    /// Module bindings and values on the VM stack are rooted automatically.
     /// Pass any externally held [`Val`]s that must survive collection in `roots`.
-    pub fn run_gc(&mut self, roots: impl IntoIterator<Item = Val>) {
+    pub fn gc_with_roots(&mut self, roots: impl IntoIterator<Item = Val>) {
         let mut gc = GarbageCollector::new(self);
         gc.mark_all(roots);
         gc.sweep();
     }
+}
 
+impl Vm {
     fn compile_source_in(
         &mut self,
-        module_source: ModuleSource,
+        module_source: &ModuleSource,
         source: SmolStr,
         as_module: bool,
     ) -> Result<BytecodeFunction, VmErrorKind> {
-        self.heap.modules.get_or_create(&module_source);
+        self.heap.modules.get_or_create(module_source);
         let ast = Ast::parse_in(module_source.clone(), &source, &mut self.heap)
             .map_err(|error| VmErrorKind::ParseError { source, error })?;
-        let compiler = Compiler::for_module(module_source, &mut self.heap);
+        let compiler = Compiler::for_module(module_source.clone(), &mut self.heap);
         let bytecode = if as_module {
             compiler.compile_module(&ast)?
         } else {
@@ -191,7 +241,7 @@ impl Vm {
 
     fn eval_source_in(
         &mut self,
-        module_source: ModuleSource,
+        module_source: &ModuleSource,
         source: SmolStr,
         as_module: bool,
     ) -> Result<Val, VmError> {
@@ -493,9 +543,7 @@ impl Vm {
                     let module_handle = *module_handle;
                     let bytecode = read_file_to_string(path)
                         .map_err(VmErrorKind::from)
-                        .and_then(|source| {
-                            self.compile_source_in(module_source.clone(), source, true)
-                        })
+                        .and_then(|source| self.compile_source_in(&module_source, source, true))
                         .map_err(|err| VmErrorKind::ModuleLoadError {
                             path: path.clone(),
                             error: Box::new(err),
@@ -663,7 +711,7 @@ fn eval_keyword(heap: &Heap, key: Symbol, args: &[Val]) -> Result<Val, VmErrorKi
             return Err(VmErrorKind::TooManyArguments);
         }
     };
-    let map = map_val.try_as_map(&heap.maps)?;
+    let map = map_val.try_as_map(heap)?;
     Ok(map.get(key).unwrap_or(default_val))
 }
 
@@ -877,7 +925,7 @@ mod tests {
     #[test]
     fn evaluating_native_function_directly_returns_result() {
         let mut vm = Vm::new();
-        let result = vm.eval(
+        let result = vm.call(
             Val::NativeFunction(&builtins::PLUS_FN),
             [Val::Int(2), Val::Int(3), Val::Int(4)],
         );
@@ -888,7 +936,7 @@ mod tests {
     fn evaluating_bytecode_function_directly_binds_args_and_returns_result() {
         let mut vm = Vm::new();
         let func = vm.eval_str("(lambda (a b) (+ a b))").unwrap();
-        assert_eq!(vm.eval(func, [Val::Int(5), Val::Int(7)]), Ok(Val::Int(12)));
+        assert_eq!(vm.call(func, [Val::Int(5), Val::Int(7)]), Ok(Val::Int(12)));
     }
 
     #[test]
@@ -946,7 +994,7 @@ mod tests {
         let mut vm = Vm::new();
         let func = vm.eval_str("(lambda (x) x)").unwrap();
         assert_vm_err!(
-            vm.eval(func, []),
+            vm.call(func, []),
             VmErrorKind::ArityMismatch {
                 func,
                 expected: 1,
@@ -954,14 +1002,14 @@ mod tests {
             }
         );
         assert_vm_err!(
-            vm.eval(func, [Val::Int(1), Val::Int(2)]),
+            vm.call(func, [Val::Int(1), Val::Int(2)]),
             VmErrorKind::ArityMismatch {
                 func,
                 expected: 1,
                 actual: 2,
             }
         );
-        assert_eq!(vm.eval(func, [Val::Int(42)]), Ok(Val::Int(42)));
+        assert_eq!(vm.call(func, [Val::Int(42)]), Ok(Val::Int(42)));
     }
 
     #[test]
@@ -980,7 +1028,7 @@ mod tests {
                 )
                 .unwrap(),
         );
-        assert_vm_err!(vm.eval(func, []), VmErrorKind::StackUnderflow);
+        assert_vm_err!(vm.call(func, []), VmErrorKind::StackUnderflow);
     }
 
     #[test]
@@ -1014,11 +1062,11 @@ mod tests {
         );
         assert_eq!(vm.eval_str("(#:x (#:inner m))"), Ok(Val::Int(10)));
         assert_eq!(
-            vm.eval(Val::Keyword(symbol!("a")), [map_val]),
+            vm.call(Val::Keyword(symbol!("a")), [map_val]),
             Ok(Val::Int(2))
         );
         assert_eq!(
-            vm.eval(Val::Keyword(symbol!("missing")), [map_val]),
+            vm.call(Val::Keyword(symbol!("missing")), [map_val]),
             Ok(Val::Nil)
         );
     }
@@ -1074,15 +1122,15 @@ mod tests {
         );
         assert_eq!(vm.eval_str("evals"), Ok(Val::Int(1)));
         assert_eq!(
-            vm.eval(Val::Keyword(symbol!("a")), [map_val, Val::Int(99)]),
+            vm.call(Val::Keyword(symbol!("a")), [map_val, Val::Int(99)]),
             Ok(Val::Int(2))
         );
         assert_eq!(
-            vm.eval(Val::Keyword(symbol!("nil-val")), [map_val, Val::Int(99)]),
+            vm.call(Val::Keyword(symbol!("nil-val")), [map_val, Val::Int(99)]),
             Ok(Val::Nil)
         );
         assert_eq!(
-            vm.eval(Val::Keyword(symbol!("missing")), [map_val, Val::Int(99)]),
+            vm.call(Val::Keyword(symbol!("missing")), [map_val, Val::Int(99)]),
             Ok(Val::Int(99))
         );
     }
@@ -1154,11 +1202,11 @@ mod tests {
         let mut vm = Vm::new();
 
         assert_vm_err!(
-            vm.eval(Val::Keyword(symbol!("foo")), [foreign_map]),
+            vm.call(Val::Keyword(symbol!("foo")), [foreign_map]),
             VmErrorKind::InvalidHandle
         );
         assert_vm_err!(
-            vm.eval(Val::Keyword(symbol!("foo")), [foreign_map, Val::Int(99)]),
+            vm.call(Val::Keyword(symbol!("foo")), [foreign_map, Val::Int(99)]),
             VmErrorKind::InvalidHandle
         );
     }
@@ -1167,7 +1215,7 @@ mod tests {
     fn evaluating_non_callable_value_returns_not_callable_error() {
         let mut vm = Vm::new();
         assert_vm_err!(
-            vm.eval(Val::Int(42), []),
+            vm.call(Val::Int(42), []),
             VmErrorKind::NotCallable(Val::Int(42))
         );
         assert_vm_err!(vm.eval_str("(1 2)"), VmErrorKind::NotCallable(Val::Int(1)));
@@ -1179,7 +1227,7 @@ mod tests {
         let foreign_fn = other.eval_str("(lambda () 1)").unwrap();
         let mut vm = Vm::new();
 
-        assert_vm_err!(vm.eval(foreign_fn, []), VmErrorKind::InvalidHandle);
+        assert_vm_err!(vm.call(foreign_fn, []), VmErrorKind::InvalidHandle);
     }
 
     #[test]
@@ -1188,7 +1236,7 @@ mod tests {
         let foreign_closure = other.eval_str("((lambda (x) (lambda () x)) 1)").unwrap();
         let mut vm = Vm::new();
 
-        assert_vm_err!(vm.eval(foreign_closure, []), VmErrorKind::InvalidHandle);
+        assert_vm_err!(vm.call(foreign_closure, []), VmErrorKind::InvalidHandle);
     }
 
     #[test]
@@ -1384,7 +1432,7 @@ mod tests {
             .eval_str("((lambda (x) (lambda (y) (+ x y))) 5)")
             .unwrap();
 
-        assert_eq!(vm.eval(add5, [Val::Int(7)]), Ok(Val::Int(12)));
+        assert_eq!(vm.call(add5, [Val::Int(7)]), Ok(Val::Int(12)));
     }
 
     #[test]
@@ -1395,7 +1443,7 @@ mod tests {
             .unwrap();
 
         assert_vm_err!(
-            vm.eval(add5, []),
+            vm.call(add5, []),
             VmErrorKind::ArityMismatch {
                 func: add5,
                 expected: 1,
@@ -1455,7 +1503,7 @@ mod tests {
                 )
                 .unwrap(),
         );
-        assert_vm_err!(vm.eval(bad_local_outer, []), VmErrorKind::StackUnderflow);
+        assert_vm_err!(vm.call(bad_local_outer, []), VmErrorKind::StackUnderflow);
     }
 
     #[test]
@@ -1492,7 +1540,7 @@ mod tests {
                 )
                 .unwrap(),
         );
-        assert_vm_err!(vm.eval(bad_capture_outer, []), VmErrorKind::StackUnderflow);
+        assert_vm_err!(vm.call(bad_capture_outer, []), VmErrorKind::StackUnderflow);
     }
 
     #[test]
@@ -1512,7 +1560,7 @@ mod tests {
                 )
                 .unwrap(),
         );
-        assert_vm_err!(vm.eval(bad_lookup, []), VmErrorKind::StackUnderflow);
+        assert_vm_err!(vm.call(bad_lookup, []), VmErrorKind::StackUnderflow);
     }
 
     #[test]
@@ -1552,7 +1600,7 @@ mod tests {
                 .unwrap(),
         );
         assert_vm_err!(
-            vm.eval(pop_below_upvalue, [Val::Int(1)]),
+            vm.call(pop_below_upvalue, [Val::Int(1)]),
             VmErrorKind::StackUnderflow
         );
     }
@@ -1675,7 +1723,11 @@ mod tests {
     fn evaluating_source_defaults_to_user_module() {
         let mut vm = Vm::new();
         assert_eq!(vm.eval_str("(define x 42)"), Ok(Val::Undefined));
-        let user_module = vm.module(&ModuleSource::internal(symbol!("user"))).unwrap();
+        let user_module = vm
+            .heap()
+            .modules
+            .get_by_source(&ModuleSource::internal(symbol!("user")))
+            .unwrap();
         assert_eq!(user_module.get(symbol!("x")), Some(Val::Int(42)));
     }
 
@@ -1685,19 +1737,15 @@ mod tests {
         let mod_a = ModuleSource::internal(symbol!("mod_a"));
         let mod_b = ModuleSource::file("examples/mod_b.tl");
 
-        assert_eq!(
-            vm.eval_str_in(mod_a.clone(), "(define x 10)"),
-            Ok(Val::Undefined)
-        );
-        assert_eq!(
-            vm.eval_str_in(mod_b.clone(), "(define x 20)"),
-            Ok(Val::Undefined)
-        );
+        assert_eq!(vm.eval_str_in(&mod_a, "(define x 10)"), Ok(Val::Undefined));
+        assert_eq!(vm.eval_str_in(&mod_b, "(define x 20)"), Ok(Val::Undefined));
 
-        assert_eq!(vm.eval_str_in(mod_a.clone(), "(+ x 1)"), Ok(Val::Int(11)));
-        assert_eq!(vm.eval_str_in(mod_b.clone(), "(+ x 1)"), Ok(Val::Int(21)));
+        assert_eq!(vm.eval_str_in(&mod_a, "(+ x 1)"), Ok(Val::Int(11)));
+        assert_eq!(vm.eval_str_in(&mod_b, "(+ x 1)"), Ok(Val::Int(21)));
         assert_eq!(
-            vm.module(&ModuleSource::internal(symbol!("user")))
+            vm.heap()
+                .modules
+                .get_by_source(&ModuleSource::internal(symbol!("user")))
                 .unwrap()
                 .get(symbol!("x")),
             None
@@ -1725,9 +1773,8 @@ mod tests {
         );
 
         let custom_mod = ModuleSource::file("lib/math.tl");
-        let Val::BytecodeFunction(custom_fn) = vm
-            .eval_str_in(custom_mod.clone(), "(lambda (x) x)")
-            .unwrap()
+        let Val::BytecodeFunction(custom_fn) =
+            vm.eval_str_in(&custom_mod, "(lambda (x) x)").unwrap()
         else {
             panic!("expected bytecode function");
         };
@@ -1747,11 +1794,12 @@ mod tests {
         let mut vm = Vm::new();
         let math_mod = ModuleSource::internal(symbol!("math"));
 
-        vm.eval_str_in(math_mod.clone(), "(define base 100)")
+        vm.eval_str_in(&math_mod, "(define base 100)").unwrap();
+        let adder = vm
+            .eval_str_in(&math_mod, "(lambda (v) (+ base v))")
             .unwrap();
-        let adder = vm.eval_str_in(math_mod, "(lambda (v) (+ base v))").unwrap();
 
-        assert_eq!(vm.eval(adder, [Val::Int(23)]), Ok(Val::Int(123)));
+        assert_eq!(vm.call(adder, [Val::Int(23)]), Ok(Val::Int(123)));
 
         // Also verify calling from another module preserves both modules' scopes.
         let run_math = vm.heap_mut().symbols.intern("run-math");
@@ -1770,17 +1818,23 @@ mod tests {
     fn lookup_falls_back_to_global_module() {
         let mut vm = Vm::new();
         assert!(matches!(
-            vm.module(&ModuleSource::GLOBAL).unwrap().get(symbol!("+")),
+            vm.heap()
+                .modules
+                .get_by_source(&ModuleSource::GLOBAL)
+                .unwrap()
+                .get(symbol!("+")),
             Some(Val::NativeFunction(_))
         ));
         assert_eq!(
-            vm.module(&ModuleSource::internal(symbol!("user")))
+            vm.heap()
+                .modules
+                .get_by_source(&ModuleSource::internal(symbol!("user")))
                 .unwrap()
                 .get(symbol!("+")),
             None
         );
 
-        vm.eval_str_in(ModuleSource::GLOBAL, "(define shared 7)")
+        vm.eval_str_in(&ModuleSource::GLOBAL, "(define shared 7)")
             .unwrap();
         assert_eq!(vm.eval_str("(+ shared 3)"), Ok(Val::Int(10)));
     }
@@ -1788,12 +1842,12 @@ mod tests {
     #[test]
     fn module_definition_shadows_global_symbol_without_mutating_global() {
         let mut vm = Vm::new();
-        vm.eval_str_in(ModuleSource::GLOBAL, "(define shared 7)")
+        vm.eval_str_in(&ModuleSource::GLOBAL, "(define shared 7)")
             .unwrap();
 
         let custom_mod = ModuleSource::internal(symbol!("custom"));
         assert_eq!(
-            vm.eval_str_in(custom_mod.clone(), "(define shared 100) (+ shared 3)"),
+            vm.eval_str_in(&custom_mod, "(define shared 100) (+ shared 3)"),
             Ok(Val::Int(103))
         );
         assert_eq!(vm.eval_str("shared"), Ok(Val::Int(7)));
@@ -1823,7 +1877,7 @@ mod tests {
                 .unwrap(),
         );
 
-        assert_vm_err!(vm.eval(func, []), VmErrorKind::InvalidHandle);
+        assert_vm_err!(vm.call(func, []), VmErrorKind::InvalidHandle);
     }
 
     #[test]
@@ -1831,7 +1885,7 @@ mod tests {
         let mut vm = Vm::new();
         let math_mod = ModuleSource::file("lib/math.tl");
         assert_eq!(
-            vm.eval_str_in(math_mod.clone(), "(define inc (lambda (x) (+ x 1)))"),
+            vm.eval_str_in(&math_mod, "(define inc (lambda (x) (+ x 1)))"),
             Ok(Val::Undefined)
         );
         let math_id = vm.heap.modules.source_to_id(&math_mod).unwrap();
@@ -1851,7 +1905,7 @@ mod tests {
         let mut vm = Vm::new();
         for path in paths {
             let source = ModuleSource::file(*path);
-            vm.eval_str_in(source.clone(), "(define inc (lambda (x) (+ x 1)))")
+            vm.eval_str_in(&source, "(define inc (lambda (x) (+ x 1)))")
                 .unwrap();
             let source_id = vm.heap.modules.source_to_id(&source).unwrap();
             vm.heap
@@ -1896,7 +1950,7 @@ mod tests {
     fn internal_import_allows_qualified_lookup_with_default_alias() {
         let mut vm = Vm::new();
         let math_mod = ModuleSource::internal(symbol!("math"));
-        vm.eval_str_in(math_mod, "(define inc (lambda (x) (+ x 1)))")
+        vm.eval_str_in(&math_mod, "(define inc (lambda (x) (+ x 1)))")
             .unwrap();
 
         assert_eq!(vm.eval_str("(import math) (math.inc 41)"), Ok(Val::Int(42)));
@@ -1906,7 +1960,7 @@ mod tests {
     fn internal_import_allows_qualified_lookup_with_explicit_alias() {
         let mut vm = Vm::new();
         let math_mod = ModuleSource::internal(symbol!("math"));
-        vm.eval_str_in(math_mod, "(define inc (lambda (x) (+ x 1)))")
+        vm.eval_str_in(&math_mod, "(define inc (lambda (x) (+ x 1)))")
             .unwrap();
 
         assert_eq!(
@@ -1943,7 +1997,7 @@ mod tests {
     fn reimporting_same_internal_module_under_same_alias_is_allowed() {
         let mut vm = Vm::new();
         let math_mod = ModuleSource::internal(symbol!("math"));
-        vm.eval_str_in(math_mod, "(define inc (lambda (x) (+ x 1)))")
+        vm.eval_str_in(&math_mod, "(define inc (lambda (x) (+ x 1)))")
             .unwrap();
 
         assert_eq!(vm.eval_str("(import math as m)"), Ok(Val::Nil));
@@ -1955,9 +2009,9 @@ mod tests {
         let mut vm = Vm::new();
         let math_mod = ModuleSource::internal(symbol!("math"));
         let other_mod = ModuleSource::internal(symbol!("other"));
-        vm.eval_str_in(math_mod.clone(), "(define inc (lambda (x) (+ x 1)))")
+        vm.eval_str_in(&math_mod, "(define inc (lambda (x) (+ x 1)))")
             .unwrap();
-        vm.eval_str_in(other_mod.clone(), "(define inc (lambda (x) (+ x 2)))")
+        vm.eval_str_in(&other_mod, "(define inc (lambda (x) (+ x 2)))")
             .unwrap();
 
         vm.eval_str("(import math as m)").unwrap();
@@ -1980,7 +2034,7 @@ mod tests {
     fn file_module_can_import_internal_module() {
         let mut vm = Vm::new();
         let math_mod = ModuleSource::internal(symbol!("math"));
-        vm.eval_str_in(math_mod, "(define inc (lambda (x) (+ x 1)))")
+        vm.eval_str_in(&math_mod, "(define inc (lambda (x) (+ x 1)))")
             .unwrap();
 
         let path = std::env::temp_dir().join(format!(
@@ -2055,7 +2109,13 @@ mod tests {
         let global_module = vm.heap.modules.global_module();
         let file_mod = ModuleSource::file("lib/math.tl");
         let file_handle = vm.heap.modules.get_or_create(&file_mod).0;
-        assert!(!vm.module(&file_mod).unwrap().is_ready());
+        assert!(
+            !vm.heap()
+                .modules
+                .get_by_source(&file_mod)
+                .unwrap()
+                .is_ready()
+        );
 
         let func = Val::BytecodeFunction(
             vm.heap_mut()
@@ -2074,8 +2134,14 @@ mod tests {
                 .unwrap(),
         );
 
-        assert_eq!(vm.eval(func, []), Ok(Val::Nil));
-        assert!(vm.module(&file_mod).unwrap().is_ready());
+        assert_eq!(vm.call(func, []), Ok(Val::Nil));
+        assert!(
+            vm.heap()
+                .modules
+                .get_by_source(&file_mod)
+                .unwrap()
+                .is_ready()
+        );
     }
 
     #[test]
@@ -2102,7 +2168,7 @@ mod tests {
                 .unwrap(),
         );
 
-        assert_vm_err!(vm.eval(func, []), VmErrorKind::ModuleNotFound(None));
+        assert_vm_err!(vm.call(func, []), VmErrorKind::ModuleNotFound(None));
     }
 
     #[test]
@@ -2110,13 +2176,22 @@ mod tests {
         let mut vm = Vm::new();
         let file_mod = ModuleSource::file("lib/branch.tl");
         vm.heap.modules.get_or_create(&file_mod);
-        assert!(!vm.module(&file_mod).unwrap().is_ready());
-
-        assert_eq!(
-            vm.eval_str_in(file_mod.clone(), "(if #true 1 2)"),
-            Ok(Val::Int(1))
+        assert!(
+            !vm.heap()
+                .modules
+                .get_by_source(&file_mod)
+                .unwrap()
+                .is_ready()
         );
-        assert!(!vm.module(&file_mod).unwrap().is_ready());
+
+        assert_eq!(vm.eval_str_in(&file_mod, "(if #true 1 2)"), Ok(Val::Int(1)));
+        assert!(
+            !vm.heap()
+                .modules
+                .get_by_source(&file_mod)
+                .unwrap()
+                .is_ready()
+        );
     }
 
     #[test]
@@ -2131,7 +2206,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         assert_eq!(res, Ok(Val::Int(42)));
-        let module = vm.module(&file_mod).unwrap();
+        let module = vm.heap().modules.get_by_source(&file_mod).unwrap();
         assert!(module.is_ready());
         assert_eq!(module.get(symbol!("answer")), Some(Val::Int(42)));
     }
@@ -2184,7 +2259,7 @@ mod tests {
                 .unwrap(),
         );
         assert_vm_err!(
-            vm.eval(func, []),
+            vm.call(func, []),
             VmErrorKind::ModuleLoadError {
                 path: path.clone(),
                 error: Box::new(VmErrorKind::IoError(IoError::ReadFile {
@@ -2213,7 +2288,13 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         assert_eq!(result, Ok(Val::Int(42)));
-        assert!(vm.module(&ModuleSource::file(&path)).unwrap().is_ready());
+        assert!(
+            vm.heap()
+                .modules
+                .get_by_source(&ModuleSource::file(&path))
+                .unwrap()
+                .is_ready()
+        );
     }
 
     #[test]
@@ -2238,7 +2319,13 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         assert_eq!(result, Ok(Val::Int(52)));
-        assert!(vm.module(&ModuleSource::file(&path)).unwrap().is_ready());
+        assert!(
+            vm.heap()
+                .modules
+                .get_by_source(&ModuleSource::file(&path))
+                .unwrap()
+                .is_ready()
+        );
     }
 
     #[test]
@@ -2263,7 +2350,11 @@ mod tests {
             }
         );
         assert_eq!(
-            vm.module(&ModuleSource::file(&path)).unwrap().load_state(),
+            vm.heap()
+                .modules
+                .get_by_source(&ModuleSource::file(&path))
+                .unwrap()
+                .load_state(),
             LoadState::Unloaded
         );
     }
@@ -2300,13 +2391,17 @@ mod tests {
             }
         );
         assert_eq!(
-            vm.module(&ModuleSource::file(&path_a))
+            vm.heap()
+                .modules
+                .get_by_source(&ModuleSource::file(&path_a))
                 .unwrap()
                 .load_state(),
             LoadState::Unloaded
         );
         assert_eq!(
-            vm.module(&ModuleSource::file(&path_b))
+            vm.heap()
+                .modules
+                .get_by_source(&ModuleSource::file(&path_b))
                 .unwrap()
                 .load_state(),
             LoadState::Unloaded
@@ -2329,7 +2424,11 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_vm_err!(result, matches VmErrorKind::ModuleLoadError { .. });
         assert_eq!(
-            vm.module(&ModuleSource::file(&path)).unwrap().load_state(),
+            vm.heap()
+                .modules
+                .get_by_source(&ModuleSource::file(&path))
+                .unwrap()
+                .load_state(),
             LoadState::Unloaded
         );
     }
@@ -2338,9 +2437,15 @@ mod tests {
     fn nested_calls_error_captures_stack_trace_innermost_first() {
         let mut vm = Vm::new();
         let other_mod = ModuleSource::internal(symbol!("other"));
-        vm.eval_str_in(other_mod.clone(), "(define (boom) (/ 1 0))")
+        vm.eval_str_in(&other_mod, "(define (boom) (/ 1 0))")
             .unwrap();
-        let boom = vm.module(&other_mod).unwrap().get(symbol!("boom")).unwrap();
+        let boom = vm
+            .heap()
+            .modules
+            .get_by_source(&other_mod)
+            .unwrap()
+            .get(symbol!("boom"))
+            .unwrap();
         vm.heap
             .modules
             .get_or_create(&ModuleSource::USER)
@@ -2405,7 +2510,7 @@ mod tests {
         )
         .unwrap();
         let outer = vm.eval_str("outer").unwrap();
-        let err = vm.eval(outer, []).unwrap_err();
+        let err = vm.call(outer, []).unwrap_err();
         assert_eq!(err.kind, VmErrorKind::DivisionByZero);
         assert_eq!(
             err.stack_trace.frames(),
@@ -2502,10 +2607,8 @@ mod tests {
     fn set_inside_function_mutates_defining_module_not_caller_module() {
         let mut vm = Vm::new();
         let mod_a = ModuleSource::internal(symbol!("mod_a"));
-        vm.eval_str_in(mod_a.clone(), "(define x 1)").unwrap();
-        let set_x = vm
-            .eval_str_in(mod_a.clone(), "(lambda (v) (set! x v))")
-            .unwrap();
+        vm.eval_str_in(&mod_a, "(define x 1)").unwrap();
+        let set_x = vm.eval_str_in(&mod_a, "(lambda (v) (set! x v))").unwrap();
         let set_x_sym = vm.heap_mut().symbols.intern("set-x");
         vm.heap
             .modules
@@ -2518,7 +2621,11 @@ mod tests {
             Ok(Val::Int(100))
         );
         assert_eq!(
-            vm.module(&mod_a).unwrap().get(symbol!("x")),
+            vm.heap()
+                .modules
+                .get_by_source(&mod_a)
+                .unwrap()
+                .get(symbol!("x")),
             Some(Val::Int(42))
         );
     }
@@ -2749,7 +2856,76 @@ mod tests {
                     )
                     .unwrap(),
             );
-            assert_vm_err!(vm.eval(func, []), VmErrorKind::InvalidBytecode);
+            assert_vm_err!(vm.call(func, []), VmErrorKind::InvalidBytecode);
         }
+    }
+
+    #[test]
+    fn default_vm_includes_builtins_while_empty_vm_does_not() {
+        let mut default_vm = Vm::default();
+        assert_eq!(default_vm.eval_str("(+ 1 2)"), Ok(Val::Int(3)));
+
+        let mut empty_vm = Vm::empty();
+        assert_vm_err!(
+            empty_vm.eval_str("(+ 1 2)"),
+            matches VmErrorKind::SymbolNotFound { .. }
+        );
+    }
+
+    #[test]
+    fn define_and_get_manage_inline_and_interned_bindings() {
+        let mut vm = Vm::new();
+        let custom_mod = ModuleSource::internal(symbol!("custom"));
+        let long_name = "a-very-long-binding-name";
+
+        assert_eq!(vm.get(&custom_mod, "x"), None);
+        assert_eq!(vm.get(&custom_mod, long_name), None);
+
+        assert_eq!(vm.define(&custom_mod, "x", Val::Int(10)), None);
+        assert_eq!(vm.define(&custom_mod, long_name, Val::Int(20)), None);
+        assert_eq!(vm.get(&custom_mod, "x"), Some(Val::Int(10)));
+        assert_eq!(vm.get(&custom_mod, long_name), Some(Val::Int(20)));
+        assert_eq!(
+            vm.define(&custom_mod, "x", Val::Int(99)),
+            Some(Val::Int(10))
+        );
+        assert_eq!(
+            vm.eval_str_in(&custom_mod, "(+ x a-very-long-binding-name)"),
+            Ok(Val::Int(119))
+        );
+    }
+
+    #[test]
+    fn register_module_makes_custom_module_importable_and_replaces_existing() {
+        let mut vm = Vm::new();
+        let source = ModuleSource::internal(symbol!("host"));
+        let sym = vm.heap_mut().symbols.intern("version");
+        vm.register_module(Module::with_values(source.clone(), [(sym, Val::Int(1))]));
+
+        assert_eq!(vm.eval_str("(import host) host.version"), Ok(Val::Int(1)));
+
+        vm.register_module(Module::with_values(source, [(sym, Val::Int(2))]));
+        assert_eq!(vm.eval_str("host.version"), Ok(Val::Int(2)));
+    }
+
+    #[test]
+    fn compile_and_compile_in_defer_execution_until_called() {
+        let mut vm = Vm::new();
+        vm.eval_str("(define counter 0)").unwrap();
+
+        let compiled = vm.compile("(set! counter (+ counter 1)) counter").unwrap();
+        assert_eq!(vm.get(&ModuleSource::USER, "counter"), Some(Val::Int(0)));
+        assert_eq!(vm.call(compiled, []), Ok(Val::Int(1)));
+        assert_eq!(vm.call(compiled, []), Ok(Val::Int(2)));
+
+        let custom_mod = ModuleSource::internal(symbol!("mod"));
+        vm.define(&custom_mod, "base", Val::Int(40));
+        let compiled_in = vm.compile_in(&custom_mod, "(+ base 2)").unwrap();
+        assert_eq!(vm.call(compiled_in, []), Ok(Val::Int(42)));
+
+        assert_vm_err!(
+            vm.compile("(define 123 456)"),
+            matches VmErrorKind::ParseError { .. }
+        );
     }
 }

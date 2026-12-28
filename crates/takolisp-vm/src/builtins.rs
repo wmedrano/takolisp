@@ -180,10 +180,7 @@ mod tests {
                 let doc = vm
                     .eval_str(&format!("(meta.docstring '{module} '{})", func.name()))
                     .unwrap();
-                assert_eq!(
-                    doc.try_as_smol_str(&vm.heap().strings).unwrap(),
-                    func.docstring()
-                );
+                assert_eq!(doc.try_as_smol_str(vm.heap()).unwrap(), func.docstring());
             }
         }
     }

@@ -137,11 +137,11 @@ mod tests {
         let default_doc = vm.eval_str("(import meta) (meta.docstring +)").unwrap();
         let alias_doc = vm.eval_str("(import meta as m) (m.docstring +)").unwrap();
         assert_eq!(
-            default_doc.try_as_smol_str(&vm.heap().strings).unwrap(),
+            default_doc.try_as_smol_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
         assert_eq!(
-            alias_doc.try_as_smol_str(&vm.heap().strings).unwrap(),
+            alias_doc.try_as_smol_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
     }
@@ -156,20 +156,20 @@ mod tests {
         let mut vm = Vm::new();
         let plus_doc = vm.eval_str("(import meta) (meta.docstring +)").unwrap();
         assert_eq!(
-            plus_doc.try_as_smol_str(&vm.heap().strings).unwrap(),
+            plus_doc.try_as_smol_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
 
         let self_doc = vm.eval_str("(meta.docstring meta.docstring)").unwrap();
         assert_eq!(
-            self_doc.try_as_smol_str(&vm.heap().strings).unwrap(),
+            self_doc.try_as_smol_str(vm.heap()).unwrap(),
             DOCSTRING_FN.docstring()
         );
 
         let empty_doc = DOCSTRING_FN
             .eval(vm.heap_mut(), &[Val::NativeFunction(&EMPTY_DOC_FN)])
             .unwrap();
-        assert_eq!(empty_doc.try_as_smol_str(&vm.heap().strings).unwrap(), "");
+        assert_eq!(empty_doc.try_as_smol_str(vm.heap()).unwrap(), "");
     }
 
     #[test]
@@ -191,7 +191,7 @@ mod tests {
             "(meta.docstring add1)",
         ] {
             let doc = vm.eval_str(expr).unwrap();
-            assert_eq!(doc.try_as_smol_str(&vm.heap().strings).unwrap(), "");
+            assert_eq!(doc.try_as_smol_str(vm.heap()).unwrap(), "");
         }
     }
 
@@ -208,7 +208,7 @@ mod tests {
             "(meta.docstring (vec 1))",
         ] {
             let doc = vm.eval_str(expr).unwrap();
-            assert_eq!(doc.try_as_smol_str(&vm.heap().strings).unwrap(), "");
+            assert_eq!(doc.try_as_smol_str(vm.heap()).unwrap(), "");
         }
     }
 
@@ -245,9 +245,9 @@ mod tests {
         std::fs::write(&path_b, "(define b 2)").unwrap();
 
         let mut vm = Vm::new();
-        vm.eval_str_in(ModuleSource::internal(symbol!("zeta")), "(define z 1)")
+        vm.eval_str_in(&ModuleSource::internal(symbol!("zeta")), "(define z 1)")
             .unwrap();
-        vm.eval_str_in(ModuleSource::internal(symbol!("alpha")), "(define a 1)")
+        vm.eval_str_in(&ModuleSource::internal(symbol!("alpha")), "(define a 1)")
             .unwrap();
 
         let escaped_a = escape_path(&path_a);
@@ -399,13 +399,13 @@ mod tests {
 
         let plus_doc = vm.eval_str("(meta.docstring 'global '+)").unwrap();
         assert_eq!(
-            plus_doc.try_as_smol_str(&vm.heap().strings).unwrap(),
+            plus_doc.try_as_smol_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
 
         let self_doc = vm.eval_str("(meta.docstring 'meta 'docstring)").unwrap();
         assert_eq!(
-            self_doc.try_as_smol_str(&vm.heap().strings).unwrap(),
+            self_doc.try_as_smol_str(vm.heap()).unwrap(),
             DOCSTRING_FN.docstring()
         );
 
@@ -413,7 +413,7 @@ mod tests {
             let doc = vm
                 .eval_str(&format!("(meta.docstring 'user '{name})"))
                 .unwrap();
-            assert_eq!(doc.try_as_smol_str(&vm.heap().strings).unwrap(), "");
+            assert_eq!(doc.try_as_smol_str(vm.heap()).unwrap(), "");
         }
     }
 
@@ -449,32 +449,14 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
 
+        assert_eq!(int_norm.unwrap().try_as_smol_str(vm.heap()).unwrap(), "");
+        assert_eq!(fn_unnorm.unwrap().try_as_smol_str(vm.heap()).unwrap(), "");
         assert_eq!(
-            int_norm
-                .unwrap()
-                .try_as_smol_str(&vm.heap().strings)
-                .unwrap(),
-            ""
-        );
-        assert_eq!(
-            fn_unnorm
-                .unwrap()
-                .try_as_smol_str(&vm.heap().strings)
-                .unwrap(),
-            ""
-        );
-        assert_eq!(
-            plus_norm
-                .unwrap()
-                .try_as_smol_str(&vm.heap().strings)
-                .unwrap(),
+            plus_norm.unwrap().try_as_smol_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
         assert_eq!(
-            plus_unnorm
-                .unwrap()
-                .try_as_smol_str(&vm.heap().strings)
-                .unwrap(),
+            plus_unnorm.unwrap().try_as_smol_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
     }
@@ -493,10 +475,10 @@ mod tests {
 
         vm.eval_str("(define + 99)").unwrap();
         let user_plus = vm.eval_str("(meta.docstring 'user '+)").unwrap();
-        assert_eq!(user_plus.try_as_smol_str(&vm.heap().strings).unwrap(), "");
+        assert_eq!(user_plus.try_as_smol_str(vm.heap()).unwrap(), "");
         let global_plus = vm.eval_str("(meta.docstring 'global '+)").unwrap();
         assert_eq!(
-            global_plus.try_as_smol_str(&vm.heap().strings).unwrap(),
+            global_plus.try_as_smol_str(vm.heap()).unwrap(),
             PLUS_FN.docstring()
         );
     }
@@ -565,7 +547,7 @@ mod tests {
         let escaped = escape_path(&path);
 
         let mut vm = Vm::new();
-        vm.eval_str_in(ModuleSource::file("lib/unloaded.tl"), "(define x 1)")
+        vm.eval_str_in(&ModuleSource::file("lib/unloaded.tl"), "(define x 1)")
             .unwrap();
         let import_res = vm.eval_str(&format!(r#"(import "{escaped}" as bad)"#));
         let mods = vm.eval_str("(import meta) (meta.modules)").unwrap();

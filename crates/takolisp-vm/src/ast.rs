@@ -553,7 +553,7 @@ impl AstKind {
             }
             SExprKind::Const(val @ (Val::EmptyString | Val::String(_))) => {
                 let path = val
-                    .try_as_smol_str(&heap.strings)
+                    .try_as_smol_str(heap)
                     .map_err(|_| AstBuilderError {
                         kind: AstBuilderErrorKind::InvalidHandle,
                         span: target_expr.span,

@@ -31,7 +31,7 @@ pub(crate) fn register(heap: &mut Heap) -> Module {
 
 fn read_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [path_val] = exact_args::<1>(args)?;
-    let path = path_val.try_as_smol_str(&heap.strings)?;
+    let path = path_val.try_as_smol_str(heap)?;
     let contents = std::fs::read_to_string(path.as_str()).map_err(|err| {
         VmErrorKind::IoError(IoError::ReadFile {
             path: PathBuf::from(path.as_str()),
@@ -43,8 +43,8 @@ fn read_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 fn write_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [path_val, content_val] = exact_args::<2>(args)?;
-    let path = path_val.try_as_smol_str(&heap.strings)?;
-    let content = content_val.try_as_smol_str(&heap.strings)?;
+    let path = path_val.try_as_smol_str(heap)?;
+    let content = content_val.try_as_smol_str(heap)?;
     std::fs::write(path.as_str(), content.as_str()).map_err(|err| {
         VmErrorKind::IoError(IoError::WriteFile {
             path: PathBuf::from(path.as_str()),
@@ -56,7 +56,7 @@ fn write_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 fn mkdir_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [path_val] = exact_args::<1>(args)?;
-    let path = path_val.try_as_smol_str(&heap.strings)?;
+    let path = path_val.try_as_smol_str(heap)?;
     std::fs::create_dir_all(path.as_str()).map_err(|err| {
         VmErrorKind::IoError(IoError::CreateDir {
             path: PathBuf::from(path.as_str()),
@@ -93,10 +93,7 @@ mod tests {
 
         assert_eq!(write_res, Ok(Val::Undefined));
         assert_eq!(
-            read_res
-                .unwrap()
-                .try_as_smol_str(&vm.heap().strings)
-                .unwrap(),
+            read_res.unwrap().try_as_smol_str(vm.heap()).unwrap(),
             "hello"
         );
     }
@@ -118,10 +115,7 @@ mod tests {
 
         assert_eq!(write_res, Ok(Val::Undefined));
         assert_eq!(
-            read_res
-                .unwrap()
-                .try_as_smol_str(&vm.heap().strings)
-                .unwrap(),
+            read_res.unwrap().try_as_smol_str(vm.heap()).unwrap(),
             expected
         );
     }
@@ -144,10 +138,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         assert_eq!(
-            read_res
-                .unwrap()
-                .try_as_smol_str(&vm.heap().strings)
-                .unwrap(),
+            read_res.unwrap().try_as_smol_str(vm.heap()).unwrap(),
             "short"
         );
     }

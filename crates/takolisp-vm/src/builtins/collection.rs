@@ -284,7 +284,7 @@ fn concat_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         Val::Vec(first_handle) => {
             let mut result = heap.vecs.get(*first_handle)?.clone();
             for arg in rest {
-                let vec = arg.try_as_vec(&heap.vecs)?;
+                let vec = arg.try_as_vec(heap)?;
                 result.extend(vec.iter().cloned());
             }
             Ok(heap.alloc_vec(result)?)

@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use takolisp_vm::{Val, Vm};
+use takolisp_vm::{ModuleSource, Val, Vm};
 
 /// Stress tests heavy bytecode call/return overhead, branching (`if`), local
 /// lookups, arithmetic (`+`, `-`, `<`), and frequent shallow stack churn
@@ -17,11 +17,11 @@ fn bench_fib(c: &mut Criterion) {
         ",
     )
     .unwrap();
-    let fib = vm.eval_str("fib").unwrap();
-    assert_eq!(vm.eval(fib, [Val::Int(20)]), Ok(Val::Int(6765)));
+    let fib = vm.get(&ModuleSource::USER, "fib").unwrap();
+    assert_eq!(vm.call(fib, [Val::Int(20)]), Ok(Val::Int(6765)));
 
     c.bench_function("fib_20", |b| {
-        b.iter(|| black_box(vm.eval(fib, [Val::Int(black_box(20))]).unwrap()));
+        b.iter(|| black_box(vm.call(fib, [Val::Int(black_box(20))]).unwrap()));
     });
 }
 
@@ -38,16 +38,16 @@ fn bench_recursive_sum(c: &mut Criterion) {
         ",
     )
     .unwrap();
-    let sum = vm.eval_str("sum").unwrap();
+    let sum = vm.get(&ModuleSource::USER, "sum").unwrap();
     assert_eq!(
-        vm.eval(sum, [Val::Int(1000), Val::Int(0)]),
+        vm.call(sum, [Val::Int(1000), Val::Int(0)]),
         Ok(Val::Int(500_500))
     );
 
     c.bench_function("sum_recursive_1000", |b| {
         b.iter(|| {
             black_box(
-                vm.eval(sum, [Val::Int(black_box(1000)), Val::Int(0)])
+                vm.call(sum, [Val::Int(black_box(1000)), Val::Int(0)])
                     .unwrap(),
             )
         });
@@ -69,11 +69,11 @@ fn bench_list_churn(c: &mut Criterion) {
         "#,
     )
     .unwrap();
-    let churn = vm.eval_str("churn").unwrap();
-    assert_eq!(vm.eval(churn, [Val::Int(500)]), Ok(Val::Nil));
+    let churn = vm.get(&ModuleSource::USER, "churn").unwrap();
+    assert_eq!(vm.call(churn, [Val::Int(500)]), Ok(Val::Nil));
 
     c.bench_function("list_churn_500", |b| {
-        b.iter(|| black_box(vm.eval(churn, [Val::Int(black_box(500))]).unwrap()));
+        b.iter(|| black_box(vm.call(churn, [Val::Int(black_box(500))]).unwrap()));
     });
 }
 
@@ -92,11 +92,11 @@ fn bench_vec_churn(c: &mut Criterion) {
         "#,
     )
     .unwrap();
-    let churn = vm.eval_str("churn").unwrap();
-    assert_eq!(vm.eval(churn, [Val::Int(500)]), Ok(Val::Nil));
+    let churn = vm.get(&ModuleSource::USER, "churn").unwrap();
+    assert_eq!(vm.call(churn, [Val::Int(500)]), Ok(Val::Nil));
 
     c.bench_function("vec_churn_500", |b| {
-        b.iter(|| black_box(vm.eval(churn, [Val::Int(black_box(500))]).unwrap()));
+        b.iter(|| black_box(vm.call(churn, [Val::Int(black_box(500))]).unwrap()));
     });
 }
 
@@ -120,18 +120,18 @@ fn bench_string_churn(c: &mut Criterion) {
         "#,
     )
     .unwrap();
-    let churn = vm.eval_str("churn").unwrap();
+    let churn = vm.get(&ModuleSource::USER, "churn").unwrap();
     // For n in 1..=500: (len s) is 17 (9x), 18 (90x), 19 (401x) => 9392;
     // (len (last parts)) is 4 (500x) => 2000; total = 11392.
     assert_eq!(
-        vm.eval(churn, [Val::Int(500), Val::Int(0)]),
+        vm.call(churn, [Val::Int(500), Val::Int(0)]),
         Ok(Val::Int(11_392))
     );
 
     c.bench_function("string_churn_500", |b| {
         b.iter(|| {
             black_box(
-                vm.eval(churn, [Val::Int(black_box(500)), Val::Int(0)])
+                vm.call(churn, [Val::Int(black_box(500)), Val::Int(0)])
                     .unwrap(),
             )
         });
@@ -154,16 +154,16 @@ fn bench_short_circuit(c: &mut Criterion) {
         ",
     )
     .unwrap();
-    let logic = vm.eval_str("logic").unwrap();
+    let logic = vm.get(&ModuleSource::USER, "logic").unwrap();
     assert_eq!(
-        vm.eval(logic, [Val::Int(500), Val::Int(0)]),
+        vm.call(logic, [Val::Int(500), Val::Int(0)]),
         Ok(Val::Int(499))
     );
 
     c.bench_function("short_circuit_500", |b| {
         b.iter(|| {
             black_box(
-                vm.eval(logic, [Val::Int(black_box(500)), Val::Int(0)])
+                vm.call(logic, [Val::Int(black_box(500)), Val::Int(0)])
                     .unwrap(),
             )
         });
@@ -190,18 +190,18 @@ fn bench_closure_churn(c: &mut Criterion) {
         ",
     )
     .unwrap();
-    let run = vm.eval_str("run").unwrap();
+    let run = vm.get(&ModuleSource::USER, "run").unwrap();
     // Each iteration adds (2n + 5) + (2n + 6) + (2n + 7) = 6n + 18;
     // sum_{n=1}^{500} (6n + 18) = 3 * 500 * 501 + 9000 = 760_500.
     assert_eq!(
-        vm.eval(run, [Val::Int(500), Val::Int(0)]),
+        vm.call(run, [Val::Int(500), Val::Int(0)]),
         Ok(Val::Int(760_500))
     );
 
     c.bench_function("closure_churn_500", |b| {
         b.iter(|| {
             black_box(
-                vm.eval(run, [Val::Int(black_box(500)), Val::Int(0)])
+                vm.call(run, [Val::Int(black_box(500)), Val::Int(0)])
                     .unwrap(),
             )
         });

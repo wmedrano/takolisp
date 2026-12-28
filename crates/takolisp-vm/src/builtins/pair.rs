@@ -69,26 +69,26 @@ fn cons_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 
 fn car_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val] = exact_args::<1>(args)?;
-    let pair = pair_val.try_as_pair(&heap.pairs)?;
+    let pair = pair_val.try_as_pair(heap)?;
     Ok(pair.car)
 }
 
 fn cdr_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val] = exact_args::<1>(args)?;
-    let pair = pair_val.try_as_pair(&heap.pairs)?;
+    let pair = pair_val.try_as_pair(heap)?;
     Ok(pair.cdr)
 }
 
 fn set_car_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val, value] = exact_args::<2>(args)?;
-    let pair = pair_val.try_as_pair_mut(&mut heap.pairs)?;
+    let pair = pair_val.try_as_pair_mut(heap)?;
     pair.car = *value;
     Ok(*pair_val)
 }
 
 fn set_cdr_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [pair_val, value] = exact_args::<2>(args)?;
-    let pair = pair_val.try_as_pair_mut(&mut heap.pairs)?;
+    let pair = pair_val.try_as_pair_mut(heap)?;
     pair.cdr = *value;
     Ok(*pair_val)
 }

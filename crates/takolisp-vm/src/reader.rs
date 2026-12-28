@@ -334,7 +334,7 @@ mod tests {
     fn read_string(source: &str) -> String {
         let mut heap = Heap::default();
         let val = read_one_with(source, &mut heap).unwrap().unwrap();
-        val.try_as_smol_str(&heap.strings)
+        val.try_as_smol_str(&heap)
             .unwrap_or_else(|_| panic!("expected string for {source}"))
             .to_string()
     }

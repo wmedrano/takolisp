@@ -358,11 +358,11 @@ mod tests {
             Ok(Val::Symbol(Symbol::FN))
         );
         assert_eq!(
-            vm.eval(Val::NativeFunction(&TYPE_OF_FN), [Val::Undefined]),
+            vm.call(Val::NativeFunction(&TYPE_OF_FN), [Val::Undefined]),
             Ok(Val::Symbol(Symbol::UNDEFINED))
         );
         assert_eq!(
-            vm.eval(
+            vm.call(
                 Val::NativeFunction(&TYPE_OF_FN),
                 [Val::Keyword(crate::symbol!("foo"))]
             ),
@@ -392,9 +392,7 @@ mod tests {
         let mut vm = Vm::new();
         let empty = vm.eval_str("(str)").unwrap();
         assert_eq!(
-            empty
-                .try_as_smol_str(&vm.heap().strings)
-                .map(SmolStr::as_str),
+            empty.try_as_smol_str(vm.heap()).map(SmolStr::as_str),
             Ok("")
         );
         let Val::String(formatted_handle) = vm

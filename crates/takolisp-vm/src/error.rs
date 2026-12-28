@@ -707,15 +707,10 @@ mod tests {
     fn vm_error_displays_rust_style_stack_trace() {
         let mut vm = Vm::new();
         let math_mod = crate::ModuleSource::file("lib/math.tl");
-        vm.eval_str_in(math_mod.clone(), "(define (boom) (/ 1 0))")
+        vm.eval_str_in(&math_mod, "(define (boom) (/ 1 0))")
             .unwrap();
-        let boom_sym = symbol!("boom");
-        let boom = vm.module(&math_mod).unwrap().get(boom_sym).unwrap();
-        vm.heap
-            .modules
-            .get_or_create(&crate::ModuleSource::USER)
-            .1
-            .insert(boom_sym, boom);
+        let boom = vm.get(&math_mod, "boom").unwrap();
+        vm.define(&crate::ModuleSource::USER, "boom", boom);
 
         let err = vm
             .eval_str(
