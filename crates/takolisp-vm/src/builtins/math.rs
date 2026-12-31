@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::{
     Handle, Heap, Map, Pair,
     builtins::exact_args,
-    error::VmErrorKind,
+    error::{OptionExt, VmErrorKind},
     val::{Val, ValRepr, function::NativeFunction},
 };
 
@@ -127,16 +127,15 @@ fn number_as_float(value: &Val) -> Result<f64, VmErrorKind> {
 }
 
 fn minus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
-    let (first, rest) = args.split_first().ok_or_else(|| {
-        std::hint::cold_path();
-        VmErrorKind::MissingArgument
-    })?;
+    let (first, rest) = args
+        .split_first()
+        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
     if rest.is_empty() {
         return match first.repr() {
-            ValRepr::Int(value) => value.checked_neg().map(Val::int).ok_or_else(|| {
-                std::hint::cold_path();
-                VmErrorKind::IntegerOverflow
-            }),
+            ValRepr::Int(value) => value
+                .checked_neg()
+                .map(Val::int)
+                .ok_or_cold(|| VmErrorKind::IntegerOverflow),
             _ => Ok(Val::float(-number_as_float(first)?)),
         };
     }
@@ -144,12 +143,10 @@ fn minus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut difference = *first;
     for arg in rest {
         difference = match (difference.repr(), arg.repr()) {
-            (ValRepr::Int(lhs), ValRepr::Int(rhs)) => {
-                lhs.checked_sub(rhs).map(Val::int).ok_or_else(|| {
-                    std::hint::cold_path();
-                    VmErrorKind::IntegerOverflow
-                })?
-            }
+            (ValRepr::Int(lhs), ValRepr::Int(rhs)) => lhs
+                .checked_sub(rhs)
+                .map(Val::int)
+                .ok_or_cold(|| VmErrorKind::IntegerOverflow)?,
             _ => Val::float(number_as_float(&difference)? - number_as_float(arg)?),
         };
     }
@@ -160,12 +157,10 @@ fn multiply_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let mut product = Val::int(1);
     for arg in args {
         product = match (product.repr(), arg.repr()) {
-            (ValRepr::Int(lhs), ValRepr::Int(rhs)) => {
-                lhs.checked_mul(rhs).map(Val::int).ok_or_else(|| {
-                    std::hint::cold_path();
-                    VmErrorKind::IntegerOverflow
-                })?
-            }
+            (ValRepr::Int(lhs), ValRepr::Int(rhs)) => lhs
+                .checked_mul(rhs)
+                .map(Val::int)
+                .ok_or_cold(|| VmErrorKind::IntegerOverflow)?,
             _ => Val::float(number_as_float(&product)? * number_as_float(arg)?),
         };
     }
@@ -173,10 +168,9 @@ fn multiply_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 }
 
 fn divide_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
-    let (first, rest) = args.split_first().ok_or_else(|| {
-        std::hint::cold_path();
-        VmErrorKind::MissingArgument
-    })?;
+    let (first, rest) = args
+        .split_first()
+        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
     let first_float = number_as_float(first)?;
     if rest.is_empty() {
         if first_float == 0.0 {
@@ -203,10 +197,9 @@ fn mod_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             if b == 0 {
                 return Err(VmErrorKind::DivisionByZero);
             }
-            let remainder = a.checked_rem(b).ok_or_else(|| {
-                std::hint::cold_path();
-                VmErrorKind::IntegerOverflow
-            })?;
+            let remainder = a
+                .checked_rem(b)
+                .ok_or_cold(|| VmErrorKind::IntegerOverflow)?;
             let floored_mod = if (remainder > 0 && b < 0) || (remainder < 0 && b > 0) {
                 remainder + b
             } else {
@@ -234,10 +227,10 @@ fn mod_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 fn abs_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     let [val] = exact_args::<1>(args)?;
     match val.repr() {
-        ValRepr::Int(n) => n.checked_abs().map(Val::int).ok_or_else(|| {
-            std::hint::cold_path();
-            VmErrorKind::IntegerOverflow
-        }),
+        ValRepr::Int(n) => n
+            .checked_abs()
+            .map(Val::int)
+            .ok_or_cold(|| VmErrorKind::IntegerOverflow),
         ValRepr::Float(x) => Ok(Val::float(x.abs())),
         _ => Err(VmErrorKind::InvalidType {
             expected: "number",
@@ -251,10 +244,9 @@ fn extremum_fn(
     int_better: fn(i64, i64) -> bool,
     float_better: fn(f64, f64) -> bool,
 ) -> Result<Val, VmErrorKind> {
-    let (mut best, rest) = args.split_first().ok_or_else(|| {
-        std::hint::cold_path();
-        VmErrorKind::MissingArgument
-    })?;
+    let (mut best, rest) = args
+        .split_first()
+        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
     let mut best_float = number_as_float(best)?;
 
     for current in rest {
@@ -285,10 +277,9 @@ fn compare_numbers(
     int_cmp: fn(i64, i64) -> bool,
     float_cmp: fn(f64, f64) -> bool,
 ) -> Result<Val, VmErrorKind> {
-    let (mut previous, rest) = args.split_first().ok_or_else(|| {
-        std::hint::cold_path();
-        VmErrorKind::MissingArgument
-    })?;
+    let (mut previous, rest) = args
+        .split_first()
+        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
     let mut previous_float = number_as_float(previous)?;
     let mut result = true;
 
@@ -484,10 +475,9 @@ fn vals_equal(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
 }
 
 fn all_vals_equal(heap: &Heap, args: &[Val]) -> Result<bool, VmErrorKind> {
-    let (first, rest) = args.split_first().ok_or_else(|| {
-        std::hint::cold_path();
-        VmErrorKind::MissingArgument
-    })?;
+    let (first, rest) = args
+        .split_first()
+        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
     for arg in rest {
         if !vals_equal(heap, first, arg)? {
             return Ok(false);

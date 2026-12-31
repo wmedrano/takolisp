@@ -1,7 +1,7 @@
 use crate::{
     Heap, Module, ModuleSource,
     builtins::exact_args,
-    error::VmErrorKind,
+    error::{OptionExt, VmErrorKind},
     val::{Val, function::NativeFunction},
 };
 
@@ -41,10 +41,7 @@ pub(crate) fn checked_index(index: i64, len: usize) -> Result<usize, VmErrorKind
     usize::try_from(index)
         .ok()
         .filter(|&i| i < len)
-        .ok_or_else(|| {
-            std::hint::cold_path();
-            VmErrorKind::IndexOutOfBounds { index, len }
-        })
+        .ok_or_cold(|| VmErrorKind::IndexOutOfBounds { index, len })
 }
 
 fn vec_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
@@ -52,10 +49,9 @@ fn vec_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 }
 
 fn push_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
-    let (vec_val, items) = args.split_first().ok_or_else(|| {
-        std::hint::cold_path();
-        VmErrorKind::MissingArgument
-    })?;
+    let (vec_val, items) = args
+        .split_first()
+        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
     if items.is_empty() {
         return Err(VmErrorKind::MissingArgument);
     }

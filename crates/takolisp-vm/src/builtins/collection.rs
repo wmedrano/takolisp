@@ -1,7 +1,7 @@
 use crate::{
     Heap, Pair, Slab,
     builtins::{exact_args, vec::checked_index},
-    error::VmErrorKind,
+    error::{OptionExt, VmErrorKind},
     val::{ShortStr, Val, ValRepr, function::NativeFunction},
 };
 
@@ -249,20 +249,19 @@ fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         ValRepr::ShortString(_) | ValRepr::String(_) => {
             let text = collection.try_as_str(heap)?;
             let byte_offset = checked_index(index, text.len())?;
-            let Some(tail) = text.get(byte_offset..) else {
-                std::hint::cold_path();
-                return Err(VmErrorKind::InvalidValue {
+            let tail = text
+                .get(byte_offset..)
+                .ok_or_cold(|| VmErrorKind::InvalidValue {
                     expected: "UTF-8 character boundary",
                     actual: Val::int(index),
-                });
-            };
-            let ch = tail.chars().next().ok_or_else(|| {
-                std::hint::cold_path();
-                VmErrorKind::IndexOutOfBounds {
+                })?;
+            let ch = tail
+                .chars()
+                .next()
+                .ok_or_cold(|| VmErrorKind::IndexOutOfBounds {
                     index,
                     len: text.len(),
-                }
-            })?;
+                })?;
             let ch_short = ShortStr::try_new(&tail[..ch.len_utf8()]).unwrap();
             Ok(Val::short_string(ch_short))
         }

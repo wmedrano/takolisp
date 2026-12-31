@@ -3,7 +3,7 @@ use smol_str::{SmolStr, SmolStrBuilder};
 use crate::{
     Heap, Module, ModuleSource,
     builtins::{collection::try_for_each_list_elem, exact_args},
-    error::VmErrorKind,
+    error::{OptionExt, VmErrorKind},
     val::{ShortStr, Val, ValRepr, function::NativeFunction},
 };
 
@@ -55,10 +55,7 @@ fn checked_slice_bound(index: i64, len: usize) -> Result<usize, VmErrorKind> {
     usize::try_from(index)
         .ok()
         .filter(|&i| i <= len)
-        .ok_or_else(|| {
-            std::hint::cold_path();
-            VmErrorKind::IndexOutOfBounds { index, len }
-        })
+        .ok_or_cold(|| VmErrorKind::IndexOutOfBounds { index, len })
 }
 
 fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

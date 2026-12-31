@@ -3,7 +3,7 @@ use smol_str::SmolStr;
 use crate::{
     Heap, Module, ModuleSource, Slab,
     builtins::exact_args,
-    error::VmErrorKind,
+    error::{OptionExt, VmErrorKind},
     val::{Symbol, Val, ValRepr, function::NativeFunction},
 };
 
@@ -69,11 +69,13 @@ fn docstring_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 .source_to_id(&module_source)
                 .and_then(|id| heap.modules.get(id))
                 .filter(|module| module.is_ready())
-                .ok_or_else(|| VmErrorKind::ModuleNotFound(Some(module_source.clone())))?;
-            let val = module.get(name).ok_or(VmErrorKind::SymbolNotFound {
-                module: module_source,
-                name,
-            })?;
+                .ok_or_cold(|| VmErrorKind::ModuleNotFound(Some(module_source.clone())))?;
+            let val = module
+                .get(name)
+                .ok_or_cold(|| VmErrorKind::SymbolNotFound {
+                    module: module_source,
+                    name,
+                })?;
             function_docstring(heap, &val)?
         }
         _ => return Err(VmErrorKind::TooManyArguments),
@@ -114,7 +116,7 @@ fn bindings_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         .source_to_id(&module_source)
         .and_then(|id| heap.modules.get(id))
         .filter(|module| module.is_ready())
-        .ok_or(VmErrorKind::ModuleNotFound(Some(module_source)))?;
+        .ok_or_cold(|| VmErrorKind::ModuleNotFound(Some(module_source)))?;
     let mut symbols: Vec<Symbol> = module.bindings().map(|(sym, _)| sym).collect();
     symbols.sort_by(|a, b| heap.symbols.resolve(a).cmp(&heap.symbols.resolve(b)));
     Ok(heap.alloc_list(symbols.into_iter().map(Val::symbol))?)

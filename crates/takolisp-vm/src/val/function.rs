@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
 use crate::{
-    Handle, Heap, Module, ModuleSlot, Slab,
+    Handle, Heap, Module, ModuleSlot,
     error::VmErrorKind,
     upvalue::{Upvalue, UpvalueSource},
-    val::{Symbol, Val, ValRepr},
-    vm::CallFrame,
+    val::{Symbol, Val},
 };
 
 pub struct NativeFunction {
@@ -119,43 +118,9 @@ pub struct ClosureFunction {
 impl ClosureFunction {
     pub(crate) fn new(
         bytecode: Handle<BytecodeFunction>,
-        bytecode_functions: &Slab<BytecodeFunction>,
-        closures: &Slab<ClosureFunction>,
-        upvalue_slab: &mut Slab<Upvalue>,
-        call_frame: &mut CallFrame,
-        stack_len: usize,
-    ) -> Result<ClosureFunction, VmErrorKind> {
-        let enclosing_upvalues: &[Handle<Upvalue>] = match call_frame.func_val.repr() {
-            ValRepr::ClosureFunction(closure_handle) => closures
-                .get(closure_handle)
-                .map(|closure| -> &[Handle<Upvalue>] { &closure.upvalues })
-                .unwrap_or(&[]),
-            _ => &[],
-        };
-        let upvalues = bytecode_functions
-            .get(bytecode)?
-            .captures()
-            .iter()
-            .map(|source| match source {
-                UpvalueSource::Local(idx) => {
-                    let absolute_idx = idx
-                        .checked_add(call_frame.stack_start)
-                        .filter(|&i| i < stack_len)
-                        .ok_or_else(|| {
-                            std::hint::cold_path();
-                            VmErrorKind::StackUnderflow
-                        })?;
-                    Ok(call_frame.open_upvalues.open(absolute_idx, upvalue_slab)?)
-                }
-                UpvalueSource::Capture(idx) => {
-                    enclosing_upvalues.get(*idx).cloned().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })
-                }
-            })
-            .collect::<Result<Box<[_]>, VmErrorKind>>()?;
-        Ok(ClosureFunction { bytecode, upvalues })
+        upvalues: Box<[Handle<Upvalue>]>,
+    ) -> Self {
+        Self { bytecode, upvalues }
     }
 }
 

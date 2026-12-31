@@ -59,6 +59,29 @@ impl std::fmt::Display for FormattedVmError<'_> {
     }
 }
 
+pub(crate) trait OptionExt: Sized {
+    type Item;
+
+    fn ok_or_cold<E>(self, f: impl FnOnce() -> E) -> Result<Self::Item, E>;
+
+    #[inline]
+    fn ok_or_underflow(self) -> Result<Self::Item, VmErrorKind> {
+        self.ok_or_cold(|| VmErrorKind::StackUnderflow)
+    }
+}
+
+impl<T> OptionExt for Option<T> {
+    type Item = T;
+
+    #[inline]
+    fn ok_or_cold<E>(self, f: impl FnOnce() -> E) -> Result<T, E> {
+        self.ok_or_else(|| {
+            std::hint::cold_path();
+            f()
+        })
+    }
+}
+
 impl std::fmt::Debug for FormattedVmError<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(self, f)

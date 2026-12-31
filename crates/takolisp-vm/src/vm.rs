@@ -7,11 +7,11 @@ use crate::{
     ast::Ast,
     builtins,
     compiler::Compiler,
-    error::{IoError, StackFrame, StackTrace, VmError, VmErrorKind},
+    error::{IoError, OptionExt, StackFrame, StackTrace, VmError, VmErrorKind},
     gc::GarbageCollector,
     heap::Heap,
-    module::{LoadState, Module, ModuleSource},
-    upvalue::{OpenUpvalues, Upvalue},
+    module::{LoadState, Module, ModuleSlot, ModuleSource},
+    upvalue::{OpenUpvalues, Upvalue, UpvalueSource},
     val::{
         Symbol, Val, ValRepr,
         function::{BytecodeFunction, ClosureFunction, Instruction},
@@ -41,15 +41,15 @@ enum FrameKind {
 }
 
 #[derive(Debug)]
-pub(crate) struct CallFrame {
+struct CallFrame {
     kind: FrameKind,
     return_address: ReturnAddress,
     module: Handle<Module>,
     instructions: Arc<[Instruction]>,
     instruction_idx: usize,
-    pub(crate) stack_start: usize,
-    pub(crate) open_upvalues: OpenUpvalues,
-    pub(crate) func_val: Val,
+    stack_start: usize,
+    open_upvalues: OpenUpvalues,
+    func_val: Val,
 }
 
 impl Default for Vm {
@@ -310,235 +310,171 @@ impl Vm {
         res
     }
 
+    #[inline(never)]
     fn run_loop(&mut self, call_frames: &mut Vec<CallFrame>) -> Result<Val, VmErrorKind> {
         let mut call_frame = call_frames.last_mut().ok_or_underflow()?;
+        enum FrameAction {
+            Eval(usize),
+            EnsureLoaded(Handle<Module>),
+            Return,
+        }
         loop {
-            let instruction = call_frame
-                .instructions
-                .get(call_frame.instruction_idx)
-                .unwrap_or(&Instruction::Return);
-            call_frame.instruction_idx += 1;
-            match instruction {
-                Instruction::PushConst(val) => self.stack.push(*val),
-                Instruction::Define(slot) => {
+            let instructions: &[Instruction] = &call_frame.instructions;
+            let mut instruction_idx = call_frame.instruction_idx;
+            let frame_action: Result<FrameAction, VmErrorKind> = (|| loop {
+                let Some(instruction) = instructions.get(instruction_idx) else {
                     std::hint::cold_path();
-                    let module = self
-                        .heap
-                        .modules
-                        .get_mut(call_frame.module)
-                        .ok_or_else(|| {
-                            std::hint::cold_path();
-                            VmErrorKind::InvalidHandle
-                        })?;
-                    let val = std::mem::take(self.stack.last_mut().ok_or_underflow()?);
-                    let defined = module.define_slot(*slot, val);
-                    if !defined {
+                    return Ok(FrameAction::Return);
+                };
+                instruction_idx += 1;
+                match instruction {
+                    Instruction::PushConst(val) => self.stack.push(*val),
+                    Instruction::Define(slot) => {
                         std::hint::cold_path();
-                        return Err(VmErrorKind::InvalidBytecode);
+                        let module = self
+                            .heap
+                            .modules
+                            .get_mut(call_frame.module)
+                            .ok_or_cold(|| VmErrorKind::InvalidHandle)?;
+                        let val = std::mem::take(self.stack.last_mut().ok_or_underflow()?);
+                        let defined = module.define_slot(*slot, val);
+                        if !defined {
+                            return Err(VmErrorKind::InvalidBytecode);
+                        }
                     }
-                }
-                Instruction::Set(slot) => {
-                    let val = std::mem::take(self.stack.last_mut().ok_or_underflow()?);
-                    let module = self
-                        .heap
-                        .modules
-                        .get_mut(call_frame.module)
-                        .ok_or_else(|| {
-                            std::hint::cold_path();
-                            VmErrorKind::InvalidHandle
-                        })?;
-                    if let Some(dst) = module.get_slot_mut(*slot) {
+                    Instruction::Set(slot) => {
+                        let val = std::mem::take(self.stack.last_mut().ok_or_underflow()?);
+                        let module = self
+                            .heap
+                            .modules
+                            .get_mut(call_frame.module)
+                            .ok_or_cold(|| VmErrorKind::InvalidHandle)?;
+                        let Some(dst) = module.get_slot_mut(*slot) else {
+                            return Err(missing_slot_error(module, *slot));
+                        };
                         *dst = val;
-                    } else {
-                        std::hint::cold_path();
-                        return Err(match module.symbol_for_slot(*slot) {
-                            Some(name) => VmErrorKind::SymbolNotFound {
-                                module: module.source().clone(),
-                                name,
-                            },
-                            None => VmErrorKind::InvalidBytecode,
-                        });
                     }
-                }
-                Instruction::SetLocal(idx) => {
-                    let val = self.stack.pop().ok_or_underflow()?;
-                    let absolute_idx = idx + call_frame.stack_start;
-                    *self.stack.get_mut(absolute_idx).ok_or_underflow()? = val;
-                }
-                Instruction::Lookup(module_handle, slot) => {
-                    let module = self
-                        .heap
-                        .modules
-                        .get(*module_handle)
-                        .ok_or(VmErrorKind::ModuleNotFound(None))?;
-                    let Some(val) = module.get_slot(*slot) else {
-                        std::hint::cold_path();
-                        return Err(match module.symbol_for_slot(*slot) {
-                            Some(name) => VmErrorKind::SymbolNotFound {
-                                module: module.source().clone(),
-                                name,
-                            },
-                            None => VmErrorKind::InvalidBytecode,
-                        });
-                    };
-                    self.stack.push(val);
-                }
-                Instruction::LookupLocal(idx) => {
-                    let absolute_idx = idx + call_frame.stack_start;
-                    let val = self.stack.get(absolute_idx).ok_or_underflow()?;
-                    self.stack.push(*val);
-                }
-                Instruction::LookupUpvalue(upvalue_idx) => {
-                    let ValRepr::ClosureFunction(closure_handle) = call_frame.func_val.repr()
-                    else {
-                        std::hint::cold_path();
-                        return Err(VmErrorKind::StackUnderflow);
-                    };
-                    let closure = self.heap.closure_functions.get(closure_handle)?;
-                    let upvalue_handle = *closure.upvalues.get(*upvalue_idx).ok_or_underflow()?;
-                    let upvalue = self.heap.upvalues.get(upvalue_handle)?;
-                    let val = match upvalue {
-                        Upvalue::Open(stack_idx) => {
-                            *self.stack.get(*stack_idx).ok_or_underflow()?
-                        }
-                        Upvalue::Closed(val) => *val,
-                    };
-                    self.stack.push(val);
-                }
-                Instruction::SetUpvalue(upvalue_idx) => {
-                    let val = std::mem::take(self.stack.last_mut().ok_or_underflow()?);
+                    Instruction::SetLocal(idx) => {
+                        let val = self.stack.pop().ok_or_underflow()?;
+                        let absolute_idx = idx + call_frame.stack_start;
+                        *self.stack.get_mut(absolute_idx).ok_or_underflow()? = val;
+                    }
+                    Instruction::Lookup(module_handle, slot) => {
+                        let module = self
+                            .heap
+                            .modules
+                            .get(*module_handle)
+                            .ok_or_cold(|| VmErrorKind::ModuleNotFound(None))?;
+                        let Some(val) = module.get_slot(*slot) else {
+                            return Err(missing_slot_error(module, *slot));
+                        };
+                        self.stack.push(val);
+                    }
+                    Instruction::LookupLocal(idx) => {
+                        let absolute_idx = idx + call_frame.stack_start;
+                        let val = self.stack.get(absolute_idx).ok_or_underflow()?;
+                        self.stack.push(*val);
+                    }
+                    Instruction::LookupUpvalue(upvalue_idx) => {
+                        let ValRepr::ClosureFunction(closure_handle) = call_frame.func_val.repr()
+                        else {
+                            std::hint::cold_path();
+                            return Err(VmErrorKind::StackUnderflow);
+                        };
+                        let closure = self.heap.closure_functions.get(closure_handle)?;
+                        let upvalue_handle =
+                            *closure.upvalues.get(*upvalue_idx).ok_or_underflow()?;
+                        let upvalue = self.heap.upvalues.get(upvalue_handle)?;
+                        let val = match upvalue {
+                            Upvalue::Open(stack_idx) => {
+                                *self.stack.get(*stack_idx).ok_or_underflow()?
+                            }
+                            Upvalue::Closed(val) => *val,
+                        };
+                        self.stack.push(val);
+                    }
+                    Instruction::SetUpvalue(upvalue_idx) => {
+                        let val = std::mem::take(self.stack.last_mut().ok_or_underflow()?);
 
-                    let ValRepr::ClosureFunction(closure_handle) = call_frame.func_val.repr()
-                    else {
-                        std::hint::cold_path();
-                        return Err(VmErrorKind::StackUnderflow);
-                    };
-                    let closure = self.heap.closure_functions.get(closure_handle)?;
-                    let upvalue_handle = *closure.upvalues.get(*upvalue_idx).ok_or_underflow()?;
-                    let upvalue = self.heap.upvalues.get_mut(upvalue_handle)?;
-                    match upvalue {
-                        Upvalue::Open(stack_idx) => {
-                            let dst = self.stack.get_mut(*stack_idx).ok_or_underflow()?;
-                            *dst = val;
+                        let ValRepr::ClosureFunction(closure_handle) = call_frame.func_val.repr()
+                        else {
+                            std::hint::cold_path();
+                            return Err(VmErrorKind::StackUnderflow);
+                        };
+                        let closure = self.heap.closure_functions.get(closure_handle)?;
+                        let upvalue_handle =
+                            *closure.upvalues.get(*upvalue_idx).ok_or_underflow()?;
+                        let upvalue = self.heap.upvalues.get_mut(upvalue_handle)?;
+                        match upvalue {
+                            Upvalue::Open(stack_idx) => {
+                                let dst = self.stack.get_mut(*stack_idx).ok_or_underflow()?;
+                                *dst = val;
+                            }
+                            Upvalue::Closed(dst) => *dst = val,
+                        };
+                    }
+                    Instruction::Eval(arg_count) => return Ok(FrameAction::Eval(*arg_count)),
+                    Instruction::Pop(count) => {
+                        let new_len = self.stack.len().saturating_sub(*count);
+                        self.stack.truncate(new_len);
+                    }
+                    Instruction::Jump(offset) => {
+                        instruction_idx = instruction_idx
+                            .checked_add_signed(*offset)
+                            .ok_or_cold(|| VmErrorKind::InvalidBytecode)?;
+                    }
+                    Instruction::JumpIfNot(offset) => {
+                        let val = self.stack.pop().ok_or_underflow()?;
+                        if val.is_falsey() {
+                            instruction_idx += *offset;
                         }
-                        Upvalue::Closed(dst) => *dst = val,
-                    };
+                    }
+                    Instruction::JumpIfFalseOrPop(offset) => {
+                        let val = self.stack.last().ok_or_underflow()?;
+                        if val.is_falsey() {
+                            instruction_idx += *offset;
+                        } else {
+                            self.stack.pop();
+                        }
+                    }
+                    Instruction::JumpIfTrueOrPop(offset) => {
+                        let val = self.stack.last().ok_or_underflow()?;
+                        if !val.is_falsey() {
+                            instruction_idx += *offset;
+                        } else {
+                            self.stack.pop();
+                        }
+                    }
+                    Instruction::MakeClosure(bytecode_handle) => {
+                        let closure = self.make_closure(
+                            *bytecode_handle,
+                            call_frame.func_val,
+                            call_frame.stack_start,
+                            &mut call_frame.open_upvalues,
+                        )?;
+                        self.stack.push(closure);
+                    }
+                    Instruction::MarkLoaded(module) => {
+                        std::hint::cold_path();
+                        self.heap
+                            .modules
+                            .get_mut(*module)
+                            .ok_or_cold(|| VmErrorKind::ModuleNotFound(None))?
+                            .set_load_state(LoadState::Ready);
+                    }
+                    Instruction::EnsureLoaded(module_handle) => {
+                        std::hint::cold_path();
+                        return Ok(FrameAction::EnsureLoaded(*module_handle));
+                    }
+                    Instruction::Return => return Ok(FrameAction::Return),
                 }
-                Instruction::Eval(arg_count) => {
-                    let arg_count = *arg_count;
+            })();
+            call_frame.instruction_idx = instruction_idx;
+            match frame_action? {
+                FrameAction::Eval(arg_count) => {
                     call_frame = self.execute_eval(arg_count, call_frames)?;
                 }
-                Instruction::Pop(count) => {
-                    let new_len = self.stack.len().saturating_sub(*count);
-                    self.stack.truncate(new_len);
-                }
-                Instruction::Jump(offset) => {
-                    call_frame.instruction_idx = call_frame
-                        .instruction_idx
-                        .checked_add_signed(*offset)
-                        .ok_or_else(|| {
-                            std::hint::cold_path();
-                            VmErrorKind::InvalidBytecode
-                        })?;
-                }
-                Instruction::JumpIfNot(offset) => {
-                    let val = self.stack.pop().ok_or_underflow()?;
-                    if val.is_falsey() {
-                        call_frame.instruction_idx += *offset;
-                    }
-                }
-                Instruction::JumpIfFalseOrPop(offset) => {
-                    let val = self.stack.last().ok_or_underflow()?;
-                    if val.is_falsey() {
-                        call_frame.instruction_idx += *offset;
-                    } else {
-                        self.stack.pop();
-                    }
-                }
-                Instruction::JumpIfTrueOrPop(offset) => {
-                    let val = self.stack.last().ok_or_underflow()?;
-                    if !val.is_falsey() {
-                        call_frame.instruction_idx += *offset;
-                    } else {
-                        self.stack.pop();
-                    }
-                }
-                Instruction::MakeClosure(bytecode_handle) => {
-                    let closure = ClosureFunction::new(
-                        *bytecode_handle,
-                        &self.heap.bytecode_functions,
-                        &self.heap.closure_functions,
-                        &mut self.heap.upvalues,
-                        call_frame,
-                        self.stack.len(),
-                    )?;
-                    let handle = self.heap.closure_functions.insert(closure)?;
-                    self.stack.push(Val::closure_function(handle));
-                }
-                Instruction::MarkLoaded(module) => {
-                    std::hint::cold_path();
-                    self.heap
-                        .modules
-                        .get_mut(*module)
-                        .ok_or(VmErrorKind::ModuleNotFound(None))?
-                        .set_load_state(LoadState::Ready);
-                }
-                Instruction::EnsureLoaded(module_handle) => {
-                    std::hint::cold_path();
-                    let module = self
-                        .heap
-                        .modules
-                        .get(*module_handle)
-                        .ok_or(VmErrorKind::ModuleNotFound(None))?;
-                    let module_source = module.source().clone();
-                    let ModuleSource::File(ref path) = module_source else {
-                        continue;
-                    };
-                    match module.load_state() {
-                        LoadState::Ready => continue,
-                        LoadState::Loading => {
-                            return Err(VmErrorKind::ModuleLoadError {
-                                path: path.clone(),
-                                error: Box::new(VmErrorKind::CircularImport(path.clone())),
-                            });
-                        }
-                        LoadState::Unloaded => {}
-                    }
-                    let module_handle = *module_handle;
-                    let bytecode = read_file_to_string(path)
-                        .map_err(VmErrorKind::from)
-                        .and_then(|source| self.compile_source_in(&module_source, source, true))
-                        .map_err(|err| VmErrorKind::ModuleLoadError {
-                            path: path.clone(),
-                            error: Box::new(err),
-                        })?;
-                    let locals_count = bytecode.locals_count();
-                    let module = bytecode.module_handle();
-                    let instructions = bytecode.instructions().clone();
-                    let func_val =
-                        Val::bytecode_function(self.heap.bytecode_functions.insert(bytecode)?);
-                    self.heap
-                        .modules
-                        .get_mut(module_handle)
-                        .ok_or(VmErrorKind::ModuleNotFound(None))?
-                        .set_load_state(LoadState::Loading);
-                    let stack_start = self.stack.len();
-                    self.stack
-                        .extend(std::iter::repeat_n(Val::UNDEFINED, locals_count));
-                    let new_call_frame = CallFrame {
-                        kind: FrameKind::ModuleImport,
-                        return_address: ReturnAddress::Discard,
-                        module,
-                        instructions,
-                        instruction_idx: 0,
-                        stack_start,
-                        open_upvalues: OpenUpvalues::default(),
-                        func_val,
-                    };
-                    call_frames.push(new_call_frame);
-                    call_frame = call_frames.last_mut().expect("just pushed a call frame");
-                }
-                Instruction::Return => {
+                FrameAction::Return => {
                     let returning_frame = call_frames.pop().ok_or_underflow()?;
                     returning_frame
                         .open_upvalues
@@ -546,14 +482,121 @@ impl Vm {
                     let return_val = self.stack.pop().ok_or_underflow()?;
                     match returning_frame.return_address {
                         ReturnAddress::Stack(idx) => self.stack[idx] = return_val,
-                        ReturnAddress::Discard => {}
-                        ReturnAddress::Exit => return Ok(return_val),
+                        ReturnAddress::Discard => std::hint::cold_path(),
+                        ReturnAddress::Exit => {
+                            std::hint::cold_path();
+                            return Ok(return_val);
+                        }
                     }
                     self.stack.truncate(returning_frame.stack_start);
                     call_frame = call_frames.last_mut().ok_or_underflow()?;
                 }
+                FrameAction::EnsureLoaded(module_handle) => {
+                    call_frame = self.ensure_loaded(call_frames, module_handle)?
+                }
             }
         }
+    }
+
+    fn make_closure(
+        &mut self,
+        bytecode: Handle<BytecodeFunction>,
+        enclosing_func: Val,
+        stack_start: usize,
+        open_upvalues: &mut OpenUpvalues,
+    ) -> Result<Val, VmErrorKind> {
+        let enclosing_upvalues: &[Handle<Upvalue>] = match enclosing_func.repr() {
+            ValRepr::ClosureFunction(handle) => self
+                .heap
+                .closure_functions
+                .get(handle)
+                .map(|closure| closure.upvalues.as_ref())
+                .unwrap_or(&[]),
+            _ => &[],
+        };
+        let stack_len = self.stack.len();
+        let upvalues = self
+            .heap
+            .bytecode_functions
+            .get(bytecode)?
+            .captures()
+            .iter()
+            .map(|source| match source {
+                UpvalueSource::Local(idx) => {
+                    let absolute_idx = idx
+                        .checked_add(stack_start)
+                        .filter(|&i| i < stack_len)
+                        .ok_or_underflow()?;
+                    Ok(open_upvalues.open(absolute_idx, &mut self.heap.upvalues)?)
+                }
+                UpvalueSource::Capture(idx) => {
+                    enclosing_upvalues.get(*idx).copied().ok_or_underflow()
+                }
+            })
+            .collect::<Result<Box<[_]>, VmErrorKind>>()?;
+        let handle = self
+            .heap
+            .closure_functions
+            .insert(ClosureFunction::new(bytecode, upvalues))?;
+        Ok(Val::closure_function(handle))
+    }
+
+    #[cold]
+    fn ensure_loaded<'a>(
+        &mut self,
+        call_frames: &'a mut Vec<CallFrame>,
+        module_handle: Handle<Module>,
+    ) -> Result<&'a mut CallFrame, VmErrorKind> {
+        let module = self
+            .heap
+            .modules
+            .get(module_handle)
+            .ok_or_cold(|| VmErrorKind::ModuleNotFound(None))?;
+        let module_source = module.source().clone();
+        let ModuleSource::File(ref path) = module_source else {
+            return call_frames.last_mut().ok_or_underflow();
+        };
+        match module.load_state() {
+            LoadState::Ready => return call_frames.last_mut().ok_or_underflow(),
+            LoadState::Loading => {
+                return Err(VmErrorKind::ModuleLoadError {
+                    path: path.clone(),
+                    error: Box::new(VmErrorKind::CircularImport(path.clone())),
+                });
+            }
+            LoadState::Unloaded => {}
+        }
+        let bytecode = read_file_to_string(path)
+            .map_err(VmErrorKind::from)
+            .and_then(|source| self.compile_source_in(&module_source, source, true))
+            .map_err(|err| VmErrorKind::ModuleLoadError {
+                path: path.clone(),
+                error: Box::new(err),
+            })?;
+        let locals_count = bytecode.locals_count();
+        let module = bytecode.module_handle();
+        let instructions = bytecode.instructions().clone();
+        let func_val = Val::bytecode_function(self.heap.bytecode_functions.insert(bytecode)?);
+        self.heap
+            .modules
+            .get_mut(module_handle)
+            .ok_or_cold(|| VmErrorKind::ModuleNotFound(None))?
+            .set_load_state(LoadState::Loading);
+        let stack_start = self.stack.len();
+        self.stack
+            .extend(std::iter::repeat_n(Val::UNDEFINED, locals_count));
+        let new_call_frame = CallFrame {
+            kind: FrameKind::ModuleImport,
+            return_address: ReturnAddress::Discard,
+            module,
+            instructions,
+            instruction_idx: 0,
+            stack_start,
+            open_upvalues: OpenUpvalues::default(),
+            func_val,
+        };
+        call_frames.push(new_call_frame);
+        call_frames.last_mut().ok_or_underflow()
     }
 
     fn execute_eval<'a>(
@@ -561,10 +604,7 @@ impl Vm {
         arg_count: usize,
         call_frames: &'a mut Vec<CallFrame>,
     ) -> Result<&'a mut CallFrame, VmErrorKind> {
-        let stack_start = self.stack.len().checked_sub(arg_count).ok_or_else(|| {
-            std::hint::cold_path();
-            VmErrorKind::StackUnderflow
-        })?;
+        let stack_start = self.stack.len().checked_sub(arg_count).ok_or_underflow()?;
         let func_idx = stack_start.checked_sub(1).ok_or_underflow()?;
         let func_val = self.stack[func_idx];
         let bytecode_function = match func_val.repr() {
@@ -597,7 +637,10 @@ impl Vm {
                     .bytecode_functions
                     .get(closure_function.bytecode)?
             }
-            _ => return Err(VmErrorKind::NotCallable(func_val)),
+            _ => {
+                std::hint::cold_path();
+                return Err(VmErrorKind::NotCallable(func_val));
+            }
         };
         bytecode_function.validate_arity(&func_val, arg_count)?;
         self.stack.extend(std::iter::repeat_n(
@@ -628,7 +671,6 @@ impl Vm {
         call_frames: &'a mut Vec<CallFrame>,
     ) -> Result<&'a mut CallFrame, VmErrorKind> {
         let return_val = result.inspect_err(|_| {
-            std::hint::cold_path();
             call_frames.push(CallFrame {
                 kind: FrameKind::Normal,
                 return_address: ReturnAddress::Stack(func_idx),
@@ -673,21 +715,14 @@ fn read_file_to_string(path: &std::path::Path) -> Result<SmolStr, IoError> {
         })
 }
 
-trait VmOptionExt {
-    type Item;
-    fn ok_or_underflow(self) -> Result<Self::Item, VmErrorKind>;
-}
-
-impl<T> VmOptionExt for Option<T> {
-    type Item = T;
-    fn ok_or_underflow(self) -> Result<T, VmErrorKind> {
-        match self {
-            Some(v) => Ok(v),
-            None => {
-                std::hint::cold_path();
-                Err(VmErrorKind::StackUnderflow)
-            }
-        }
+#[cold]
+fn missing_slot_error(module: &Module, slot: ModuleSlot) -> VmErrorKind {
+    match module.symbol_for_slot(slot) {
+        Some(name) => VmErrorKind::SymbolNotFound {
+            module: module.source().clone(),
+            name,
+        },
+        None => VmErrorKind::InvalidBytecode,
     }
 }
 

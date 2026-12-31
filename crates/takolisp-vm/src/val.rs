@@ -17,7 +17,7 @@ pub use symbol::{Symbol, SymbolTable};
 
 use crate::{
     Handle, Heap, Map, Pair,
-    error::VmErrorKind,
+    error::{OptionExt, VmErrorKind},
     reader::{Reader, ValReadError, ValReader},
     val::function::ClosureFunction,
 };
@@ -435,12 +435,9 @@ impl Val {
             ValRepr::Custom(handle) => heap.custom_vals.get(handle)?.get::<T>(),
             _ => None,
         }
-        .ok_or_else(|| {
-            std::hint::cold_path();
-            VmErrorKind::InvalidType {
-                expected: T::NAME,
-                actual: *self,
-            }
+        .ok_or_cold(|| VmErrorKind::InvalidType {
+            expected: T::NAME,
+            actual: *self,
         })
     }
 
@@ -454,12 +451,9 @@ impl Val {
             ValRepr::Custom(handle) => heap.custom_vals.get_mut(handle)?.get_mut::<T>(),
             _ => None,
         }
-        .ok_or_else(|| {
-            std::hint::cold_path();
-            VmErrorKind::InvalidType {
-                expected: T::NAME,
-                actual: *self,
-            }
+        .ok_or_cold(|| VmErrorKind::InvalidType {
+            expected: T::NAME,
+            actual: *self,
         })
     }
 

@@ -1,7 +1,7 @@
 use crate::{
     Heap, Map, Module, ModuleSource,
     builtins::exact_args,
-    error::VmErrorKind,
+    error::{OptionExt, VmErrorKind},
     val::{Val, function::NativeFunction},
 };
 
@@ -83,10 +83,9 @@ fn contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
 }
 
 fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
-    let (map_val, entries) = args.split_first().ok_or_else(|| {
-        std::hint::cold_path();
-        VmErrorKind::MissingArgument
-    })?;
+    let (map_val, entries) = args
+        .split_first()
+        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
     let (pairs, remainder) = entries.as_chunks::<2>();
     if pairs.is_empty() || !remainder.is_empty() {
         std::hint::cold_path();

@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use crate::{
     Handle, Heap, Module, ModuleSource, SlabOverflow,
     ast::{Ast, AstKind},
+    error::OptionExt,
     upvalue::UpvalueSource,
     val::{
         Symbol, Val,
@@ -420,10 +421,7 @@ impl<'a> Compiler<'a> {
             .modules
             .source_to_id(&self.module_source)
             .and_then(|id| self.heap.modules.get_mut(id))
-            .ok_or_else(|| {
-                std::hint::cold_path();
-                CompilerError::ModuleNotFound(self.module_source.clone())
-            })?
+            .ok_or_cold(|| CompilerError::ModuleNotFound(self.module_source.clone()))?
             .declare(name);
         self.push(Instruction::Set(slot));
         Ok(())
