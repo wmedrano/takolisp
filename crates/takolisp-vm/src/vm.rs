@@ -1,4 +1,4 @@
-use std::{mem::DropGuard, sync::Arc};
+use std::mem::DropGuard;
 
 use smol_str::SmolStr;
 
@@ -37,7 +37,6 @@ enum ReturnAddress {
 enum FrameKind {
     Normal,
     ModuleImport,
-    EvalTrampoline,
 }
 
 #[derive(Debug)]
@@ -45,7 +44,6 @@ struct CallFrame {
     kind: FrameKind,
     return_address: ReturnAddress,
     module: Handle<Module>,
-    instructions: Arc<[Instruction]>,
     instruction_idx: usize,
     stack_start: usize,
     open_upvalues: OpenUpvalues,
@@ -124,25 +122,64 @@ impl Vm {
         func_val: Val,
         args: impl IntoIterator<Item = Val>,
     ) -> Result<Val, VmError> {
-        // 1. Set up stack
         self.stack.clear();
-        self.stack.extend(std::iter::once(func_val).chain(args));
+        self.stack.extend(args);
+        let arg_count = self.stack.len();
 
-        // 2. Set up call frame with synthesized instruction that evaluates function.
-        let instructions = [Instruction::Eval(self.stack.len() - 1)].into();
+        let bytecode_res = match func_val.repr() {
+            ValRepr::NativeFunction(native_function) => {
+                let res = native_function.eval(&mut self.heap, &self.stack);
+                self.stack.clear();
+                return res.map_err(|kind| VmError {
+                    kind,
+                    stack_trace: StackTrace::new(vec![StackFrame { func: func_val }]),
+                });
+            }
+            ValRepr::Keyword(key) => {
+                let res = eval_keyword(&self.heap, key, &self.stack);
+                self.stack.clear();
+                return res.map_err(|kind| VmError {
+                    kind,
+                    stack_trace: StackTrace::new(vec![StackFrame { func: func_val }]),
+                });
+            }
+            ValRepr::BytecodeFunction(handle) => self
+                .heap
+                .bytecode_functions
+                .get(handle)
+                .map_err(VmErrorKind::from),
+            ValRepr::ClosureFunction(handle) => self
+                .heap
+                .closure_functions
+                .get(handle)
+                .and_then(|closure| self.heap.bytecode_functions.get(closure.bytecode))
+                .map_err(VmErrorKind::from),
+            _ => Err(VmErrorKind::NotCallable(func_val)),
+        };
+
+        let (module, locals_count) = match bytecode_res.and_then(|bytecode| {
+            bytecode.validate_arity(&func_val, arg_count)?;
+            Ok((bytecode.module_handle(), bytecode.locals_count()))
+        }) {
+            Ok(info) => info,
+            Err(err) => {
+                self.stack.clear();
+                return Err(err.into());
+            }
+        };
+
+        self.stack
+            .extend(std::iter::repeat_n(Val::UNDEFINED, locals_count));
         let mut call_frames = Vec::with_capacity(64);
         call_frames.push(CallFrame {
-            kind: FrameKind::EvalTrampoline,
+            kind: FrameKind::Normal,
             return_address: ReturnAddress::Exit,
-            module: self.heap.modules.user_module(),
-            instructions,
+            module,
             instruction_idx: 0,
             stack_start: 0,
             open_upvalues: OpenUpvalues::default(),
             func_val,
         });
-
-        // 3. Run VM to completion.
         self.run(call_frames)
     }
 
@@ -248,7 +285,6 @@ impl Vm {
         let bytecode = self.compile_source_in(module_source, source, as_module)?;
         let locals_count = bytecode.locals_count();
         let module = bytecode.module_handle();
-        let instructions = bytecode.instructions().clone();
         let func_val = Val::bytecode_function(
             self.heap
                 .bytecode_functions
@@ -263,7 +299,6 @@ impl Vm {
             kind: FrameKind::Normal,
             return_address: ReturnAddress::Exit,
             module,
-            instructions,
             instruction_idx: 0,
             stack_start: 0,
             open_upvalues: OpenUpvalues::default(),
@@ -283,11 +318,9 @@ impl Vm {
             Err(mut err) => {
                 let mut trace_frames = Vec::with_capacity(call_frames.len());
                 for frame in call_frames.drain(..).rev() {
-                    if frame.kind != FrameKind::EvalTrampoline {
-                        trace_frames.push(StackFrame {
-                            func: frame.func_val,
-                        });
-                    }
+                    trace_frames.push(StackFrame {
+                        func: frame.func_val,
+                    });
                     if frame.kind == FrameKind::ModuleImport
                         && let Some(module) = self.heap.modules.get_mut(frame.module)
                     {
@@ -366,7 +399,22 @@ impl Vm {
 
     #[inline(always)]
     fn run_loop_inner(&mut self, call_frame: &mut CallFrame) -> Result<FrameAction, VmErrorKind> {
-        let instructions: &[Instruction] = &call_frame.instructions;
+        let instructions: &[Instruction] = match call_frame.func_val.repr() {
+            ValRepr::BytecodeFunction(handle) => {
+                self.heap.bytecode_functions.get(handle)?.instructions()
+            }
+            ValRepr::ClosureFunction(handle) => {
+                let closure = self.heap.closure_functions.get(handle)?;
+                self.heap
+                    .bytecode_functions
+                    .get(closure.bytecode)?
+                    .instructions()
+            }
+            _ => {
+                std::hint::cold_path();
+                return Err(VmErrorKind::InvalidBytecode);
+            }
+        };
         let mut instruction_idx = DropGuard::new(call_frame.instruction_idx, |instruction_idx| {
             call_frame.instruction_idx = instruction_idx;
         });
@@ -589,7 +637,6 @@ impl Vm {
             })?;
         let locals_count = bytecode.locals_count();
         let module = bytecode.module_handle();
-        let instructions = bytecode.instructions().clone();
         let func_val = Val::bytecode_function(self.heap.bytecode_functions.insert(bytecode)?);
         self.heap
             .modules
@@ -603,7 +650,6 @@ impl Vm {
             kind: FrameKind::ModuleImport,
             return_address: ReturnAddress::Discard,
             module,
-            instructions,
             instruction_idx: 0,
             stack_start,
             open_upvalues: OpenUpvalues::default(),
@@ -665,7 +711,6 @@ impl Vm {
             kind: FrameKind::Normal,
             return_address: ReturnAddress::Stack(func_idx),
             module: bytecode_function.module_handle(),
-            instructions: bytecode_function.instructions().clone(),
             instruction_idx: 0,
             stack_start,
             open_upvalues: OpenUpvalues::default(),
@@ -688,7 +733,6 @@ impl Vm {
                 kind: FrameKind::Normal,
                 return_address: ReturnAddress::Stack(func_idx),
                 module: self.heap.modules.global_module(),
-                instructions: Arc::default(),
                 instruction_idx: 0,
                 stack_start,
                 open_upvalues: OpenUpvalues::default(),
