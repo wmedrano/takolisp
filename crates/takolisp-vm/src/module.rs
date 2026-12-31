@@ -120,6 +120,7 @@ pub struct Module {
     symbols: HashMap<Symbol, ModuleSlot>,
     slots: Vec<Option<Val>>,
     imports: HashMap<Symbol, ModuleSource>,
+    frozen: bool,
 }
 
 impl Module {
@@ -135,6 +136,7 @@ impl Module {
             symbols: HashMap::new(),
             slots: Vec::new(),
             imports: HashMap::new(),
+            frozen: false,
         }
     }
 
@@ -159,6 +161,14 @@ impl Module {
         self
     }
 
+    /// Set the value of `frozen` and return it.
+    ///
+    /// Frozen modules allow the compiler to inline lookups for faster performance. Only valid if
+    /// values are never redefined.
+    pub fn with_frozen(self, frozen: bool) -> Self {
+        Module { frozen, ..self }
+    }
+
     /// The source for the module.
     pub fn source(&self) -> &ModuleSource {
         &self.source
@@ -178,6 +188,11 @@ impl Module {
 
     pub(crate) fn set_load_state(&mut self, load_state: LoadState) {
         self.load_state = load_state;
+    }
+
+    /// True if the module is frozen.
+    pub(crate) fn is_frozen(&self) -> bool {
+        self.frozen
     }
 
     /// Declare and reserve a slot for `symbol`.

@@ -26,7 +26,9 @@ pub(super) static MKDIR_FN: NativeFunction = NativeFunction::new(
 pub(crate) const BUILTINS: &[&NativeFunction] = &[&READ_FN, &WRITE_FN, &MKDIR_FN];
 
 pub(crate) fn register(heap: &mut Heap) -> Module {
-    Module::new(ModuleSource::FS).with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+    Module::new(ModuleSource::FS)
+        .with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+        .with_frozen(true)
 }
 
 fn read_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

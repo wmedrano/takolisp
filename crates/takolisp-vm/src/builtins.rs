@@ -83,7 +83,9 @@ const BUILTINS: &[&NativeFunction] = &[
 ];
 
 pub(crate) fn register(heap: &mut Heap) -> Module {
-    Module::new(ModuleSource::GLOBAL).with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+    Module::new(ModuleSource::GLOBAL)
+        .with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+        .with_frozen(true)
 }
 
 #[inline]

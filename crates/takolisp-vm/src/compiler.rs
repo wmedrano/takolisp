@@ -447,6 +447,12 @@ impl<'a> Compiler<'a> {
                 }
             })?;
             let (module_handle, module) = self.heap.modules.get_or_create(&module_source);
+            if module.is_frozen()
+                && let Some(val) = module.get(name)
+            {
+                self.push(Instruction::PushConst(val));
+                return Ok(());
+            }
             let slot = module.declare(name);
             self.push(Instruction::Lookup(module_handle, slot));
             return Ok(());
@@ -491,6 +497,12 @@ impl<'a> Compiler<'a> {
             .source_to_id(&target_module)
             .and_then(|id| Some((id, self.heap.modules.get_mut(id)?)))
             .ok_or_else(|| CompilerError::ModuleNotFound(target_module.clone()))?;
+        if module.is_frozen()
+            && let Some(val) = module.get(name)
+        {
+            self.push(Instruction::PushConst(val));
+            return Ok(());
+        }
         let slot = module.declare(name);
         self.push(Instruction::Lookup(module_handle, slot));
         Ok(())

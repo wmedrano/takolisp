@@ -26,7 +26,9 @@ pub(super) static BINDINGS_FN: NativeFunction = NativeFunction::new(
 pub(crate) const BUILTINS: &[&NativeFunction] = &[&DOCSTRING_FN, &MODULES_FN, &BINDINGS_FN];
 
 pub(crate) fn register(heap: &mut Heap) -> Module {
-    Module::new(ModuleSource::META).with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+    Module::new(ModuleSource::META)
+        .with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+        .with_frozen(true)
 }
 
 fn val_to_module_source(val: &Val, strings: &Slab<SmolStr>) -> Result<ModuleSource, VmErrorKind> {

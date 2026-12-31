@@ -48,7 +48,9 @@ pub(crate) const BUILTINS: &[&NativeFunction] = &[
 ];
 
 pub(crate) fn register(heap: &mut Heap) -> Module {
-    Module::new(ModuleSource::STR).with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+    Module::new(ModuleSource::STR)
+        .with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+        .with_frozen(true)
 }
 
 fn checked_slice_bound(index: i64, len: usize) -> Result<usize, VmErrorKind> {

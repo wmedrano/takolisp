@@ -40,7 +40,9 @@ pub(crate) const BUILTINS: &[&NativeFunction] =
     &[&GET_FN, &CONTAINS_FN, &SET_FN, &REMOVE_FN, &CLEAR_FN];
 
 pub(crate) fn register(heap: &mut Heap) -> Module {
-    Module::new(ModuleSource::MAP).with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+    Module::new(ModuleSource::MAP)
+        .with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+        .with_frozen(true)
 }
 
 fn map_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {

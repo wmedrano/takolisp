@@ -34,7 +34,9 @@ pub(super) static CLEAR_FN: NativeFunction = NativeFunction::new(
 pub(crate) const BUILTINS: &[&NativeFunction] = &[&PUSH_FN, &POP_FN, &SET_FN, &CLEAR_FN];
 
 pub(crate) fn register(heap: &mut Heap) -> Module {
-    Module::new(ModuleSource::VEC).with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+    Module::new(ModuleSource::VEC)
+        .with_functions(&mut heap.symbols, BUILTINS.iter().copied())
+        .with_frozen(true)
 }
 
 pub(crate) fn checked_index(index: i64, len: usize) -> Result<usize, VmErrorKind> {
