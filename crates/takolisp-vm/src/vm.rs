@@ -321,6 +321,7 @@ impl Vm {
             match instruction {
                 Instruction::PushConst(val) => self.stack.push(*val),
                 Instruction::Define(slot) => {
+                    std::hint::cold_path();
                     let module = self
                         .heap
                         .modules
@@ -475,6 +476,7 @@ impl Vm {
                     self.stack.push(Val::closure_function(handle));
                 }
                 Instruction::MarkLoaded(module) => {
+                    std::hint::cold_path();
                     self.heap
                         .modules
                         .get_mut(*module)
@@ -482,6 +484,7 @@ impl Vm {
                         .set_load_state(LoadState::Ready);
                 }
                 Instruction::EnsureLoaded(module_handle) => {
+                    std::hint::cold_path();
                     let module = self
                         .heap
                         .modules
