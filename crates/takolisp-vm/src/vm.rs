@@ -3,7 +3,7 @@ use std::mem::DropGuard;
 use smol_str::SmolStr;
 
 use crate::{
-    Handle,
+    Handle, Slab,
     ast::Ast,
     builtins,
     compiler::Compiler,
@@ -24,6 +24,7 @@ use crate::{
 pub struct Vm {
     pub(crate) heap: Heap,
     pub(crate) stack: Vec<Val>,
+    pub(crate) open_upvalues: OpenUpvalues,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -46,7 +47,7 @@ struct CallFrame {
     module: Handle<Module>,
     instruction_idx: usize,
     stack_start: usize,
-    open_upvalues: OpenUpvalues,
+    open_upvalues_start: u32,
     func_val: Val,
 }
 
@@ -80,7 +81,11 @@ impl Vm {
     pub fn empty() -> Vm {
         let heap = Heap::default();
         let stack = Vec::with_capacity(256);
-        Vm { heap, stack }
+        Vm {
+            heap,
+            stack,
+            open_upvalues: OpenUpvalues::new(),
+        }
     }
 
     /// Get a reference to the heap.
@@ -126,7 +131,7 @@ impl Vm {
         self.stack.extend(args);
         let arg_count = self.stack.len();
 
-        let bytecode_res = match func_val.repr() {
+        let bytecode_res: Result<&BytecodeFunction, VmErrorKind> = match func_val.repr() {
             ValRepr::NativeFunction(native_function) => {
                 let res = native_function.eval(&mut self.heap, &self.stack);
                 self.stack.clear();
@@ -177,7 +182,7 @@ impl Vm {
             module,
             instruction_idx: 0,
             stack_start: 0,
-            open_upvalues: OpenUpvalues::default(),
+            open_upvalues_start: 0,
             func_val,
         });
         self.run(call_frames)
@@ -301,7 +306,7 @@ impl Vm {
             module,
             instruction_idx: 0,
             stack_start: 0,
-            open_upvalues: OpenUpvalues::default(),
+            open_upvalues_start: 0,
             func_val,
         });
         self.run(call_frames)
@@ -309,10 +314,8 @@ impl Vm {
 
     fn run(&mut self, mut call_frames: Vec<CallFrame>) -> Result<Val, VmError> {
         let loop_result = self.run_loop(&mut call_frames);
-        for call_frame in call_frames.iter_mut() {
-            std::mem::take(&mut call_frame.open_upvalues)
-                .close(&self.stack, &mut self.heap.upvalues);
-        }
+        self.open_upvalues
+            .close(0, &self.stack, &mut self.heap.upvalues);
         let res = match loop_result {
             Ok(val) => Ok(val),
             Err(mut err) => {
@@ -362,14 +365,26 @@ impl Vm {
                     call_frame = self.execute_eval(arg_count, call_frames)?;
                 }
                 FrameAction::Return => {
-                    let returning_frame = call_frames.pop().ok_or_underflow()?;
-                    returning_frame
-                        .open_upvalues
-                        .close(&self.stack, &mut self.heap.upvalues);
-                    let return_val = self.stack.pop().ok_or_underflow()?;
+                    let Some(returning_frame) = call_frames.pop() else {
+                        std::hint::cold_path();
+                        return Err(VmErrorKind::StackUnderflow);
+                    };
+                    let next_frame = call_frames.last_mut();
+                    self.open_upvalues.close(
+                        returning_frame.open_upvalues_start as usize,
+                        &self.stack,
+                        &mut self.heap.upvalues,
+                    );
+                    let Some((&mut return_val, rest)) = self.stack.split_last_mut() else {
+                        std::hint::cold_path();
+                        return Err(VmErrorKind::StackUnderflow);
+                    };
                     match returning_frame.return_address {
                         ReturnAddress::Stack(idx) => {
-                            let dst = self.stack.get_mut(idx).ok_or_underflow()?;
+                            let Some(dst) = rest.get_mut(idx) else {
+                                std::hint::cold_path();
+                                return Err(VmErrorKind::StackUnderflow);
+                            };
                             *dst = return_val;
                         }
                         ReturnAddress::Discard => std::hint::cold_path(),
@@ -378,15 +393,20 @@ impl Vm {
                             return Ok(return_val);
                         }
                     }
-                    self.stack.truncate(returning_frame.stack_start);
-                    call_frame = call_frames.last_mut().ok_or_underflow()?;
+                    let new_len = rest.len().min(returning_frame.stack_start);
+                    self.stack.truncate(new_len);
+                    let Some(next_frame) = next_frame else {
+                        std::hint::cold_path();
+                        return Err(VmErrorKind::StackUnderflow);
+                    };
+                    call_frame = next_frame;
                 }
                 FrameAction::MakeClosure(bytecode_handle) => {
                     let closure = self.make_closure(
                         bytecode_handle,
                         call_frame.func_val,
                         call_frame.stack_start,
-                        &mut call_frame.open_upvalues,
+                        call_frame.open_upvalues_start as usize,
                     )?;
                     self.stack.push(closure);
                 }
@@ -565,8 +585,9 @@ impl Vm {
         bytecode: Handle<BytecodeFunction>,
         enclosing_func: Val,
         stack_start: usize,
-        open_upvalues: &mut OpenUpvalues,
+        upvalues_start: usize,
     ) -> Result<Val, VmErrorKind> {
+        let capture_sources = self.heap.bytecode_functions.get(bytecode)?.captures();
         let enclosing_upvalues: &[Handle<Upvalue>] = match enclosing_func.repr() {
             ValRepr::ClosureFunction(handle) => self
                 .heap
@@ -576,26 +597,15 @@ impl Vm {
                 .unwrap_or(&[]),
             _ => &[],
         };
-        let stack_len = self.stack.len();
-        let upvalues = self
-            .heap
-            .bytecode_functions
-            .get(bytecode)?
-            .captures()
-            .iter()
-            .map(|source| match source {
-                UpvalueSource::Local(idx) => {
-                    let absolute_idx = idx
-                        .checked_add(stack_start)
-                        .filter(|&i| i < stack_len)
-                        .ok_or_underflow()?;
-                    Ok(open_upvalues.open(absolute_idx, &mut self.heap.upvalues)?)
-                }
-                UpvalueSource::Capture(idx) => {
-                    enclosing_upvalues.get(*idx).copied().ok_or_underflow()
-                }
-            })
-            .collect::<Result<Box<[_]>, VmErrorKind>>()?;
+        let upvalues = collect_upvalues(
+            capture_sources,
+            enclosing_upvalues,
+            stack_start,
+            self.stack.len(),
+            upvalues_start,
+            &mut self.open_upvalues,
+            &mut self.heap.upvalues,
+        )?;
         let handle = self
             .heap
             .closure_functions
@@ -646,17 +656,17 @@ impl Vm {
         let stack_start = self.stack.len();
         self.stack
             .extend(std::iter::repeat_n(Val::UNDEFINED, locals_count));
+        let open_upvalues_start = self.open_upvalues.len() as u32;
         let new_call_frame = CallFrame {
             kind: FrameKind::ModuleImport,
             return_address: ReturnAddress::Discard,
             module,
             instruction_idx: 0,
             stack_start,
-            open_upvalues: OpenUpvalues::default(),
+            open_upvalues_start,
             func_val,
         };
-        call_frames.push(new_call_frame);
-        call_frames.last_mut().ok_or_underflow()
+        Ok(call_frames.push_mut(new_call_frame))
     }
 
     fn execute_eval<'a>(
@@ -707,13 +717,14 @@ impl Vm {
             Val::UNDEFINED,
             bytecode_function.locals_count(),
         ));
+        let open_upvalues_start = self.open_upvalues.len() as u32;
         let new_call_frame = CallFrame {
             kind: FrameKind::Normal,
             return_address: ReturnAddress::Stack(func_idx),
             module: bytecode_function.module_handle(),
             instruction_idx: 0,
             stack_start,
-            open_upvalues: OpenUpvalues::default(),
+            open_upvalues_start,
             func_val,
         };
         Ok(call_frames.push_mut(new_call_frame))
@@ -729,17 +740,23 @@ impl Vm {
         call_frames: &'a mut Vec<CallFrame>,
     ) -> Result<&'a mut CallFrame, VmErrorKind> {
         let return_val = result.inspect_err(|_| {
+            std::hint::cold_path();
             call_frames.push(CallFrame {
                 kind: FrameKind::Normal,
                 return_address: ReturnAddress::Stack(func_idx),
                 module: self.heap.modules.global_module(),
                 instruction_idx: 0,
                 stack_start,
-                open_upvalues: OpenUpvalues::default(),
+                open_upvalues_start: self.open_upvalues.len() as u32,
                 func_val,
             });
         })?;
-        self.stack[func_idx] = return_val;
+        if let Some(slot) = self.stack.get_mut(func_idx) {
+            *slot = return_val;
+        } else {
+            std::hint::cold_path();
+            return Err(VmErrorKind::StackUnderflow);
+        }
         self.stack.truncate(stack_start);
         call_frames.last_mut().ok_or_underflow()
     }
@@ -761,6 +778,53 @@ fn eval_keyword(heap: &Heap, key: Symbol, args: &[Val]) -> Result<Val, VmErrorKi
     };
     let map = map_val.try_as_map(heap)?;
     Ok(map.get(key).unwrap_or(default_val))
+}
+
+enum CaptureError {
+    StackUnderflow,
+    SlabOverflow,
+}
+
+impl From<CaptureError> for VmErrorKind {
+    #[cold]
+    fn from(err: CaptureError) -> Self {
+        match err {
+            CaptureError::StackUnderflow => VmErrorKind::StackUnderflow,
+            CaptureError::SlabOverflow => VmErrorKind::HeapOverflow,
+        }
+    }
+}
+
+#[inline(never)]
+fn collect_upvalues(
+    capture_sources: &[UpvalueSource],
+    enclosing_upvalues: &[Handle<Upvalue>],
+    stack_start: usize,
+    stack_len: usize,
+    upvalues_start: usize,
+    open_upvalues: &mut OpenUpvalues,
+    upvalue_slab: &mut Slab<Upvalue>,
+) -> Result<Box<[Handle<Upvalue>]>, CaptureError> {
+    let mut upvalues = Vec::with_capacity(capture_sources.len());
+    for source in capture_sources {
+        let upvalue = match source {
+            UpvalueSource::Local(idx) => {
+                let absolute_idx = idx
+                    .checked_add(stack_start)
+                    .filter(|&i| i < stack_len)
+                    .ok_or_cold(|| CaptureError::StackUnderflow)?;
+                open_upvalues
+                    .open(upvalues_start, absolute_idx, upvalue_slab)
+                    .map_err(|_| CaptureError::SlabOverflow)?
+            }
+            UpvalueSource::Capture(idx) => enclosing_upvalues
+                .get(*idx)
+                .copied()
+                .ok_or_cold(|| CaptureError::StackUnderflow)?,
+        };
+        upvalues.push(upvalue);
+    }
+    Ok(upvalues.into_boxed_slice())
 }
 
 fn read_file_to_string(path: &std::path::Path) -> Result<SmolStr, IoError> {
@@ -789,6 +853,11 @@ mod tests {
 
     use super::*;
     use crate::{ModuleSlot, error::assert_vm_err, symbol, val::function::BytecodeFunctionBuilder};
+
+    #[test]
+    fn call_frame_fits_in_cache_line() {
+        assert_eq!(std::mem::size_of::<CallFrame>(), 64);
+    }
 
     #[test]
     fn nested_function_calls_return_evaluated_result() {
@@ -2766,6 +2835,32 @@ mod tests {
             ),
             Ok(Val::int(42))
         );
+    }
+
+    #[test]
+    fn returning_inner_frame_closes_only_inner_upvalues() {
+        let mut vm = Vm::new();
+        let res = vm
+            .eval_str(
+                "
+                (define (make-inner y)
+                  (let ((get-y (lambda () y)))
+                    (set! y (+ y 1))
+                    get-y))
+                (define (churn a b c d) (+ a b c d))
+                (define (outer x)
+                  (let ((get-x (lambda () x))
+                        (get-y (make-inner 10)))
+                    (churn 1 2 3 4)
+                    (set! x 20)
+                    (let ((inc-x (lambda () (set! x (+ x 1)))))
+                      (inc-x)
+                      (list x (get-x) (get-y)))))
+                (outer 5)
+                ",
+            )
+            .unwrap();
+        assert_eq!(res.formatted(vm.heap()).to_string(), "(21 21 11)");
     }
 
     #[test]
