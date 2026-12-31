@@ -311,9 +311,7 @@ impl Vm {
     }
 
     fn run_loop(&mut self, call_frames: &mut Vec<CallFrame>) -> Result<Val, VmErrorKind> {
-        let Some(mut call_frame) = call_frames.last_mut() else {
-            return Err(VmErrorKind::StackUnderflow);
-        };
+        let mut call_frame = call_frames.last_mut().ok_or_underflow()?;
         loop {
             let instruction = call_frame
                 .instructions
@@ -331,10 +329,7 @@ impl Vm {
                             std::hint::cold_path();
                             VmErrorKind::InvalidHandle
                         })?;
-                    let val = std::mem::take(self.stack.last_mut().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?);
+                    let val = std::mem::take(self.stack.last_mut().ok_or_underflow()?);
                     let defined = module.define_slot(*slot, val);
                     if !defined {
                         std::hint::cold_path();
@@ -342,10 +337,7 @@ impl Vm {
                     }
                 }
                 Instruction::Set(slot) => {
-                    let val = std::mem::take(self.stack.last_mut().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?);
+                    let val = std::mem::take(self.stack.last_mut().ok_or_underflow()?);
                     let module = self
                         .heap
                         .modules
@@ -368,15 +360,9 @@ impl Vm {
                     }
                 }
                 Instruction::SetLocal(idx) => {
-                    let val = self.stack.pop().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    let val = self.stack.pop().ok_or_underflow()?;
                     let absolute_idx = idx + call_frame.stack_start;
-                    *self.stack.get_mut(absolute_idx).ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })? = val;
+                    *self.stack.get_mut(absolute_idx).ok_or_underflow()? = val;
                 }
                 Instruction::Lookup(module_handle, slot) => {
                     let module = self
@@ -398,10 +384,7 @@ impl Vm {
                 }
                 Instruction::LookupLocal(idx) => {
                     let absolute_idx = idx + call_frame.stack_start;
-                    let val = self.stack.get(absolute_idx).ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    let val = self.stack.get(absolute_idx).ok_or_underflow()?;
                     self.stack.push(*val);
                 }
                 Instruction::LookupUpvalue(upvalue_idx) => {
@@ -411,27 +394,18 @@ impl Vm {
                         return Err(VmErrorKind::StackUnderflow);
                     };
                     let closure = self.heap.closure_functions.get(closure_handle)?;
-                    let upvalue_handle = *closure.upvalues.get(*upvalue_idx).ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    let upvalue_handle = *closure.upvalues.get(*upvalue_idx).ok_or_underflow()?;
                     let upvalue = self.heap.upvalues.get(upvalue_handle)?;
                     let val = match upvalue {
                         Upvalue::Open(stack_idx) => {
-                            *self.stack.get(*stack_idx).ok_or_else(|| {
-                                std::hint::cold_path();
-                                VmErrorKind::StackUnderflow
-                            })?
+                            *self.stack.get(*stack_idx).ok_or_underflow()?
                         }
                         Upvalue::Closed(val) => *val,
                     };
                     self.stack.push(val);
                 }
                 Instruction::SetUpvalue(upvalue_idx) => {
-                    let val = std::mem::take(self.stack.last_mut().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?);
+                    let val = std::mem::take(self.stack.last_mut().ok_or_underflow()?);
 
                     let ValRepr::ClosureFunction(closure_handle) = call_frame.func_val.repr()
                     else {
@@ -439,17 +413,11 @@ impl Vm {
                         return Err(VmErrorKind::StackUnderflow);
                     };
                     let closure = self.heap.closure_functions.get(closure_handle)?;
-                    let upvalue_handle = *closure.upvalues.get(*upvalue_idx).ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    let upvalue_handle = *closure.upvalues.get(*upvalue_idx).ok_or_underflow()?;
                     let upvalue = self.heap.upvalues.get_mut(upvalue_handle)?;
                     match upvalue {
                         Upvalue::Open(stack_idx) => {
-                            let dst = self.stack.get_mut(*stack_idx).ok_or_else(|| {
-                                std::hint::cold_path();
-                                VmErrorKind::StackUnderflow
-                            })?;
+                            let dst = self.stack.get_mut(*stack_idx).ok_or_underflow()?;
                             *dst = val;
                         }
                         Upvalue::Closed(dst) => *dst = val,
@@ -473,19 +441,13 @@ impl Vm {
                         })?;
                 }
                 Instruction::JumpIfNot(offset) => {
-                    let val = self.stack.pop().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    let val = self.stack.pop().ok_or_underflow()?;
                     if val.is_falsey() {
                         call_frame.instruction_idx += *offset;
                     }
                 }
                 Instruction::JumpIfFalseOrPop(offset) => {
-                    let val = self.stack.last().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    let val = self.stack.last().ok_or_underflow()?;
                     if val.is_falsey() {
                         call_frame.instruction_idx += *offset;
                     } else {
@@ -493,10 +455,7 @@ impl Vm {
                     }
                 }
                 Instruction::JumpIfTrueOrPop(offset) => {
-                    let val = self.stack.last().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    let val = self.stack.last().ok_or_underflow()?;
                     if !val.is_falsey() {
                         call_frame.instruction_idx += *offset;
                     } else {
@@ -577,27 +536,18 @@ impl Vm {
                     call_frame = call_frames.last_mut().expect("just pushed a call frame");
                 }
                 Instruction::Return => {
-                    let returning_frame = call_frames.pop().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    let returning_frame = call_frames.pop().ok_or_underflow()?;
                     returning_frame
                         .open_upvalues
                         .close(&self.stack, &mut self.heap.upvalues);
-                    let return_val = self.stack.pop().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    let return_val = self.stack.pop().ok_or_underflow()?;
                     match returning_frame.return_address {
                         ReturnAddress::Stack(idx) => self.stack[idx] = return_val,
                         ReturnAddress::Discard => {}
                         ReturnAddress::Exit => return Ok(return_val),
                     }
                     self.stack.truncate(returning_frame.stack_start);
-                    call_frame = call_frames.last_mut().ok_or_else(|| {
-                        std::hint::cold_path();
-                        VmErrorKind::StackUnderflow
-                    })?;
+                    call_frame = call_frames.last_mut().ok_or_underflow()?;
                 }
             }
         }
@@ -612,10 +562,7 @@ impl Vm {
             std::hint::cold_path();
             VmErrorKind::StackUnderflow
         })?;
-        let func_idx = stack_start.checked_sub(1).ok_or_else(|| {
-            std::hint::cold_path();
-            VmErrorKind::StackUnderflow
-        })?;
+        let func_idx = stack_start.checked_sub(1).ok_or_underflow()?;
         let func_val = self.stack[func_idx];
         let bytecode_function = match func_val.repr() {
             ValRepr::NativeFunction(native_function) => {
@@ -692,10 +639,7 @@ impl Vm {
         })?;
         self.stack[func_idx] = return_val;
         self.stack.truncate(stack_start);
-        call_frames.last_mut().ok_or_else(|| {
-            std::hint::cold_path();
-            VmErrorKind::StackUnderflow
-        })
+        call_frames.last_mut().ok_or_underflow()
     }
 }
 
@@ -724,6 +668,24 @@ fn read_file_to_string(path: &std::path::Path) -> Result<SmolStr, IoError> {
             path: path.to_path_buf(),
             kind: err.kind(),
         })
+}
+
+trait VmOptionExt {
+    type Item;
+    fn ok_or_underflow(self) -> Result<Self::Item, VmErrorKind>;
+}
+
+impl<T> VmOptionExt for Option<T> {
+    type Item = T;
+    fn ok_or_underflow(self) -> Result<T, VmErrorKind> {
+        match self {
+            Some(v) => Ok(v),
+            None => {
+                std::hint::cold_path();
+                Err(VmErrorKind::StackUnderflow)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
