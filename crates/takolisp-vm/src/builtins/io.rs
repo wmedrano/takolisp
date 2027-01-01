@@ -38,17 +38,17 @@ pub(crate) fn write_vals(
     writer.flush()
 }
 
-fn print_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn print_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, heap, args, false)
-        .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
+        .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())).boxed())?;
     Ok(Val::UNDEFINED)
 }
 
-fn println_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn println_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let mut stdout = std::io::stdout().lock();
     write_vals(&mut stdout, heap, args, true)
-        .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())))?;
+        .map_err(|err| VmErrorKind::IoError(IoError::WriteStdout(err.kind())).boxed())?;
     Ok(Val::UNDEFINED)
 }
 

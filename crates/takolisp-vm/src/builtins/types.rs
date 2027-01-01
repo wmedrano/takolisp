@@ -90,72 +90,72 @@ pub(super) static FLOAT_FN: NativeFunction = NativeFunction::new(
     "(float val)\nConvert a number or numeric string to a float.",
 );
 
-fn is_nil_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_nil_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_nil()))
 }
 
-fn is_bool_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_bool_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_bool()))
 }
 
-fn is_int_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_int_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_int()))
 }
 
-fn is_float_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_float_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_float()))
 }
 
-fn is_number_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_number_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_number()))
 }
 
-fn is_string_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_string_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_string()))
 }
 
-fn is_symbol_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_symbol_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_symbol()))
 }
 
-fn is_keyword_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_keyword_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_keyword()))
 }
 
-fn is_pair_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_pair_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_pair()))
 }
 
-fn is_list_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_list_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(is_proper_list(val, &heap.pairs)?))
 }
 
-fn is_map_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_map_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_map()))
 }
 
-fn is_vec_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_vec_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_vec()))
 }
 
-fn is_fn_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn is_fn_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_fn()))
 }
 
-fn type_of_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn type_of_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     let sym = match val.repr() {
         ValRepr::Nil => Symbol::NIL,
@@ -180,7 +180,7 @@ fn type_of_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::symbol(sym))
 }
 
-fn str_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn str_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     if args.is_empty() {
         return Ok(Val::EMPTY_STRING);
     }
@@ -191,7 +191,7 @@ fn str_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(heap.alloc_string(out.finish())?)
 }
 
-fn int_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn int_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     match val.repr() {
         ValRepr::Int(n) => Ok(Val::int(n)),
@@ -201,49 +201,52 @@ fn int_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 return Err(VmErrorKind::InvalidValue {
                     expected: "finite float",
                     actual: *val,
-                });
+                }
+                .boxed());
             }
             if truncated < (i64::MIN as f64) || truncated >= 9_223_372_036_854_775_808.0 {
-                return Err(VmErrorKind::IntegerOverflow);
+                return Err(VmErrorKind::IntegerOverflow.boxed());
             }
             Ok(Val::int(truncated as i64))
         }
         ValRepr::ShortString(_) | ValRepr::String(_) => {
             let s = val.try_as_str(heap)?;
-            s.trim()
-                .parse::<i64>()
-                .map(Val::int)
-                .map_err(|_| VmErrorKind::InvalidValue {
+            s.trim().parse::<i64>().map(Val::int).map_err(|_| {
+                VmErrorKind::InvalidValue {
                     expected: "integer string",
                     actual: *val,
-                })
+                }
+                .boxed()
+            })
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "number or string",
             actual: *val,
-        }),
+        }
+        .boxed()),
     }
 }
 
-fn float_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn float_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     match val.repr() {
         ValRepr::Float(x) => Ok(Val::float(x)),
         ValRepr::Int(n) => Ok(Val::float(n as f64)),
         ValRepr::ShortString(_) | ValRepr::String(_) => {
             let s = val.try_as_str(heap)?;
-            s.trim()
-                .parse::<f64>()
-                .map(Val::float)
-                .map_err(|_| VmErrorKind::InvalidValue {
+            s.trim().parse::<f64>().map(Val::float).map_err(|_| {
+                VmErrorKind::InvalidValue {
                     expected: "float string",
                     actual: *val,
-                })
+                }
+                .boxed()
+            })
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "number or string",
             actual: *val,
-        }),
+        }
+        .boxed()),
     }
 }
 
@@ -413,7 +416,7 @@ mod tests {
     fn int_with_non_finite_float_returns_invalid_value_error() {
         let mut vm = Vm::new();
         assert!(matches!(
-            int_fn(vm.heap_mut(), &[Val::float(f64::NAN)]),
+            int_fn(vm.heap_mut(), &[Val::float(f64::NAN)]).map_err(|e| *e),
             Err(VmErrorKind::InvalidValue {
                 expected: "finite float",
                 actual: Val(ValRepr::Float(x)),
@@ -421,10 +424,10 @@ mod tests {
         ));
         assert_eq!(
             int_fn(vm.heap_mut(), &[Val::float(f64::INFINITY)]),
-            Err(VmErrorKind::InvalidValue {
+            Err(Box::new(VmErrorKind::InvalidValue {
                 expected: "finite float",
                 actual: Val::float(f64::INFINITY),
-            })
+            }))
         );
     }
 
@@ -433,7 +436,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             int_fn(vm.heap_mut(), &[Val::float(1e30)]),
-            Err(VmErrorKind::IntegerOverflow)
+            Err(Box::new(VmErrorKind::IntegerOverflow))
         );
     }
 

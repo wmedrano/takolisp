@@ -31,7 +31,10 @@ pub(crate) fn register(heap: &mut Heap) -> Module {
         .with_frozen(true)
 }
 
-fn val_to_module_source(val: &Val, strings: &Slab<SmolStr>) -> Result<ModuleSource, VmErrorKind> {
+fn val_to_module_source(
+    val: &Val,
+    strings: &Slab<SmolStr>,
+) -> Result<ModuleSource, Box<VmErrorKind>> {
     match val.repr() {
         ValRepr::Symbol(sym) => Ok(ModuleSource::Internal(sym)),
         ValRepr::ShortString(s) => Ok(ModuleSource::file(s.as_str())),
@@ -39,11 +42,12 @@ fn val_to_module_source(val: &Val, strings: &Slab<SmolStr>) -> Result<ModuleSour
         _ => Err(VmErrorKind::InvalidType {
             expected: "symbol or string",
             actual: *val,
-        }),
+        }
+        .boxed()),
     }
 }
 
-fn function_docstring(heap: &Heap, val: &Val) -> Result<&'static str, VmErrorKind> {
+fn function_docstring(heap: &Heap, val: &Val) -> Result<&'static str, Box<VmErrorKind>> {
     match val.repr() {
         ValRepr::NativeFunction(native_fn) => Ok(native_fn.docstring()),
         ValRepr::BytecodeFunction(handle) => {
@@ -59,9 +63,9 @@ fn function_docstring(heap: &Heap, val: &Val) -> Result<&'static str, VmErrorKin
     }
 }
 
-fn docstring_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn docstring_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let doc = match args {
-        [] => return Err(VmErrorKind::MissingArgument),
+        [] => return Err(VmErrorKind::MissingArgument.boxed()),
         [val] => function_docstring(heap, val)?,
         [module_val, name_val] => {
             let module_source = val_to_module_source(module_val, &heap.strings)?;
@@ -71,21 +75,22 @@ fn docstring_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 .source_to_id(&module_source)
                 .and_then(|id| heap.modules.get(id))
                 .filter(|module| module.is_ready())
-                .ok_or_cold(|| VmErrorKind::ModuleNotFound(Some(module_source.clone())))?;
-            let val = module
-                .get(name)
-                .ok_or_cold(|| VmErrorKind::SymbolNotFound {
+                .ok_or_cold(|| VmErrorKind::ModuleNotFound(Some(module_source.clone())).boxed())?;
+            let val = module.get(name).ok_or_cold(|| {
+                VmErrorKind::SymbolNotFound {
                     module: module_source,
                     name,
-                })?;
+                }
+                .boxed()
+            })?;
             function_docstring(heap, &val)?
         }
-        _ => return Err(VmErrorKind::TooManyArguments),
+        _ => return Err(VmErrorKind::TooManyArguments.boxed()),
     };
     Ok(heap.alloc_string(SmolStr::new_static(doc))?)
 }
 
-fn modules_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn modules_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [] = exact_args::<0>(args)?;
     let mut internal_modules = Vec::new();
     let mut file_modules: Vec<SmolStr> = Vec::new();
@@ -110,7 +115,7 @@ fn modules_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(heap.alloc_list(vals)?)
 }
 
-fn bindings_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn bindings_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [module_val] = exact_args::<1>(args)?;
     let module_source = val_to_module_source(module_val, &heap.strings)?;
     let module = heap
@@ -118,7 +123,7 @@ fn bindings_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         .source_to_id(&module_source)
         .and_then(|id| heap.modules.get(id))
         .filter(|module| module.is_ready())
-        .ok_or_cold(|| VmErrorKind::ModuleNotFound(Some(module_source)))?;
+        .ok_or_cold(|| VmErrorKind::ModuleNotFound(Some(module_source)).boxed())?;
     let mut symbols: Vec<Symbol> = module.bindings().map(|(sym, _)| sym).collect();
     symbols.sort_by(|a, b| heap.symbols.resolve(a).cmp(&heap.symbols.resolve(b)));
     Ok(heap.alloc_list(symbols.into_iter().map(Val::symbol))?)
@@ -152,7 +157,7 @@ mod tests {
 
     #[test]
     fn docstring_of_native_function_returns_docstring() {
-        fn undocumented(_heap: &mut Heap, _args: &[Val]) -> Result<Val, VmErrorKind> {
+        fn undocumented(_heap: &mut Heap, _args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
             Ok(Val::NIL)
         }
         static EMPTY_DOC_FN: NativeFunction = NativeFunction::new("undocumented", undocumented, "");

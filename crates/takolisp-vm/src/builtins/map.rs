@@ -45,11 +45,11 @@ pub(crate) fn register(heap: &mut Heap) -> Module {
         .with_frozen(true)
 }
 
-fn map_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn map_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let (pairs, remainder) = args.as_chunks::<2>();
     if !remainder.is_empty() {
         std::hint::cold_path();
-        return Err(VmErrorKind::MissingArgument);
+        return Err(VmErrorKind::MissingArgument.boxed());
     }
     let mut map = Map::with_capacity(pairs.len());
     for [key_val, val] in pairs {
@@ -59,17 +59,17 @@ fn map_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(heap.alloc_map(map)?)
 }
 
-fn get_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn get_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let (map_val, key_val, default_val) = match args {
         [] | [_] => {
             std::hint::cold_path();
-            return Err(VmErrorKind::MissingArgument);
+            return Err(VmErrorKind::MissingArgument.boxed());
         }
         [map_val, key_val] => (map_val, key_val, Val::NIL),
         [map_val, key_val, default_val] => (map_val, key_val, *default_val),
         _ => {
             std::hint::cold_path();
-            return Err(VmErrorKind::TooManyArguments);
+            return Err(VmErrorKind::TooManyArguments.boxed());
         }
     };
     let map = map_val.try_as_map(heap)?;
@@ -77,21 +77,21 @@ fn get_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(map.get(key).unwrap_or(default_val))
 }
 
-fn contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [map_val, key_val] = exact_args::<2>(args)?;
     let map = map_val.try_as_map(heap)?;
     let key = key_val.try_as_keyword()?;
     Ok(Val::bool(map.contains_key(key)))
 }
 
-fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let (map_val, entries) = args
         .split_first()
-        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
+        .ok_or_cold(|| VmErrorKind::MissingArgument.boxed())?;
     let (pairs, remainder) = entries.as_chunks::<2>();
     if pairs.is_empty() || !remainder.is_empty() {
         std::hint::cold_path();
-        return Err(VmErrorKind::MissingArgument);
+        return Err(VmErrorKind::MissingArgument.boxed());
     }
     let map = map_val.try_as_map_mut(heap)?;
     for [key_val, _] in pairs {
@@ -104,14 +104,14 @@ fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(*map_val)
 }
 
-fn remove_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn remove_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [map_val, key_val] = exact_args::<2>(args)?;
     let map = map_val.try_as_map_mut(heap)?;
     let key = key_val.try_as_keyword()?;
     Ok(map.remove(key).unwrap_or(Val::NIL))
 }
 
-fn clear_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn clear_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [map_val] = exact_args::<1>(args)?;
     let map = map_val.try_as_map_mut(heap)?;
     map.clear();

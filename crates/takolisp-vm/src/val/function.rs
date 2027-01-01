@@ -9,14 +9,14 @@ use crate::{
 
 pub struct NativeFunction {
     name: &'static str,
-    func: fn(&mut Heap, &[Val]) -> Result<Val, VmErrorKind>,
+    func: fn(&mut Heap, &[Val]) -> Result<Val, Box<VmErrorKind>>,
     docstring: &'static str,
 }
 
 impl NativeFunction {
     pub const fn new(
         name: &'static str,
-        func: fn(&mut Heap, &[Val]) -> Result<Val, VmErrorKind>,
+        func: fn(&mut Heap, &[Val]) -> Result<Val, Box<VmErrorKind>>,
         docstring: &'static str,
     ) -> NativeFunction {
         NativeFunction {
@@ -34,7 +34,7 @@ impl NativeFunction {
         self.docstring
     }
 
-    pub fn eval(&self, heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+    pub fn eval(&self, heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
         (self.func)(heap, args)
     }
 }
@@ -93,7 +93,11 @@ impl BytecodeFunction {
         &self.captures
     }
 
-    pub(crate) fn validate_arity(&self, func: &Val, arg_count: usize) -> Result<(), VmErrorKind> {
+    pub(crate) fn validate_arity(
+        &self,
+        func: &Val,
+        arg_count: usize,
+    ) -> Result<(), Box<VmErrorKind>> {
         if arg_count == self.parameters.len() {
             Ok(())
         } else {
@@ -101,7 +105,8 @@ impl BytecodeFunction {
                 func: *func,
                 expected: self.parameters.len(),
                 actual: arg_count,
-            })
+            }
+            .boxed())
         }
     }
 }
@@ -199,7 +204,7 @@ mod tests {
 
     #[test]
     fn native_functions_compare_equal_only_by_identity() {
-        fn noop(_: &mut Heap, _: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &mut Heap, _: &[Val]) -> Result<Val, Box<VmErrorKind>> {
             Ok(Val::NIL)
         }
         static FN_A: NativeFunction = NativeFunction::new("noop", noop, "noop doc");

@@ -65,8 +65,8 @@ pub(crate) trait OptionExt: Sized {
     fn ok_or_cold<E>(self, f: impl FnOnce() -> E) -> Result<Self::Item, E>;
 
     #[inline]
-    fn ok_or_underflow(self) -> Result<Self::Item, VmErrorKind> {
-        self.ok_or_cold(|| VmErrorKind::StackUnderflow)
+    fn ok_or_underflow(self) -> Result<Self::Item, Box<VmErrorKind>> {
+        self.ok_or_cold(VmErrorKind::stack_underflow)
     }
 }
 
@@ -260,6 +260,18 @@ pub enum VmErrorKind {
 }
 
 impl VmErrorKind {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn boxed(self) -> Box<VmErrorKind> {
+        Box::new(self)
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn stack_underflow() -> Box<VmErrorKind> {
+        Box::new(VmErrorKind::StackUnderflow)
+    }
+
     fn fmt_with(
         &self,
         f: &mut std::fmt::Formatter<'_>,
@@ -482,9 +494,33 @@ impl From<SlabOverflow> for VmErrorKind {
     }
 }
 
+impl From<SlabOverflow> for Box<VmErrorKind> {
+    #[cold]
+    #[inline(never)]
+    fn from(err: SlabOverflow) -> Self {
+        Box::new(VmErrorKind::from(err))
+    }
+}
+
 impl From<InvalidHandle> for VmErrorKind {
     fn from(_: InvalidHandle) -> Self {
         VmErrorKind::InvalidHandle
+    }
+}
+
+impl From<InvalidHandle> for Box<VmErrorKind> {
+    #[cold]
+    #[inline(never)]
+    fn from(err: InvalidHandle) -> Self {
+        Box::new(VmErrorKind::from(err))
+    }
+}
+
+impl From<CompilerError> for Box<VmErrorKind> {
+    #[cold]
+    #[inline(never)]
+    fn from(err: CompilerError) -> Self {
+        Box::new(VmErrorKind::from(err))
     }
 }
 
@@ -509,6 +545,14 @@ pub enum IoError {
 impl From<IoError> for VmErrorKind {
     fn from(err: IoError) -> Self {
         VmErrorKind::IoError(err)
+    }
+}
+
+impl From<IoError> for Box<VmErrorKind> {
+    #[cold]
+    #[inline(never)]
+    fn from(err: IoError) -> Self {
+        Box::new(VmErrorKind::from(err))
     }
 }
 
@@ -762,7 +806,7 @@ mod tests {
 
     #[test]
     fn moduleless_native_frame_displays_without_module_name() {
-        fn noop(_: &mut crate::Heap, _: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &mut crate::Heap, _: &[Val]) -> Result<Val, Box<VmErrorKind>> {
             Ok(Val::NIL)
         }
         static NATIVE: crate::val::function::NativeFunction =

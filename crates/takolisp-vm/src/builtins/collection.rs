@@ -45,8 +45,8 @@ pub(crate) fn try_for_each_list_elem(
     val: &Val,
     pairs: &Slab<Pair>,
     expected_type: &'static str,
-    mut visitor: impl FnMut(&Val) -> Result<(), VmErrorKind>,
-) -> Result<(), VmErrorKind> {
+    mut visitor: impl FnMut(&Val) -> Result<(), Box<VmErrorKind>>,
+) -> Result<(), Box<VmErrorKind>> {
     let mut slow = match val.repr() {
         ValRepr::Nil => return Ok(()),
         ValRepr::Pair(handle) => handle,
@@ -54,7 +54,8 @@ pub(crate) fn try_for_each_list_elem(
             return Err(VmErrorKind::InvalidType {
                 expected: expected_type,
                 actual: *val,
-            });
+            }
+            .boxed());
         }
     };
     let mut fast = slow;
@@ -69,7 +70,8 @@ pub(crate) fn try_for_each_list_elem(
                 return Err(VmErrorKind::InvalidType {
                     expected: expected_type,
                     actual: *val,
-                });
+                }
+                .boxed());
             }
         }
         if advance_slow && let ValRepr::Pair(next) = pairs.get(slow)?.cdr.repr() {
@@ -80,7 +82,8 @@ pub(crate) fn try_for_each_list_elem(
             return Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
                 actual: *val,
-            });
+            }
+            .boxed());
         }
     }
 }
@@ -90,14 +93,14 @@ fn for_each_list_elem(
     pairs: &Slab<Pair>,
     expected_type: &'static str,
     mut visitor: impl FnMut(&Val),
-) -> Result<(), VmErrorKind> {
+) -> Result<(), Box<VmErrorKind>> {
     try_for_each_list_elem(val, pairs, expected_type, |elem| {
         visitor(elem);
         Ok(())
     })
 }
 
-fn len_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn len_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     let len = match val.repr() {
         ValRepr::Nil => 0,
@@ -116,14 +119,15 @@ fn len_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             return Err(VmErrorKind::InvalidType {
                 expected: "list, vec, map, or string",
                 actual: *val,
-            });
+            }
+            .boxed());
         }
     };
-    let len = i64::try_from(len).map_err(|_| VmErrorKind::IntegerOverflow)?;
+    let len = i64::try_from(len).map_err(|_| VmErrorKind::IntegerOverflow.boxed())?;
     Ok(Val::int(len))
 }
 
-fn empty_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn empty_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     let is_empty = match val.repr() {
         ValRepr::Nil => true,
@@ -139,13 +143,14 @@ fn empty_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             return Err(VmErrorKind::InvalidType {
                 expected: "list, vec, map, or string",
                 actual: *val,
-            });
+            }
+            .boxed());
         }
     };
     Ok(Val::bool(is_empty))
 }
 
-fn first_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn first_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     match val.repr() {
         ValRepr::Nil => Ok(Val::NIL),
@@ -154,11 +159,12 @@ fn first_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
             actual: *val,
-        }),
+        }
+        .boxed()),
     }
 }
 
-fn last_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn last_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     match val.repr() {
         ValRepr::Nil => Ok(Val::NIL),
@@ -171,11 +177,12 @@ fn last_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
             actual: *val,
-        }),
+        }
+        .boxed()),
     }
 }
 
-fn rest_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn rest_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     match val.repr() {
         ValRepr::Nil => Ok(Val::NIL),
@@ -187,15 +194,16 @@ fn rest_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
             actual: *val,
-        }),
+        }
+        .boxed()),
     }
 }
 
-fn nth_list(collection: &Val, pairs: &Slab<Pair>, index: i64) -> Result<Val, VmErrorKind> {
+fn nth_list(collection: &Val, pairs: &Slab<Pair>, index: i64) -> Result<Val, Box<VmErrorKind>> {
     let Ok(target) = usize::try_from(index) else {
         let mut len = 0usize;
         for_each_list_elem(collection, pairs, "list, vec, or string", |_| len += 1)?;
-        return Err(VmErrorKind::IndexOutOfBounds { index, len });
+        return Err(VmErrorKind::IndexOutOfBounds { index, len }.boxed());
     };
 
     let ValRepr::Pair(mut slow) = collection.repr() else {
@@ -212,14 +220,15 @@ fn nth_list(collection: &Val, pairs: &Slab<Pair>, index: i64) -> Result<Val, VmE
         steps += 1;
         match pair.cdr.repr() {
             ValRepr::Nil => {
-                return Err(VmErrorKind::IndexOutOfBounds { index, len: steps });
+                return Err(VmErrorKind::IndexOutOfBounds { index, len: steps }.boxed());
             }
             ValRepr::Pair(next) => fast = next,
             _ => {
                 return Err(VmErrorKind::InvalidType {
                     expected: "list, vec, or string",
                     actual: *collection,
-                });
+                }
+                .boxed());
             }
         }
         if advance_slow && let ValRepr::Pair(next) = pairs.get(slow)?.cdr.repr() {
@@ -230,16 +239,17 @@ fn nth_list(collection: &Val, pairs: &Slab<Pair>, index: i64) -> Result<Val, VmE
             return Err(VmErrorKind::InvalidValue {
                 expected: "acyclic list",
                 actual: *collection,
-            });
+            }
+            .boxed());
         }
     }
 }
 
-fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [collection, index_val] = exact_args::<2>(args)?;
     let index = index_val.try_as_int()?;
     match collection.repr() {
-        ValRepr::Nil => Err(VmErrorKind::IndexOutOfBounds { index, len: 0 }),
+        ValRepr::Nil => Err(VmErrorKind::IndexOutOfBounds { index, len: 0 }.boxed()),
         ValRepr::Pair(_) => nth_list(collection, &heap.pairs, index),
         ValRepr::Vec(handle) => {
             let items = heap.vecs.get(handle)?;
@@ -249,30 +259,32 @@ fn nth_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         ValRepr::ShortString(_) | ValRepr::String(_) => {
             let text = collection.try_as_str(heap)?;
             let byte_offset = checked_index(index, text.len())?;
-            let tail = text
-                .get(byte_offset..)
-                .ok_or_cold(|| VmErrorKind::InvalidValue {
+            let tail = text.get(byte_offset..).ok_or_cold(|| {
+                VmErrorKind::InvalidValue {
                     expected: "UTF-8 character boundary",
                     actual: Val::int(index),
-                })?;
-            let ch = tail
-                .chars()
-                .next()
-                .ok_or_cold(|| VmErrorKind::IndexOutOfBounds {
+                }
+                .boxed()
+            })?;
+            let ch = tail.chars().next().ok_or_cold(|| {
+                VmErrorKind::IndexOutOfBounds {
                     index,
                     len: text.len(),
-                })?;
+                }
+                .boxed()
+            })?;
             let ch_short = ShortStr::try_new(&tail[..ch.len_utf8()]).unwrap();
             Ok(Val::short_string(ch_short))
         }
         _ => Err(VmErrorKind::InvalidType {
             expected: "list, vec, or string",
             actual: *collection,
-        }),
+        }
+        .boxed()),
     }
 }
 
-fn concat_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn concat_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let Some((first, rest)) = args.split_first() else {
         return Ok(Val::NIL);
     };
@@ -295,7 +307,8 @@ fn concat_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         _ => Err(VmErrorKind::InvalidType {
             expected: "list or vec",
             actual: *first,
-        }),
+        }
+        .boxed()),
     }
 }
 

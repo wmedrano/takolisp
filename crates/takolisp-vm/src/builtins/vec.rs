@@ -39,36 +39,36 @@ pub(crate) fn register(heap: &mut Heap) -> Module {
         .with_frozen(true)
 }
 
-pub(crate) fn checked_index(index: i64, len: usize) -> Result<usize, VmErrorKind> {
+pub(crate) fn checked_index(index: i64, len: usize) -> Result<usize, Box<VmErrorKind>> {
     usize::try_from(index)
         .ok()
         .filter(|&i| i < len)
-        .ok_or_cold(|| VmErrorKind::IndexOutOfBounds { index, len })
+        .ok_or_cold(|| VmErrorKind::IndexOutOfBounds { index, len }.boxed())
 }
 
-fn vec_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn vec_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     Ok(heap.alloc_vec(args)?)
 }
 
-fn push_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn push_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let (vec_val, items) = args
         .split_first()
-        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
+        .ok_or_cold(|| VmErrorKind::MissingArgument.boxed())?;
     if items.is_empty() {
-        return Err(VmErrorKind::MissingArgument);
+        return Err(VmErrorKind::MissingArgument.boxed());
     }
     let vec = vec_val.try_as_vec_mut(heap)?;
     vec.extend(items.iter().cloned());
     Ok(*vec_val)
 }
 
-fn pop_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn pop_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [vec_val] = exact_args::<1>(args)?;
     let vec = vec_val.try_as_vec_mut(heap)?;
     Ok(vec.pop().unwrap_or(Val::NIL))
 }
 
-fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [vec_val, index_val, value] = exact_args::<3>(args)?;
     let index = index_val.try_as_int()?;
     let vec = vec_val.try_as_vec_mut(heap)?;
@@ -77,7 +77,7 @@ fn set_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(*vec_val)
 }
 
-fn clear_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn clear_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [vec_val] = exact_args::<1>(args)?;
     let vec = vec_val.try_as_vec_mut(heap)?;
     vec.clear();

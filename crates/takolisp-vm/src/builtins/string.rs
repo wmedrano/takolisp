@@ -53,19 +53,19 @@ pub(crate) fn register(heap: &mut Heap) -> Module {
         .with_frozen(true)
 }
 
-fn checked_slice_bound(index: i64, len: usize) -> Result<usize, VmErrorKind> {
+fn checked_slice_bound(index: i64, len: usize) -> Result<usize, Box<VmErrorKind>> {
     usize::try_from(index)
         .ok()
         .filter(|&i| i <= len)
-        .ok_or_cold(|| VmErrorKind::IndexOutOfBounds { index, len })
+        .ok_or_cold(|| VmErrorKind::IndexOutOfBounds { index, len }.boxed())
 }
 
-fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let (text_val, start_val, end_val) = match args {
-        [] | [_] => return Err(VmErrorKind::MissingArgument),
+        [] | [_] => return Err(VmErrorKind::MissingArgument.boxed()),
         [text, start] => (text, start, None),
         [text, start, end] => (text, start, Some(end)),
-        _ => return Err(VmErrorKind::TooManyArguments),
+        _ => return Err(VmErrorKind::TooManyArguments.boxed()),
     };
 
     let text = text_val.try_as_str(heap)?;
@@ -84,7 +84,8 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         return Err(VmErrorKind::InvalidValue {
             expected: "start <= end",
             actual: Val::int(start),
-        });
+        }
+        .boxed());
     }
 
     if !text.is_char_boundary(start_byte) {
@@ -92,7 +93,8 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         return Err(VmErrorKind::InvalidValue {
             expected: "UTF-8 character boundary",
             actual: Val::int(start),
-        });
+        }
+        .boxed());
     }
 
     if let Some(end_i64) = end
@@ -102,7 +104,8 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
         return Err(VmErrorKind::InvalidValue {
             expected: "UTF-8 character boundary",
             actual: Val::int(end_i64),
-        });
+        }
+        .boxed());
     }
 
     if start_byte == 0 && end_byte == byte_len {
@@ -113,7 +116,7 @@ fn slice_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(heap.alloc_string(slice)?)
 }
 
-fn split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [text_val, sep_val] = exact_args::<2>(args)?;
     let text = text_val.try_as_smol_str(heap)?;
     let sep = sep_val.try_as_smol_str(heap)?;
@@ -145,7 +148,7 @@ fn split_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(list)
 }
 
-fn join_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn join_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [parts_val, sep_val] = exact_args::<2>(args)?;
     let sep = sep_val.try_as_str(heap)?;
     let mut out = SmolStrBuilder::new();
@@ -178,13 +181,14 @@ fn join_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             return Err(VmErrorKind::InvalidType {
                 expected: "list or vec",
                 actual: *parts_val,
-            });
+            }
+            .boxed());
         }
     }
     Ok(heap.alloc_string(out.finish())?)
 }
 
-fn replace_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn replace_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [text_val, from_val, to_val] = exact_args::<3>(args)?;
     let text = text_val.try_as_str(heap)?;
     let from = from_val.try_as_str(heap)?;
@@ -206,14 +210,14 @@ fn replace_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(heap.alloc_string(out.finish())?)
 }
 
-fn contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn contains_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [haystack_val, needle_val] = exact_args::<2>(args)?;
     let haystack = haystack_val.try_as_str(heap)?;
     let needle = needle_val.try_as_str(heap)?;
     Ok(Val::bool(haystack.contains(needle)))
 }
 
-fn trim_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn trim_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [text_val] = exact_args::<1>(args)?;
     let text = text_val.try_as_str(heap)?;
     let trimmed = text.trim();

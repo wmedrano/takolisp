@@ -31,7 +31,7 @@ pub(crate) fn register(heap: &mut Heap) -> Module {
         .with_frozen(true)
 }
 
-fn read_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn read_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [path_val] = exact_args::<1>(args)?;
     let path = path_val.try_as_str(heap)?;
     let contents = std::fs::read_to_string(path).map_err(|err| {
@@ -39,11 +39,12 @@ fn read_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             path: PathBuf::from(path),
             kind: err.kind(),
         })
+        .boxed()
     })?;
     Ok(heap.alloc_string(contents)?)
 }
 
-fn write_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn write_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [path_val, content_val] = exact_args::<2>(args)?;
     let path = path_val.try_as_str(heap)?;
     let content = content_val.try_as_str(heap)?;
@@ -52,11 +53,12 @@ fn write_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             path: PathBuf::from(path),
             kind: err.kind(),
         })
+        .boxed()
     })?;
     Ok(Val::UNDEFINED)
 }
 
-fn mkdir_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn mkdir_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [path_val] = exact_args::<1>(args)?;
     let path = path_val.try_as_str(heap)?;
     std::fs::create_dir_all(path).map_err(|err| {
@@ -64,6 +66,7 @@ fn mkdir_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             path: PathBuf::from(path),
             kind: err.kind(),
         })
+        .boxed()
     })?;
     Ok(Val::UNDEFINED)
 }

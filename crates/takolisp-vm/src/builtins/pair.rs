@@ -38,7 +38,7 @@ pub(super) static LIST_FN: NativeFunction = NativeFunction::new(
 
 /// Returns `true` if `val` is a proper finite list (`Val::NIL` or a finite
 /// pair chain ending in `Val::NIL`).
-pub(crate) fn is_proper_list(val: &Val, pairs: &Slab<Pair>) -> Result<bool, VmErrorKind> {
+pub(crate) fn is_proper_list(val: &Val, pairs: &Slab<Pair>) -> Result<bool, Box<VmErrorKind>> {
     let mut slow = match val.repr() {
         ValRepr::Nil => return Ok(true),
         ValRepr::Pair(handle) => handle,
@@ -62,38 +62,38 @@ pub(crate) fn is_proper_list(val: &Val, pairs: &Slab<Pair>) -> Result<bool, VmEr
     }
 }
 
-fn cons_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn cons_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [car, cdr] = exact_args::<2>(args)?;
     Ok(heap.alloc_pair(*car, *cdr)?)
 }
 
-fn car_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn car_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [pair_val] = exact_args::<1>(args)?;
     let pair = pair_val.try_as_pair(heap)?;
     Ok(pair.car)
 }
 
-fn cdr_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn cdr_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [pair_val] = exact_args::<1>(args)?;
     let pair = pair_val.try_as_pair(heap)?;
     Ok(pair.cdr)
 }
 
-fn set_car_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn set_car_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [pair_val, value] = exact_args::<2>(args)?;
     let pair = pair_val.try_as_pair_mut(heap)?;
     pair.car = *value;
     Ok(*pair_val)
 }
 
-fn set_cdr_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn set_cdr_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [pair_val, value] = exact_args::<2>(args)?;
     let pair = pair_val.try_as_pair_mut(heap)?;
     pair.cdr = *value;
     Ok(*pair_val)
 }
 
-fn list_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn list_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     Ok(heap.alloc_list(args.iter().cloned())?)
 }
 

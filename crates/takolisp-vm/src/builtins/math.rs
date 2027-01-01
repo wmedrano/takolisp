@@ -88,7 +88,7 @@ pub(super) static NOT_FN: NativeFunction = NativeFunction::new(
     "(not val)\nReturn #true if val is #false, otherwise #false.",
 );
 
-fn plus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn plus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let mut int_sum = 0;
     let mut float_sum = 0.0;
     let mut has_float = false;
@@ -103,7 +103,8 @@ fn plus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
                 return Err(VmErrorKind::InvalidType {
                     expected: "number",
                     actual: *arg,
-                });
+                }
+                .boxed());
             }
         }
     }
@@ -115,27 +116,28 @@ fn plus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(sum)
 }
 
-fn number_as_float(value: &Val) -> Result<f64, VmErrorKind> {
+fn number_as_float(value: &Val) -> Result<f64, Box<VmErrorKind>> {
     match value.repr() {
         ValRepr::Int(int_val) => Ok(int_val as f64),
         ValRepr::Float(float_val) => Ok(float_val),
         _ => Err(VmErrorKind::InvalidType {
             expected: "number",
             actual: *value,
-        }),
+        }
+        .boxed()),
     }
 }
 
-fn minus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn minus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let (first, rest) = args
         .split_first()
-        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
+        .ok_or_cold(|| VmErrorKind::MissingArgument.boxed())?;
     if rest.is_empty() {
         return match first.repr() {
             ValRepr::Int(value) => value
                 .checked_neg()
                 .map(Val::int)
-                .ok_or_cold(|| VmErrorKind::IntegerOverflow),
+                .ok_or_cold(|| VmErrorKind::IntegerOverflow.boxed()),
             _ => Ok(Val::float(-number_as_float(first)?)),
         };
     }
@@ -146,35 +148,35 @@ fn minus_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             (ValRepr::Int(lhs), ValRepr::Int(rhs)) => lhs
                 .checked_sub(rhs)
                 .map(Val::int)
-                .ok_or_cold(|| VmErrorKind::IntegerOverflow)?,
+                .ok_or_cold(|| VmErrorKind::IntegerOverflow.boxed())?,
             _ => Val::float(number_as_float(&difference)? - number_as_float(arg)?),
         };
     }
     Ok(difference)
 }
 
-fn multiply_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn multiply_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let mut product = Val::int(1);
     for arg in args {
         product = match (product.repr(), arg.repr()) {
             (ValRepr::Int(lhs), ValRepr::Int(rhs)) => lhs
                 .checked_mul(rhs)
                 .map(Val::int)
-                .ok_or_cold(|| VmErrorKind::IntegerOverflow)?,
+                .ok_or_cold(|| VmErrorKind::IntegerOverflow.boxed())?,
             _ => Val::float(number_as_float(&product)? * number_as_float(arg)?),
         };
     }
     Ok(product)
 }
 
-fn divide_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn divide_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let (first, rest) = args
         .split_first()
-        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
+        .ok_or_cold(|| VmErrorKind::MissingArgument.boxed())?;
     let first_float = number_as_float(first)?;
     if rest.is_empty() {
         if first_float == 0.0 {
-            return Err(VmErrorKind::DivisionByZero);
+            return Err(VmErrorKind::DivisionByZero.boxed());
         }
         return Ok(Val::float(1.0 / first_float));
     }
@@ -183,23 +185,23 @@ fn divide_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     for arg in rest {
         let denom = number_as_float(arg)?;
         if denom == 0.0 {
-            return Err(VmErrorKind::DivisionByZero);
+            return Err(VmErrorKind::DivisionByZero.boxed());
         }
         quotient /= denom;
     }
     Ok(Val::float(quotient))
 }
 
-fn mod_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn mod_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [lhs, rhs] = exact_args::<2>(args)?;
     match (lhs.repr(), rhs.repr()) {
         (ValRepr::Int(a), ValRepr::Int(b)) => {
             if b == 0 {
-                return Err(VmErrorKind::DivisionByZero);
+                return Err(VmErrorKind::DivisionByZero.boxed());
             }
             let remainder = a
                 .checked_rem(b)
-                .ok_or_cold(|| VmErrorKind::IntegerOverflow)?;
+                .ok_or_cold(|| VmErrorKind::IntegerOverflow.boxed())?;
             let floored_mod = if (remainder > 0 && b < 0) || (remainder < 0 && b > 0) {
                 remainder + b
             } else {
@@ -211,7 +213,7 @@ fn mod_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
             let a = number_as_float(lhs)?;
             let b = number_as_float(rhs)?;
             if b == 0.0 {
-                return Err(VmErrorKind::DivisionByZero);
+                return Err(VmErrorKind::DivisionByZero.boxed());
             }
             let remainder = a % b;
             let floored_mod = if (remainder > 0.0 && b < 0.0) || (remainder < 0.0 && b > 0.0) {
@@ -224,18 +226,19 @@ fn mod_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     }
 }
 
-fn abs_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn abs_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     match val.repr() {
         ValRepr::Int(n) => n
             .checked_abs()
             .map(Val::int)
-            .ok_or_cold(|| VmErrorKind::IntegerOverflow),
+            .ok_or_cold(|| VmErrorKind::IntegerOverflow.boxed()),
         ValRepr::Float(x) => Ok(Val::float(x.abs())),
         _ => Err(VmErrorKind::InvalidType {
             expected: "number",
             actual: *val,
-        }),
+        }
+        .boxed()),
     }
 }
 
@@ -243,10 +246,10 @@ fn extremum_fn(
     args: &[Val],
     int_better: fn(i64, i64) -> bool,
     float_better: fn(f64, f64) -> bool,
-) -> Result<Val, VmErrorKind> {
+) -> Result<Val, Box<VmErrorKind>> {
     let (mut best, rest) = args
         .split_first()
-        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
+        .ok_or_cold(|| VmErrorKind::MissingArgument.boxed())?;
     let mut best_float = number_as_float(best)?;
 
     for current in rest {
@@ -264,11 +267,11 @@ fn extremum_fn(
     Ok(*best)
 }
 
-fn min_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn min_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     extremum_fn(args, |a, b| a < b, |a, b| a < b)
 }
 
-fn max_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn max_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     extremum_fn(args, |a, b| a > b, |a, b| a > b)
 }
 
@@ -276,10 +279,10 @@ fn compare_numbers(
     args: &[Val],
     int_cmp: fn(i64, i64) -> bool,
     float_cmp: fn(f64, f64) -> bool,
-) -> Result<Val, VmErrorKind> {
+) -> Result<Val, Box<VmErrorKind>> {
     let (mut previous, rest) = args
         .split_first()
-        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
+        .ok_or_cold(|| VmErrorKind::MissingArgument.boxed())?;
     let mut previous_float = number_as_float(previous)?;
     let mut result = true;
 
@@ -296,23 +299,23 @@ fn compare_numbers(
     Ok(Val::bool(result))
 }
 
-fn less_than_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn less_than_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     compare_numbers(args, |a, b| a < b, |a, b| a < b)
 }
 
-fn greater_than_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn greater_than_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     compare_numbers(args, |a, b| a > b, |a, b| a > b)
 }
 
-fn less_than_or_equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn less_than_or_equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     compare_numbers(args, |a, b| a <= b, |a, b| a <= b)
 }
 
-fn greater_than_or_equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn greater_than_or_equal_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     compare_numbers(args, |a, b| a >= b, |a, b| a >= b)
 }
 
-fn vals_equal_atom(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
+fn vals_equal_atom(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, Box<VmErrorKind>> {
     match (lhs.repr(), rhs.repr()) {
         (ValRepr::Int(a), ValRepr::Float(b)) | (ValRepr::Float(b), ValRepr::Int(a)) => {
             Ok((a as f64) == b)
@@ -370,7 +373,7 @@ fn push_if_compound(
     lhs: Val,
     rhs: Val,
     stack: &mut Vec<(Val, Val)>,
-) -> Result<bool, VmErrorKind> {
+) -> Result<bool, Box<VmErrorKind>> {
     match (lhs.repr(), rhs.repr()) {
         (ValRepr::Vec(_), ValRepr::Vec(_))
         | (ValRepr::Map(_), ValRepr::Map(_))
@@ -382,7 +385,7 @@ fn push_if_compound(
     }
 }
 
-fn vals_equal_compound(heap: &Heap, lhs: Val, rhs: Val) -> Result<bool, VmErrorKind> {
+fn vals_equal_compound(heap: &Heap, lhs: Val, rhs: Val) -> Result<bool, Box<VmErrorKind>> {
     let mut visited = HashSet::new();
     let mut stack = vec![(lhs, rhs)];
     while let Some((lhs, rhs)) = stack.pop() {
@@ -465,7 +468,7 @@ fn vals_equal_compound(heap: &Heap, lhs: Val, rhs: Val) -> Result<bool, VmErrorK
     Ok(true)
 }
 
-fn vals_equal(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
+fn vals_equal(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, Box<VmErrorKind>> {
     match (lhs.repr(), rhs.repr()) {
         (ValRepr::Vec(_), ValRepr::Vec(_))
         | (ValRepr::Map(_), ValRepr::Map(_))
@@ -474,10 +477,10 @@ fn vals_equal(heap: &Heap, lhs: &Val, rhs: &Val) -> Result<bool, VmErrorKind> {
     }
 }
 
-fn all_vals_equal(heap: &Heap, args: &[Val]) -> Result<bool, VmErrorKind> {
+fn all_vals_equal(heap: &Heap, args: &[Val]) -> Result<bool, Box<VmErrorKind>> {
     let (first, rest) = args
         .split_first()
-        .ok_or_cold(|| VmErrorKind::MissingArgument)?;
+        .ok_or_cold(|| VmErrorKind::MissingArgument.boxed())?;
     for arg in rest {
         if !vals_equal(heap, first, arg)? {
             return Ok(false);
@@ -486,15 +489,15 @@ fn all_vals_equal(heap: &Heap, args: &[Val]) -> Result<bool, VmErrorKind> {
     Ok(true)
 }
 
-fn equal_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn equal_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     Ok(Val::bool(all_vals_equal(heap, args)?))
 }
 
-fn not_equal_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn not_equal_fn(heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     Ok(Val::bool(!all_vals_equal(heap, args)?))
 }
 
-fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [lhs, rhs] = exact_args::<2>(args)?;
     let same = match lhs.repr() {
         ValRepr::Nil => rhs.is_nil(),
@@ -521,7 +524,7 @@ fn eq_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
     Ok(Val::bool(same))
 }
 
-fn not_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, VmErrorKind> {
+fn not_fn(_heap: &mut Heap, args: &[Val]) -> Result<Val, Box<VmErrorKind>> {
     let [val] = exact_args::<1>(args)?;
     Ok(Val::bool(val.is_falsey()))
 }
@@ -556,7 +559,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             multiply_fn(vm.heap_mut(), &[Val::int(i64::MAX), Val::int(2)]),
-            Err(VmErrorKind::IntegerOverflow)
+            Err(Box::new(VmErrorKind::IntegerOverflow))
         );
     }
 
@@ -643,7 +646,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             mod_fn(vm.heap_mut(), &[Val::int(i64::MIN), Val::int(-1)]),
-            Err(VmErrorKind::IntegerOverflow)
+            Err(Box::new(VmErrorKind::IntegerOverflow))
         );
     }
 
@@ -660,7 +663,7 @@ mod tests {
         let mut vm = Vm::new();
         assert_eq!(
             abs_fn(vm.heap_mut(), &[Val::int(i64::MIN)]),
-            Err(VmErrorKind::IntegerOverflow)
+            Err(Box::new(VmErrorKind::IntegerOverflow))
         );
     }
 

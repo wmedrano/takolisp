@@ -89,14 +89,17 @@ pub(crate) fn register(heap: &mut Heap) -> Module {
 }
 
 #[inline]
-pub(crate) fn exact_args<const N: usize>(args: &[Val]) -> Result<&[Val; N], VmErrorKind> {
-    args.try_into().map_err(|_| {
-        std::hint::cold_path();
-        if args.len() < N {
-            VmErrorKind::MissingArgument
-        } else {
-            VmErrorKind::TooManyArguments
-        }
+pub(crate) fn exact_args<const N: usize>(args: &[Val]) -> Result<&[Val; N], Box<VmErrorKind>> {
+    args.try_into().map_err(|_| exact_args_error(args.len(), N))
+}
+
+#[cold]
+#[inline(never)]
+fn exact_args_error(actual: usize, expected: usize) -> Box<VmErrorKind> {
+    Box::new(if actual < expected {
+        VmErrorKind::MissingArgument
+    } else {
+        VmErrorKind::TooManyArguments
     })
 }
 
@@ -133,11 +136,11 @@ mod tests {
         assert_eq!(exact_args::<0>(&[]), Ok(&[]));
         assert_eq!(
             exact_args::<0>(&[Val::int(1)]),
-            Err(VmErrorKind::TooManyArguments)
+            Err(Box::new(VmErrorKind::TooManyArguments))
         );
         assert_eq!(
             exact_args::<2>(&[Val::int(1)]),
-            Err(VmErrorKind::MissingArgument)
+            Err(Box::new(VmErrorKind::MissingArgument))
         );
         assert_eq!(
             exact_args::<2>(&[Val::int(1), Val::int(2)]),
@@ -145,7 +148,7 @@ mod tests {
         );
         assert_eq!(
             exact_args::<2>(&[Val::int(1), Val::int(2), Val::int(3)]),
-            Err(VmErrorKind::TooManyArguments)
+            Err(Box::new(VmErrorKind::TooManyArguments))
         );
     }
 
@@ -232,74 +235,74 @@ mod tests {
 
         assert_eq!(
             LEN_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EMPTY_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             NTH_FN.eval(&mut heap, &[foreign, Val::int(0)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             string::SLICE_FN.eval(&mut heap, &[foreign, Val::int(0)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             string::SPLIT_FN.eval(&mut heap, &[foreign, foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             string::JOIN_FN.eval(&mut heap, &[Val::NIL, foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             string::REPLACE_FN.eval(&mut heap, &[foreign, foreign, foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             string::CONTAINS_FN.eval(&mut heap, &[foreign, foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             string::TRIM_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             INT_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             FLOAT_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             meta::BINDINGS_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             meta::DOCSTRING_FN.eval(&mut heap, &[foreign, Val::symbol(symbol!("x"))]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             fs::READ_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
 
         let valid = Val::string(heap.strings.insert(SmolStr::new("ok")).unwrap());
         let other_foreign = Val::string(other_heap.strings.insert(SmolStr::new("other")).unwrap());
         assert_eq!(
             fs::WRITE_FN.eval(&mut heap, &[other_foreign, valid]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             fs::WRITE_FN.eval(&mut heap, &[valid, other_foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
     }
 
@@ -311,60 +314,60 @@ mod tests {
 
         assert_eq!(
             CAR_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             CDR_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             SET_CAR_FN.eval(&mut heap, &[foreign, Val::int(2)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             SET_CDR_FN.eval(&mut heap, &[foreign, Val::int(2)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             IS_LIST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             LEN_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EMPTY_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             FIRST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             LAST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             REST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             NTH_FN.eval(&mut heap, &[foreign, Val::int(0)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             CONCAT_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         let sep = Val::string(heap.strings.insert(SmolStr::new(",")).unwrap());
         assert_eq!(
             string::JOIN_FN.eval(&mut heap, &[foreign, sep]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
     }
 
@@ -391,19 +394,19 @@ mod tests {
 
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[foreign_fn, foreign_fn]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[foreign_closure, foreign_closure]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             meta::DOCSTRING_FN.eval(&mut heap, std::slice::from_ref(&foreign_fn)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             meta::DOCSTRING_FN.eval(&mut heap, std::slice::from_ref(&foreign_closure)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
 
         let dangling_closure = Val::closure_function(
@@ -416,7 +419,7 @@ mod tests {
         );
         assert_eq!(
             meta::DOCSTRING_FN.eval(&mut heap, std::slice::from_ref(&dangling_closure)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
     }
 
@@ -428,56 +431,56 @@ mod tests {
 
         assert_eq!(
             vec::PUSH_FN.eval(&mut heap, &[foreign, Val::int(2)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             vec::POP_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             vec::SET_FN.eval(&mut heap, &[foreign, Val::int(0), Val::int(9)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             vec::CLEAR_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             LEN_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EMPTY_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             FIRST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             LAST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             REST_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             NTH_FN.eval(&mut heap, &[foreign, Val::int(0)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             CONCAT_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         let sep = Val::string(heap.strings.insert(SmolStr::new(",")).unwrap());
         assert_eq!(
             string::JOIN_FN.eval(&mut heap, &[foreign, sep]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
     }
 
@@ -492,62 +495,62 @@ mod tests {
 
         assert_eq!(
             map::GET_FN.eval(&mut heap, &[foreign, key]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             map::GET_FN.eval(&mut heap, &[foreign, key, Val::int(0)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             map::CONTAINS_FN.eval(&mut heap, &[foreign, key]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             map::SET_FN.eval(&mut heap, &[foreign, key, Val::int(2)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             map::SET_FN.eval(&mut heap, &[foreign, Val::int(1), Val::int(2)]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             map::SET_FN.eval(&mut heap, &[foreign, key]),
-            Err(VmErrorKind::MissingArgument)
+            Err(Box::new(VmErrorKind::MissingArgument))
         );
         assert_eq!(
             map::REMOVE_FN.eval(&mut heap, &[foreign, key]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             map::CLEAR_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             LEN_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EMPTY_FN.eval(&mut heap, std::slice::from_ref(&foreign)),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             NOT_EQUAL_FN.eval(&mut heap, &[foreign, foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
 
         let valid = Val::map(heap.maps.insert(crate::Map::new()).unwrap());
         let other_foreign = Val::map(other_heap.maps.insert(crate::Map::new()).unwrap());
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[valid, other_foreign]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[other_foreign, valid]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
 
         let stale_handle = heap.maps.insert(crate::Map::new()).unwrap();
@@ -561,7 +564,7 @@ mod tests {
         let m2 = Val::map(heap.maps.insert(holder2).unwrap());
         assert_eq!(
             EQUAL_FN.eval(&mut heap, &[m1, m2]),
-            Err(VmErrorKind::InvalidHandle)
+            Err(Box::new(VmErrorKind::InvalidHandle))
         );
     }
 }

@@ -897,7 +897,7 @@ mod tests {
     #[test]
     fn native_functions_display_with_optional_name() {
         let vm = Vm::new();
-        fn noop(_: &mut Heap, _: &[Val]) -> Result<Val, VmErrorKind> {
+        fn noop(_: &mut Heap, _: &[Val]) -> Result<Val, Box<VmErrorKind>> {
             Ok(Val::NIL)
         }
         static NATIVE: NativeFunction = NativeFunction::new("", noop, "");
